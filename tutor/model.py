@@ -17,7 +17,7 @@ import contextvars
 import json
 import re
 
-from ollama_output import accepts_keyword, call_with_schema, schema_from_example
+from ollama_output import accepts_keyword, schema_from_example
 
 from . import conf
 from .conf import CONFIG
@@ -57,7 +57,12 @@ def model_errors() -> tuple:
 # -- chunking ----------------------------------------------------------------
 
 def chunk_chars(num_ctx: int | None = None) -> int:
-    ctx = conf.num_ctx() if num_ctx is None else num_ctx
+    """How much source text one call can carry: the operation in progress's own context
+    (local_llm.json) when set, else the brain's."""
+    if num_ctx is None:
+        import local_llm
+        num_ctx = local_llm.num_ctx(routing_job(), conf.num_ctx())
+    ctx = num_ctx
     return max(1, int((ctx - _M["reserve_tokens"]) * _M["chars_per_token"]))
 
 
@@ -118,27 +123,31 @@ def job(name: str):
         _JOB.reset(token)
 
 
+def routing_job() -> str | None:
+    """The model_routing.json / local_llm.json job of the operation in progress."""
+    return _M["route_jobs"].get(_JOB.get())
+
+
 def model_name() -> str:
     """The Ollama model for the operation in progress."""
     import model_routing
-    return model_routing.model_for(_M["route_jobs"].get(_JOB.get()), entry=_M["config_entry"])
+    return model_routing.model_for(routing_job(), entry=_M["config_entry"])
 
 
 def ollama_call(system: str, user: str, options: dict | None = None, *, schema: str | None = None) -> str:
     """One chat call. `options` are laid over the defaults (a retry's
     tweaks, tutor.json model.retry_options). `schema` is the same JSON
     example used in this operation's prompt, converted to types for format."""
-    import ollama
+    import local_llm
     extra = {} if _M.get("think") is None else {"think": _M["think"]}
     shape = schema_from_example(json.loads(schema)) if schema is not None else None
-    r = call_with_schema(
-        ollama.chat, schema=shape, enabled=_M["structured_output"], **extra,
+    r = local_llm.chat(
+        routing_job(), schema=shape, structured=_M["structured_output"], **extra,
+        valid=(lambda text: parse(text) is not None) if schema is not None else None,
         model=model_name(), keep_alive=_M["keep_alive"],
         options={"temperature": _M["temperature"], "num_ctx": conf.num_ctx(), **(options or {})},
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
-    msg = r["message"] if isinstance(r, dict) else getattr(r, "message", None)
-    content = msg["content"] if isinstance(msg, dict) else getattr(msg, "content", "")
-    return content or ""
+    return local_llm.content_of(r)
 
 
 def _close(text: str) -> str:

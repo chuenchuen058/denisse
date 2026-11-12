@@ -61,3 +61,6 @@ memory/invest-fixtures/
 eval/bakeoff/
 # eval/run_scheduled.ps1's retry count (eval/eval.json scheduled.retry_state)
 eval/retry_state.json
+
+# local_llm.py reply cache: model output from his lectures and notes. (2026-11-12)
+memory/cache/

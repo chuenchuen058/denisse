@@ -1,0 +1,39 @@
+{
+  "_about": "One shared client for local Ollama chat calls (local_llm.py). Per job (the model_routing.json job names): context size, keep_alive, a reply cache and the GPU lease. A job missing here, or a value left null, keeps what its caller passes today. AGENTS.md Rule 0: every knob lives here, none in code.",
+  "defaults": {
+    "num_ctx": null,
+    "_num_ctx": "null = the caller's (brain.json limits.num_ctx, 8192). A number is used only when the prompt fits it with reply_tokens to spare (estimated at chars_per_token); a bigger prompt falls back to the caller's, so nothing is ever cut. Each distinct num_ctx makes Ollama reload the model, so a job at a smaller one pays a reload whenever it alternates with an 8192 job on the same model: set one only after measuring (python -m bench).",
+    "chars_per_token": 3.5,
+    "reply_tokens": 2200,
+    "keep_alive": null,
+    "_keep_alive": "null = the caller's (tutor.json model.keep_alive, brain.json chat.keep_alive).",
+    "cache": false,
+    "lease": null,
+    "_lease": "null = no lease. {\"wait_s\": N} = take the shared GPU lease (orchestra/local_team/lease.py) for the call, waiting up to N seconds; a lease this process already holds (the bench's) counts as held. Still busy: LeaseBusy, which callers treat as a failed model call."
+  },
+  "jobs": {
+    "don_extract": {"cache": true},
+    "don_cards": {"cache": true},
+    "don_card_check": {"cache": true},
+    "don_teach": {"cache": true},
+    "don_consult": {"cache": true}
+  },
+  "cache": {
+    "_about": "Identical calls (sha256 of model + messages + format + options + think) are answered from disk for ttl_s. Only replies from the real Ollama client are stored or served: a test fake or the bench's meter in its place means no cache, so tests never share replies and the bench always measures the model. A reply the caller calls invalid (no JSON) is never stored. off_env set to anything turns it off for the process; dir_env moves it.",
+    "dir": "memory/cache/local_llm",
+    "dir_env": "LOCAL_LLM_CACHE_DIR",
+    "off_env": "LOCAL_LLM_CACHE_OFF",
+    "ttl_s": 259200,
+    "max_entries": 2000,
+    "real_client_module": "ollama"
+  },
+  "retry": {
+    "_about": "Transport failures only (Ollama not up yet, connection dropped, a status listed here such as 503 queue full) are retried, with backoff_s * factor^n seconds between tries, capped at max_backoff_s. A model that answered badly is the caller's to retry (tutor.json chunk_retries); a read timeout is not retried, it would double a long generation.",
+    "attempts": 3,
+    "backoff_s": 1.0,
+    "factor": 2.0,
+    "max_backoff_s": 8.0,
+    "statuses": [503]
+  },
+  "lease_holder": "local_llm"
+}
