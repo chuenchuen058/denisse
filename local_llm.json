@@ -2,7 +2,7 @@
   "_about": "One shared client for local Ollama chat calls (local_llm.py). Per job (the model_routing.json job names): context size, keep_alive, a reply cache and the GPU lease. A job missing here, or a value left null, keeps what its caller passes today. AGENTS.md Rule 0: every knob lives here, none in code.",
   "defaults": {
     "num_ctx": null,
-    "_num_ctx": "null = the caller's (brain.json limits.num_ctx, 8192). A number is used only when the prompt fits it with reply_tokens to spare (estimated at chars_per_token); a bigger prompt falls back to the caller's, so nothing is ever cut. Each distinct num_ctx makes Ollama reload the model, so a job at a smaller one pays a reload whenever it alternates with an 8192 job on the same model: set one only after measuring (python -m bench).",
+    "_num_ctx": "null = the caller's (brain.json limits.num_ctx, 8192). A number is used only when the prompt fits it with reply_tokens to spare (estimated at chars_per_token); a bigger prompt falls back to the caller's, so nothing is ever cut. Each distinct num_ctx makes Ollama reload the model, so a job at a smaller one pays a reload whenever it alternates with an 8192 job on the same model: set one only after measuring (python -m bench). Measured 12 Nov 2026, llama3.1:8b, Don's bench fixtures (2 cases a job): 4096 instead of 8192 for cards/card_check/teach/consult saved 516 MiB VRAM (5551 -> 5035), tok/s within noise (40-55 both ways), same scores bar one consult case, and the switch cost one ~8.6 s reload; on real notes it would also cut the source text sent (chunk_chars follows it). Left null.",
     "chars_per_token": 3.5,
     "reply_tokens": 2200,
     "keep_alive": null,
