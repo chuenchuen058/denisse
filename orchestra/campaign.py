@@ -16,6 +16,11 @@ Two files, both in the private runtime area .review/ (git-ignored; the repo is p
   .review/control.json   manual pause / stop / schedule-off. Written only by this script; nothing
                          the runner does (new tick, watchdog, logon trigger) clears it -- only `resume`.
 
+A standing rule (config.json `standing_campaigns`, 15 Nov 2026) is the same overrides on a weekly
+clock -- e.g. every night 20:00-09:00 Europe/London -- so nobody hand-writes campaign.json for an
+ordinary night. A campaign.json that is in force wins over it; pause / stop / schedule-off still
+block dispatch, and `stop` ends tonight's window of the standing rule too (it is back next window).
+
 Workers can't change either: hooks/guard.py denies writes to them and running this script's
 mutating commands. Timestamps are UTC in the files; Europe/London is for display only.
 """
@@ -112,24 +117,138 @@ def validate(data) -> list[str]:
         errs.append("stop_at is not after started_at")
     if "timezone" in data and data["timezone"] != "Europe/London":
         errs.append("timezone must be Europe/London")
-    ov = data.get("overrides")
     if "overrides" in data:
-        if not isinstance(ov, dict):
-            errs.append("overrides must be an object")
-        else:
-            if set(ov) - OVERRIDE_KEYS:
-                errs.append(f"overrides may only set {sorted(OVERRIDE_KEYS)}, not {sorted(set(ov) - OVERRIDE_KEYS)}")
-            if "lane_slots" in ov:
-                ls = ov["lane_slots"]
-                if not (isinstance(ls, dict) and ls and all(
-                        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 8
-                        for k, v in ls.items())):
-                    errs.append("overrides.lane_slots must map lane names to whole numbers 1-8")
-            if "daily_spend_cap_usd" in ov:
-                cap = ov["daily_spend_cap_usd"]
-                if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0 <= cap <= 10000:
-                    errs.append("overrides.daily_spend_cap_usd must be a number from 0 to 10000")
+        errs += validate_overrides(data["overrides"])
     return errs
+
+
+def validate_overrides(ov) -> list[str]:
+    """The one rule for what any override (campaign.json or a standing rule) may set."""
+    errs = []
+    if not isinstance(ov, dict):
+        return ["overrides must be an object"]
+    if set(ov) - OVERRIDE_KEYS:
+        errs.append(f"overrides may only set {sorted(OVERRIDE_KEYS)}, not {sorted(set(ov) - OVERRIDE_KEYS)}")
+    if "lane_slots" in ov:
+        ls = ov["lane_slots"]
+        if not (isinstance(ls, dict) and ls and all(
+                isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 8
+                for k, v in ls.items())):
+            errs.append("overrides.lane_slots must map lane names to whole numbers 1-8")
+    if "daily_spend_cap_usd" in ov:
+        cap = ov["daily_spend_cap_usd"]
+        if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0 <= cap <= 10000:
+            errs.append("overrides.daily_spend_cap_usd must be a number from 0 to 10000")
+    return errs
+
+
+# ---------------------------------------------------------------- standing rules (config.json)
+
+STANDING_FIELDS = {"name", "days", "from", "until", "timezone", "overrides"}
+WEEKDAYS = [dt.date(2026, 11, 2 + i).strftime("%a") for i in range(7)]  # Mon..Sun, as %a prints them
+
+
+def _hm(s) -> tuple[int, int]:
+    try:
+        h, m = (int(x) for x in s.split(":"))
+    except (AttributeError, ValueError):
+        raise ValueError(f"{s!r} is not HH:MM") from None
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise ValueError(f"{s!r} is not HH:MM")
+    return h, m
+
+
+def _zone(name: str):
+    from zoneinfo import ZoneInfo
+    return ZoneInfo(name)
+
+
+def validate_standing(rule) -> list[str]:
+    """Every problem with one standing rule; a bad rule is skipped whole (and logged)."""
+    if not isinstance(rule, dict):
+        return ["not an object"]
+    keys = {k for k in rule if not str(k).startswith("_")}
+    errs = []
+    if keys - STANDING_FIELDS:
+        errs.append(f"unknown field(s) {sorted(keys - STANDING_FIELDS)}")
+    if STANDING_FIELDS - keys:
+        errs.append(f"missing field(s) {sorted(STANDING_FIELDS - keys)}")
+    if "name" in rule and not (isinstance(rule["name"], str) and rule["name"].strip()):
+        errs.append("name must be a non-empty string")
+    if "days" in rule and not (isinstance(rule["days"], list) and rule["days"]
+                               and all(d in WEEKDAYS for d in rule["days"])):
+        errs.append(f"days must be a non-empty list of {WEEKDAYS} (the day the window starts)")
+    for k in ("from", "until"):
+        if k in rule:
+            try:
+                _hm(rule[k])
+            except ValueError as e:
+                errs.append(f"{k}: {e}")
+    if "timezone" in rule:
+        try:
+            _zone(rule["timezone"])
+        except Exception:
+            errs.append(f"timezone {rule['timezone']!r} is not a known zone")
+    if "overrides" in rule:
+        errs += validate_overrides(rule["overrides"])
+    return errs
+
+
+def standing_window(rule: dict, now: dt.datetime) -> tuple[dt.datetime, dt.datetime] | None:
+    """(start, end) in UTC of the rule's window that contains `now`, or None. The window starts
+    at `from` local time on one of `days` and ends at the next `until` (the next day when
+    `until` is not after `from`), so a DST change inside the window moves its UTC length, not
+    its wall-clock ends."""
+    tz = _zone(rule["timezone"])
+    (fh, fm), (uh, um) = _hm(rule["from"]), _hm(rule["until"])
+    crosses = (uh, um) <= (fh, fm)
+    today = now.astimezone(tz).date()
+    for back in (0, 1):
+        d = today - dt.timedelta(days=back)
+        if d.strftime("%a") not in rule["days"]:
+            continue
+        e = d + dt.timedelta(days=1 if crosses else 0)
+        start = dt.datetime(d.year, d.month, d.day, fh, fm, tzinfo=tz).astimezone(dt.timezone.utc)
+        end = dt.datetime(e.year, e.month, e.day, uh, um, tzinfo=tz).astimezone(dt.timezone.utc)
+        if start <= now < end:
+            return start, end
+    return None
+
+
+def active_standing(rules, now: dt.datetime, log=None) -> dict | None:
+    """The first valid standing rule whose window contains `now`, as {id, name, overrides,
+    start, end, rule}. The id names the window (rule + local start date), so `stop` ends only it."""
+    for i, rule in enumerate(rules if isinstance(rules, list) else []):
+        errs = validate_standing(rule)
+        if errs:
+            if log:
+                log(f"campaign: standing_campaigns[{i}] ignored (nothing in it applied): {'; '.join(errs)}")
+            continue
+        win = standing_window(rule, now)
+        if win:
+            day = win[0].astimezone(_zone(rule["timezone"])).date().isoformat()
+            return {"id": f"standing:{rule['name']}:{day}", "name": rule["name"],
+                    "overrides": rule["overrides"], "start": win[0], "end": win[1], "rule": rule}
+    return None
+
+
+def in_force(rules, review: Path, now: dt.datetime, log=None) -> tuple[str, dict | None, str]:
+    """Which overrides are in force and why: ("campaign", camp, why) | ("standing", std, why)
+    | ("config", None, why). A campaign.json in force wins; a standing window that Chuen
+    stopped stays off until the next window."""
+    camp = load_campaign(review, log)
+    ctl = load_control(review)
+    if overrides_active(camp, ctl, now):
+        return "campaign", camp, f".review/{CAMPAIGN_NAME} {camp['id']} is in force (it wins over any standing rule)"
+    std = active_standing(rules, now, log)
+    if not std:
+        return "config", None, ("no campaign in force and no standing rule window now"
+                                if rules else "no campaign in force and no standing rules")
+    if std["id"] in ctl.get("ended", {}):
+        return "config", None, (f"standing rule {std['name']}: this window {CFG['campaign_stopped_by_chuen_status']}; "
+                                "it applies again next window")
+    return "standing", std, (f"standing rule {std['name']}: inside its window {std['rule']['from']}-"
+                             f"{std['rule']['until']} {std['rule']['timezone']}, and no campaign in force")
 
 
 def load_campaign(review: Path, log=None) -> dict | None:
@@ -182,14 +301,16 @@ def overrides_active(camp: dict | None, ctl: dict, now: dt.datetime) -> bool:
     return parse_utc(camp["started_at"]) <= now < parse_utc(camp["stop_at"])
 
 
-def apply(cfg: dict, review: Path, now: dt.datetime | None = None, log=None) -> dict:
-    """config.json values with the campaign's overrides on top while it is active.
-    After stop_at (or disabled, or stopped) config.json applies again, with no edit."""
+def apply(cfg: dict, review: Path, now: dt.datetime | None = None, log=None, standing: bool = True) -> dict:
+    """config.json values with the campaign's overrides on top while it is active -- or, with no
+    campaign in force, a standing rule's (cfg standing_campaigns) inside its window.
+    After stop_at / the window (or disabled, or stopped) config.json applies again, with no edit.
+    `standing` False ignores the standing rules (the runner, for a test's temp repo)."""
     out = dict(cfg)
     try:
-        camp = load_campaign(review, log)
-        if overrides_active(camp, load_control(review), now or utcnow()):
-            ov = camp["overrides"]
+        kind, src, _ = in_force(cfg.get("standing_campaigns") if standing else None, review, now or utcnow(), log)
+        if kind != "config":
+            ov = src["overrides"]
             if "lane_slots" in ov:
                 out["lane_slots"] = {**cfg.get("lane_slots", {}), **ov["lane_slots"]}
             if "daily_spend_cap_usd" in ov:
@@ -220,6 +341,11 @@ def save_control(review: Path, ctl: dict) -> None:
     os.replace(tmp, path)
 
 
+def standing_rules(R) -> list | None:
+    """The runner's standing rules -- None for a test's temp repo, which must not follow the clock."""
+    return R.C.get("standing_campaigns") if R.aftercare_on() else None
+
+
 def dispatch_block(review: Path) -> str | None:
     """Why the runner may start nothing right now, or None. Read before every dispatch.
     A control.json that can't be read blocks nothing -- but one that says paused always does."""
@@ -246,7 +372,8 @@ def pause(review: Path, now: dt.datetime | None = None) -> str:
     return "paused: no new tasks start; running ones finish. `campaign.py resume` undoes it."
 
 
-def stop(review: Path, now: dt.datetime | None = None, what: str = "stop") -> str:
+def stop(review: Path, now: dt.datetime | None = None, what: str = "stop", rules=None) -> str:
+    """Pause, end the campaign, and end the standing rule's current window (`rules`)."""
     now = now or utcnow()
     ctl = load_control(review)
     if not ctl.get("paused"):
@@ -257,6 +384,10 @@ def stop(review: Path, now: dt.datetime | None = None, what: str = "stop") -> st
     if camp:
         ctl.setdefault("ended", {})[camp["id"]] = iso(now)
         msg += f" Campaign {camp['id']} ended; config.json values apply from here."
+    std = active_standing(rules, now)
+    if std:  # this window only: the rule itself is config, and is back next window
+        ctl.setdefault("ended", {})[std["id"]] = iso(now)
+        msg += f" Standing rule {std['name']} off until its next window."
     _event(ctl, what, now)
     save_control(review, ctl)
     return msg
@@ -345,7 +476,7 @@ def emergency_stop(R, now: dt.datetime | None = None) -> list[str]:
     grandchild of the lane with it (orchestra/README.md, "Process supervision")."""
     now = now or utcnow()
     review = R.REVIEW
-    lines = [stop(review, now, what="emergency-stop")]
+    lines = [stop(review, now, what="emergency-stop", rules=standing_rules(R))]
     for run in owned_runs(review):
         runner_pid, lane_pid, slug = run["pid"], run["lane_pid"], run["task"]
         runner_up = (bool(runner_pid) and runner_pid != os.getpid()
@@ -389,13 +520,22 @@ def fmt_left(delta: dt.timedelta) -> str:
     return f"{d} d {h} h" if d else f"{h} h {m} min"
 
 
-def campaign_line(review: Path, now: dt.datetime | None = None) -> str | None:
-    """One line for STATE NOW, e.g. 'Sprint: ends Wed 18:00, 1 d 22 h left, Claude ×3'."""
+def campaign_line(review: Path, now: dt.datetime | None = None, rules=None) -> str | None:
+    """One line for STATE NOW, e.g. 'Sprint: ends Wed 18:00, 1 d 22 h left, Claude ×3', or a
+    standing rule's 'Standing: nightly until Mon 09:00, ...' while its window is in force."""
     now = now or utcnow()
     camp = load_campaign(review)
     ctl = load_control(review)
     block = dispatch_block(review)
     tail = f" — dispatch {block}" if block else ""
+    std = active_standing(rules, now) if rules and not overrides_active(camp, ctl, now) else None
+    if std and std["id"] not in ctl.get("ended", {}):
+        ov = std["overrides"]
+        slots = ", ".join(f"{lane.title()} ×{n}" for lane, n in ov.get("lane_slots", {}).items())
+        cap = ov.get("daily_spend_cap_usd")
+        extra = (", " if slots else "") + f"${cap:g}/day" if cap is not None else ""
+        return (f"**Standing:** {std['name']} until {london(std['end']).strftime('%a %H:%M')}, "
+                f"{fmt_left(std['end'] - now)} left, {slots}{extra}{tail}")
     if not camp:
         return f"**Dispatch:** {block}" if block else None
     stop_at = parse_utc(camp["stop_at"])
@@ -425,7 +565,7 @@ def status_text(R, now: dt.datetime | None = None) -> str:
         errs = "; ".join(validate(_read_json(review / CAMPAIGN_NAME)) or ["unreadable JSON"])
         out.append(f"Campaign: .review/{CAMPAIGN_NAME} is INVALID and ignored: {errs}")
     elif not camp:
-        out.append("Campaign: none (config.json values apply)")
+        out.append(f"Campaign: none (no .review/{CAMPAIGN_NAME})")
     else:
         stop_at = parse_utc(camp["stop_at"])
         active = overrides_active(camp, ctl, now)
@@ -436,8 +576,26 @@ def status_text(R, now: dt.datetime | None = None) -> str:
                 f"  stop at {fmt_london(stop_at)} (source: {camp['stop_at_source']})"
                 + (f", {fmt_left(stop_at - now)} left" if now < stop_at else ""),
                 f"  overrides {json.dumps(camp['overrides'])}" + (" (in force)" if active else " (not in force)")]
+    rules = standing_rules(R)
+    kind, src, why = in_force(rules, review, now)
+    for i, rule in enumerate(rules or []):
+        name = rule.get("name", f"#{i}") if isinstance(rule, dict) else f"#{i}"
+        errs = validate_standing(rule)
+        if errs:
+            out.append(f"Standing rule {name}: INVALID and ignored: {'; '.join(errs)}")
+            continue
+        here = kind == "standing" and src["rule"] is rule
+        out.append(f"Standing rule {name}: {','.join(rule['days'])} {rule['from']}-{rule['until']} "
+                   f"{rule['timezone']}, overrides {json.dumps(rule['overrides'])}"
+                   + (f" (in force until {fmt_london(src['end'])}, {fmt_left(src['end'] - now)} left)"
+                      if here else " (not in force)"))
+    if rules is None and cfg.get("standing_campaigns"):
+        out.append("Standing rules: off for this repo (a test's temp repo; the real runner applies them)")
+    label = {"campaign": "campaign.json", "standing": "standing rule", "config": "config.json values"}[kind]
+    out.append(f"In force: {label} -- {why}")
     block = dispatch_block(review)
-    out.append(f"Dispatch: {block + ' (only `campaign.py resume` clears it)' if block else 'on'}")
+    out.append(f"Dispatch: {block + ' (only `campaign.py resume` clears it)' if block else 'on'}"
+               + (" -- the overrides above are set but nothing new starts" if block and kind != "config" else ""))
     out.append(f"Spend cap today: ${float(cfg['daily_spend_cap_usd']):.2f}")
     runs = {(r["lock"].name): r for r in owned_runs(review)}
     out.append("Slots:")
@@ -474,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.command == "pause":
         msg = pause(R.REVIEW)
     elif a.command == "stop":
-        msg = stop(R.REVIEW)
+        msg = stop(R.REVIEW, rules=standing_rules(R))
     elif a.command == "disable-schedule":
         msg = disable_schedule(R.REVIEW)
     elif a.command == "resume":

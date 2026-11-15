@@ -393,6 +393,23 @@ deadline lives in code, not in a chat that has to remember to edit
   `.review/campaign.json` sticks. To change the campaign, edit
   `.review/campaign.json`.
 
+**Standing rules** (`config.json` `standing_campaigns`, 15 Nov 2026) are the
+ordinary night without a hand-written `campaign.json`. Shipped: every night
+20:00–09:00 Europe/London, `{"daily_spend_cap_usd": 60, "lane_slots":
+{"claude": 2}}`. Each rule is `{name, days, from, until, timezone,
+overrides}`: `days` are the weekdays a window *starts* on, `from`/`until` are
+local wall-clock times (an `until` not after `from` ends the next day, so a
+DST change moves the UTC length, not 20:00 or 09:00), and `overrides` obey the
+same limits as a campaign's. The first rule whose window contains now
+applies, only while no `campaign.json` is in force — a hand-written campaign
+wins. Pause / stop / schedule-off still block dispatch; `stop` also ends the
+current window (`control.json` `ended`, keyed `standing:<name>:<start date>`),
+and the rule is back the next window. A bad rule is ignored whole and logged.
+Real repo only: with `ORCHESTRA_REPO` set (a test's temp repo) the runner
+ignores them, so tests never follow the clock. `status` prints each rule and
+an `In force:` line saying which source is in force and why; STATE NOW shows
+a `**Standing:**` line while one is.
+
 **Controls**, which write `.review/control.json`:
 
 | Command | Effect |

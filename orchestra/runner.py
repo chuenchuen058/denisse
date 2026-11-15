@@ -185,8 +185,14 @@ def validated(cfg: dict, defaults: dict, complete: list, say) -> dict:
     return out
 
 
+def aftercare_on() -> bool:
+    """Vault notes and pushes are for the real repo only, never a test's temp repo."""
+    return os.environ.get("ORCHESTRA_AFTERCARE") == "1" or "ORCHESTRA_REPO" not in os.environ
+
+
 def load_config(now_utc: dt.datetime | None = None, log_fn=None, path: Path | None = None) -> dict:
-    """config.json, then the campaign's overrides while it is active (orchestra/campaign.py),
+    """config.json, then the campaign's overrides while it is active -- or, with none in force,
+    a standing rule's inside its window, real repo only (orchestra/campaign.py),
     then ORCHESTRA_<KEY> env vars for a single run. Every key in config_defaults.json is
     present and of the right shape afterwards. `path` picks another config file (tests)."""
     say = log_fn or log
@@ -199,7 +205,8 @@ def load_config(now_utc: dt.datetime | None = None, log_fn=None, path: Path | No
             cfg = {k: v for k, v in (_read_json_object(p, say) or {}).items() if not k.startswith("_")}
             break
     cfg = validated(cfg, defaults, complete, say)
-    cfg = campaign.apply(cfg, REVIEW, now_utc or campaign.utcnow(), log_fn)
+    # Standing rules only for the real repo: a test's temp repo must not change with the clock.
+    cfg = campaign.apply(cfg, REVIEW, now_utc or campaign.utcnow(), log_fn, standing=aftercare_on())
     for k, v in list(cfg.items()):
         env = os.environ.get(f"ORCHESTRA_{k.upper()}")
         if env is not None:
@@ -2644,11 +2651,6 @@ def _lost_to_restart(task: Task, ts: dict, booted: dt.datetime, seconds: int, ra
     log(f"{status} {task.slug} after {seconds}s ({spent}, attempt not counted, re-run "
         f"{ts['lost_to_restart']} of {C['lost_to_restart_retries']}) {note}")
     return status
-
-
-def aftercare_on() -> bool:
-    """Vault notes and pushes are for the real repo only, never a test's temp repo."""
-    return os.environ.get("ORCHESTRA_AFTERCARE") == "1" or "ORCHESTRA_REPO" not in os.environ
 
 
 def tabs_enabled() -> bool:
