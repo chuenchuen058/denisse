@@ -243,6 +243,14 @@ C = load_config()
 # granted by --add-dir (the worktree's venv junction points outside the worktree). No
 # --allow-all-urls. Built-in GitHub MCP servers off, git push / gh denied, no ask_user: it can't
 # post as Chuen and can't stall on a question. Copilot reports no cost (unpriced_lanes).
+# qwen (Qwen Code) and deepseek (DeepSeek Harness, `dsh headless`), added 15 Nov 2026: run
+# with node from their npm package, so a CLI that isn't installed leaves its lane out. qwen
+# reads the prompt from stdin; --approval-mode yolo so it can edit and run the gate without a
+# prompt, with git push / gh excluded. dsh reads it from stdin (`-`), workspace-write sandbox,
+# approval never, plus --add-dir for the repo's .git (a worktree commits into the main .git).
+# Not signed in = auth_patterns (qwen "No auth type is selected", dsh MISSING_CREDENTIAL),
+# which park the lane like a limit and show auth_fix_hints[lane]. The pre-push hook still
+# refuses every push from a worktree.
 PROMPT_FILE_PLACEHOLDER = "{prompt-file}"
 
 
@@ -646,11 +654,14 @@ def detect_auth(lane: str, lane_log: Path) -> str | None:
     return None
 
 
-def auth_hit(text: str) -> str:
+def auth_hit(text: str, lane: str | None = None) -> str:
     """A sign-in failure as a limit message the LIMITED path understands: retry after
-    auth_retry_min, with the fix spelled out for status, hot.md and the dashboard."""
+    auth_retry_min, with the fix spelled out for status, hot.md and the dashboard: the lane's
+    own auth_fix_hints entry ("sign in to <agent>: <exact command>") if it has one, else
+    auth_fix_hint."""
     mins = int(C["auth_retry_min"])
-    return f"{text[:200]} | {C['auth_fix_hint']}; try again in {mins} minutes"
+    hint = (C.get("auth_fix_hints") or {}).get(lane) or C["auth_fix_hint"]
+    return f"{text[:200]} | {hint}; try again in {mins} minutes"
 
 
 _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug",
@@ -1480,7 +1491,7 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
                 "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
     verdict, reasons = parse_verdict(text, prompt_bounds=prompt_bounds)
     if verdict is None and detect_auth(rlane, log_path):
-        return {"verdict": "unavailable", "reasons": auth_hit(detect_auth(rlane, log_path)),
+        return {"verdict": "unavailable", "reasons": auth_hit(detect_auth(rlane, log_path), rlane),
                 "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
     if verdict is None and detect_limit(rlane, log_path):
         # 4 Nov 00:30: the reviewer hit the 5-hour limit and a good PASS was parked as "blocked"
@@ -2012,7 +2023,7 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
         hit = detect_limit(task.lane, REPORTS / f"{task.slug}.lane.log")
         auth = None if hit else detect_auth(task.lane, REPORTS / f"{task.slug}.lane.log")
         if auth:
-            hit = auth_hit(auth)
+            hit = auth_hit(auth, task.lane)
         if hit:
             return _limited(task, state, ts, hit, seconds, spent, provenance, run)
     stray = sorted(main_checkout_status() - before_status)

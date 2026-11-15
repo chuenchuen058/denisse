@@ -218,6 +218,20 @@ diff is picked the same way from `reviewer_lanes` (claude, codex, copilot; each 
 read-only command), never the lane that wrote it.
 `runner.py --dry-run` and `python -m orchestra.lane_pick explain <slug>` show the scores.
 
+**Qwen Code and DeepSeek Harness lanes** (15 Nov 2026): `qwen` (`@qwen-code/qwen-code`)
+and `deepseek` (`@deepseek-ai/dsh`, `dsh headless`) are in `lane_argv` and
+`lane_strengths` (one slot each, the `lane_slots` default), seeded below claude, codex and copilot, so they take `Lane: auto` work
+mostly when those are limited or full. A lane whose CLI isn't installed is left out. Not
+signed in, the run dies in a second with a message in `auth_patterns`; the lane then
+waits `auth_retry_min` like a limit, and its `auth_fix_hints` entry says what to do:
+
+| Lane | Sign in once, in a terminal |
+|---|---|
+| qwen | run `qwen` and choose a sign-in method |
+| deepseek | run `dsh web` and set the DeepSeek API key on its Models page (the key stays in dsh's own credential store) |
+
+Both are priced lanes (not in `unpriced_lanes`), so the daily spend cap applies to them.
+
 ## Handing work to the queue (`new_task.py`)
 
 Every agent that has real work for a repo hands it to the queue rather than
