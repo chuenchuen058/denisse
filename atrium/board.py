@@ -18,6 +18,7 @@ import re
 import subprocess
 import time
 import urllib.request
+from pathlib import Path
 
 from . import conf, context, interact, run_claude, snapshot, usage_ledger as tokens
 
@@ -465,6 +466,44 @@ def _node(cls: str, text: str, small: str = "") -> str:
             + (f' <small>{e(small)}</small>' if small else "") + '</span>')
 
 
+def roadmap_items(g: dict) -> list[dict]:
+    """A project's ROADMAP.md checklist (`- [x]` done, `- [!]` blocked, `- [ ]` to do) as
+    {title, status}; the first open item is "now" (what its Claude Code loop is building)."""
+    try:
+        text = Path(g["path"]).expanduser().read_text(encoding="utf-8")
+    except OSError:
+        return []
+    item, end = re.compile(g["item_pattern"], re.M), re.compile(g["title_end"])
+    out, now = [], False
+    for m in item.finditer(text):
+        status = g["marks"].get(m.group("mark"), "todo")
+        if status == "todo" and not now:
+            status, now = "now", True
+        out.append({"title": end.split(m.group("text").strip(), maxsplit=1)[0].strip(), "status": status})
+    return out
+
+
+def _roadmap_kids(g: dict, c: dict) -> list[str]:
+    items = roadmap_items(g)
+    kids = []
+    for s in g["statuses"]:
+        rows = [r for r in items if r["status"] == s["status"]]
+        if s.get("newest_first"):
+            rows.reverse()
+        if not rows:
+            continue
+        shown = rows[:s.get("max", g["max_per_status"])]
+        leaves = "".join(f'<li>{_node(s["class"], _cut(r["title"], c["item_chars"]))}</li>' for r in shown)
+        more = len(rows) - len(shown)
+        if more > 0:
+            leaves += f'<li>{_node(s["class"], g["more"].format(n=more))}</li>'
+        kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
+    if items and g.get("progress"):
+        done = sum(r["status"] == "done" for r in items)
+        kids.insert(0, f'<li>{_node(g["progress_class"], g["progress"].format(done=done, total=len(items), pct=round(100 * done / len(items))))}</li>')
+    return kids
+
+
 def _tree(x: dict) -> str:
     c = _b()["tree"]
     done_re = re.compile(c["done_pattern"])
@@ -500,6 +539,8 @@ def _tree(x: dict) -> str:
                 if more > 0:
                     leaves += f'<li>{_node(s["class"], x["live_words"]["more_files"].format(n=more))}</li>'
                 kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
+        elif g["source"] == "roadmap":
+            kids = _roadmap_kids(g, c)
         if kids:
             branches.append(f'<ul data-group="{e(interact.group_key(g))}"><li><span class="nd">{e(g["title"])}</span>'
                             f'<ul>{"".join(kids)}</ul></li></ul>')

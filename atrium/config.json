@@ -574,7 +574,49 @@
            "statuses": [{"status": "queued", "label": "Queued", "class": "s"},
                         {"status": "parked", "label": "Parked", "class": "u"},
                         {"status": "draft", "label": "Drafts to approve", "class": "l"}],
-           "urgent_priorities": ["urgent"], "urgent_class": "u", "max_per_status": 4}
+           "urgent_priorities": ["urgent"], "urgent_class": "u", "max_per_status": 4},
+          {
+            "key": "roblox",
+            "title": "Steal a Specimen (Roblox)",
+            "source": "roadmap",
+            "path": "~/GitHub/steal-a-specimen/ROADMAP.md",
+            "item_pattern": "^- \\[(?P<mark>.)\\] (?P<text>.+)$",
+            "marks": {
+              "x": "done",
+              "!": "blocked",
+              " ": "todo"
+            },
+            "title_end": "\\s*(?:\\(|:| - |\\. )",
+            "progress": "{done} of {total} done ({pct}%)",
+            "progress_class": "d",
+            "more": "+ {n} more",
+            "max_per_status": 6,
+            "statuses": [
+              {
+                "status": "now",
+                "label": "Building now",
+                "class": "s"
+              },
+              {
+                "status": "blocked",
+                "label": "Blocked",
+                "class": "u"
+              },
+              {
+                "status": "todo",
+                "label": "Up next",
+                "class": "l",
+                "max": 6
+              },
+              {
+                "status": "done",
+                "label": "Done",
+                "class": "d",
+                "newest_first": true,
+                "max": 4
+              }
+            ]
+          }
         ],
         "legend": [{"class": "u", "text": "urgent / parked"}, {"class": "s", "text": "open"},
                    {"class": "l", "text": "later"}, {"class": "d", "text": "done"}]
@@ -784,7 +826,8 @@
             {"key": "all", "label": "All", "groups": []},
             {"key": "you", "label": "Waiting on you", "groups": ["you"]},
             {"key": "orchestra", "label": "Orchestra", "groups": ["orchestra"]},
-            {"key": "reels", "label": "Reels", "groups": ["reels"]}
+            {"key": "reels", "label": "Reels", "groups": ["reels"]},
+            {"key": "roblox", "label": "Roblox", "groups": ["roblox"]}
           ],
           "rows": ".tree li:not(:has(li)), [data-key=\"up_next\"] li, [data-key=\"credits\"] li, [data-key=\"today\"] li, [data-key=\"activity\"] li",
           "quick": {"placeholder": "Filter…  /", "label": "Filter tasks by text"}
