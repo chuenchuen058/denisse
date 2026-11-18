@@ -1,0 +1,5 @@
+{
+  "roadmap": "atrium/ROADMAP.md",
+  "prompt_file": ".claude-loop-prompt.md",
+  "allowed_tools": "Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(git show:*),Bash(.venv/Scripts/python.exe -m unittest:*),Bash(.venv/Scripts/python.exe -m atrium:*),Bash(.venv/Scripts/python.exe -c:*)"
+}
