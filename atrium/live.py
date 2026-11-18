@@ -180,11 +180,25 @@ def _markets() -> tuple[list, dict | None]:
     """The Markets card's tickers and insiders block from markets_file under the hub folder
     (markets/ writes it); nothing when it is absent or not the expected shape. Read from the
     served .review, not the working directory (it was Path(".review") before 15 Nov 2026)."""
-    data, _ = snapshot.read_json(_review() / snapshot._c()["paths"]["hub"] / _c()["markets_file"])
+    tickers, insiders, _ = _markets_read()
+    return tickers, insiders
+
+
+def _markets_read() -> tuple[list, dict | None, dict]:
+    """_markets() plus what the card needs to explain an empty list: the file's name, why it
+    could not be read ("" when it could; snapshot.read_json's words) and when it was written."""
+    p = _review() / snapshot._c()["paths"]["hub"] / _c()["markets_file"]
+    data, why = snapshot.read_json(p)
+    info = {"file": p.name, "why": why, "written": None}
+    try:
+        info["written"] = dt.datetime.fromtimestamp(p.stat().st_mtime)
+    except OSError:
+        pass
     if not isinstance(data, dict):
-        return [], None
+        info["why"] = why or "not_object"
+        return [], None, info
     tickers = data.get("tickers") if isinstance(data.get("tickers"), list) else []
-    return tickers, data.get("insiders") if isinstance(data.get("insiders"), dict) else None
+    return tickers, (data.get("insiders") if isinstance(data.get("insiders"), dict) else None), info
 
 
 def collect() -> dict:
@@ -212,8 +226,7 @@ def _collect() -> dict:
         if r["status"] == "queued" and r["id"] not in held:
             queued[r["lane"]] = queued.get(r["lane"], 0) + 1
     agents = []
-    lc = c["board"]["limits"]  # a reset not today shows its day, as on the Limits card
-    for a in c["agents"]:
+    for a in c["agents"]:  # a reset not today shows its day, as on the Limits card (board._until)
         u = usage.get(a["lane"], {})
         busy, slots = u.get("busy", 0), u.get("slots", 0)
         lim = limits.get(a["lane"])
@@ -225,7 +238,7 @@ def _collect() -> dict:
                else words["why_battery"] if pw.get("ac") is False else words["why_none"]) if n else ""
         # the runner's record: the usage row marks it (limited_until) or, older rows, doesn't know it
         if lim and lim > now and (u.get("state") != "bad" or u.get("limited_until")):
-            status = words["until"].format(time=board._when(lim, now, lc["time_today"], lc["time_other"]))
+            status = words["until"].format(time=board._until(lim, now))
         elif quota:
             status = quota
         else:
@@ -260,9 +273,10 @@ def _collect() -> dict:
         progress.append({"key": b["key"], "label": b["label"], "colour": b["colour"],
                          "pct": round(min(100, 100 * v["v"] / v["m"]), 1) if v["m"] else 0,
                          "text": labels.get(f'progress_{b["key"]}', b["text"]).format(**v)})
-    markets, insiders = _safe(_markets, ([], None))
+    markets, insiders, markets_info = _safe(_markets_read, ([], None, {}))
     mission = board.build({"now": now, "t": t, "state": state, "agents": agents, "usage": usage, "where": where,
-                           "timeline": timeline, "progress": progress, "markets": markets, "insiders": insiders, "power": pw,
+                           "timeline": timeline, "progress": progress, "markets": markets, "insiders": insiders,
+                           "markets_info": markets_info, "gamemode": gamemode_view(), "power": pw,
                            "live_words": words, "titles": titles, "counts": counts, "failed": failed})
     return {"title": c["title"], "subtitle": c["subtitle"], "panels": c["panels"], "headings": c["headings"],
             "board": mission,
@@ -304,6 +318,9 @@ def dress(data: dict, gm: dict) -> dict:
     if not c or "board" not in data:
         return data
     b = dict(data["board"], header=board.dress_header(data["board"]["header"], gm, data["board"].get("running_n", 0)))
+    if gm.get("on"):  # the board is not rebuilt while it is on: its idle lines say why nothing runs
+        reason = board.gamemode_reason(gm)
+        b["cards"] = [dict(card, html=board.idle_swap(card["html"], reason)) for card in b["cards"]]
     page = {k: c[k] for k in ("http_path", "key", "confirm_one", "confirm_many", "busy", "failed")}
     return dict(data, board=b, gamemode=dict(page, on=bool(gm.get("on"))))
 
@@ -368,20 +385,25 @@ class Hub:
         self.key = None  # (which build, which game mode) self.shown was made from
         self.version = 0
         self.at = 0.0
+        self.day = None  # the date self.data was built on
 
     def get(self) -> tuple[int, dict]:
         """(version, data). A build that fails keeps the last good copy (tried again next poll);
         with none yet it raises, and /data answers 503 with the reason. While game mode is on
-        nothing is rebuilt (no tables, no git, no token scans): the last board, with its line."""
+        nothing is rebuilt (no tables, no git, no token scans): the last board, with its line.
+        The one exception is a new day: yesterday's board would show yesterday's runs as today's
+        (18 Nov 2026: game mode was left on overnight), so the first poll of a day builds once."""
         with self.lock:
             gm = gamemode_view()
-            if not (gm.get("on") and self.data is not None):
+            today = dt.date.today()
+            if not (gm.get("on") and self.data is not None and self.day == today):
                 # a token scan or a worktree re-read that landed in the background: rebuild
                 fp = (fingerprint(), usage_ledger.generation(), cursors.generation())
-                if self.data is None or fp != self.fp or time.monotonic() - self.at >= _c()["refresh_s"]:
+                if (self.data is None or fp != self.fp or self.day != today
+                        or time.monotonic() - self.at >= _c()["refresh_s"]):
                     try:
                         self.data = collect()
-                        self.fp, self.at, self.built = fp, time.monotonic(), self.built + 1
+                        self.fp, self.at, self.built, self.day = fp, time.monotonic(), self.built + 1, today
                     except Exception:
                         if self.data is None:
                             raise

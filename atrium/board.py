@@ -62,6 +62,68 @@ def _none(words: dict) -> str:
     return f'<div class="none">{e(words["empty"])}</div>'
 
 
+def _until(t: dt.datetime, now: dt.datetime) -> str:
+    """A reset time (config "limits"): today's as a time, one this week with its weekday, one
+    further off with its date (on 18 Nov 2026 a reset on 1 Dec read "Tue 00:00")."""
+    c = _b()["limits"]
+    days = abs((t.date() - now.date()).days)
+    return t.strftime(c["time_today"] if not days else c["time_other"] if days < c["far_days"] else c["time_far"])
+
+
+# -- why nothing ran today (config "idle") ------------------------------------------
+IDLE_OPEN, IDLE_CLOSE = '<div class="none idle">', '</div>'
+
+
+def gamemode_reason(gm: dict, now: dt.datetime | None = None) -> str:
+    """The idle line while game mode is on, from gamemode.summary()."""
+    c = _b()["idle"]
+    since = _dt(gm.get("since"))
+    if not since:
+        return c["words"]["paused_unknown"]
+    return c["words"]["gamemode"].format(time=_when(since, now or dt.datetime.now(), c["time_today"], c["time_other"]))
+
+
+def idle_reason(x: dict) -> tuple[str, bool]:
+    """(why no run ended today, whether Orchestra is paused): game mode, the runner's own pause,
+    a runner that stopped ticking, battery, else just when the last run was."""
+    c = _b()["idle"]
+    w, now = c["words"], x["now"]
+    stamp = lambda t: _when(t, now, c["time_today"], c["time_other"])  # noqa: E731
+    gm = x.get("gamemode") or {}
+    if gm.get("on"):
+        return gamemode_reason(gm, now), True
+    ctl = _json_file(snapshot.REVIEW / c["control_file"])
+    if ctl.get("paused"):
+        at = _dt(ctl.get("paused_at"))
+        return (w["paused"].format(time=stamp(at)) if at else w["paused_unknown"]), True
+    newest = max((end for _, _, end in _runs(x.get("state") or {})), default=None)
+    last = w["last_run"].format(time=stamp(newest)) if newest else w["never"]
+    tick = _dt(_json_file(snapshot.REVIEW / c["uptime_file"]).get("last_tick"))
+    if tick and (now - tick).total_seconds() > c["tick_stale_min"] * 60:
+        return w["not_ticking"].format(time=stamp(tick), last=last), False
+    if (x.get("power") or {}).get("ac") is False and not snapshot._config().get(c["battery_key"]):
+        return w["battery"].format(last=last), False
+    return w["no_runs"].format(last=last), False
+
+
+def idle_line(x: dict, text: str = "") -> str:
+    """The empty state of a card about today's runs: the reason, never "no data yet"."""
+    return f'{IDLE_OPEN}{e(text or x.get("idle") or x["words"]["empty"])}{IDLE_CLOSE}'
+
+
+def lane_idle(a: dict, x: dict) -> str:
+    """A lane's own reason for no run today: its limit, unless Orchestra as a whole is paused."""
+    if (a.get("until") or a.get("quota")) and not x.get("idle_paused"):
+        return _b()["idle"]["words"]["lane_limited"].format(label=a["label"], status=a.get("status") or a.get("quota") or "")
+    return x.get("idle") or x["words"]["empty"]
+
+
+def idle_swap(html_text: str, reason: str) -> str:
+    """html_text with every idle line saying reason (live.dress: game mode came on after the build)."""
+    return re.sub(re.escape(IDLE_OPEN) + r"[^<]*" + re.escape(IDLE_CLOSE),
+                  lambda _m: f"{IDLE_OPEN}{e(reason)}{IDLE_CLOSE}", html_text)
+
+
 # -- reads ------------------------------------------------------------------------
 def log_lines() -> list[tuple[dt.datetime, str]]:
     """(time, rest) of the runner.log's newest lines, oldest first; other lines are skipped."""
@@ -210,8 +272,7 @@ def lane_quota(state: dict, lane: str, now: dt.datetime) -> str:
         return ""
     until = _dt(rec.get("limited_until"))
     if until and until > now:
-        lc = _b()["limits"]
-        return q["until"].format(time=_when(until, now, lc["time_today"], lc["time_other"]))
+        return q["until"].format(time=_until(until, now))
     return q["unknown"]
 
 
@@ -268,13 +329,16 @@ def _header(x: dict, runs: list[dict]) -> tuple[dict, str]:
     w, lw, b = x["words"], x["live_words"], _b()
     stuck = sum(r["stuck"] for r in runs)
     limited = [a for a in x["agents"] if a["until"] or a.get("quota")]
+    free = sum(a["state"] != "bad" for a in x["agents"])
     if stuck:
         level, text = "bad", w["verdict_stuck"].format(n=stuck)
-    elif limited:
-        a, lc = limited[0], b["limits"]
-        level, text = "warn", (w["verdict_limited"].format(
-            label=a["label"], time=_when(_dt(a["until"]), x["now"], lc["time_today"], lc["time_other"]))
-            if a["until"] else w["verdict_quota"].format(label=a["label"], status=a["quota"]))
+    elif limited and not free:  # nobody can take work: that is worth a warning
+        resets = sorted(t for t in (_dt(a["until"]) for a in limited if a["until"]) if t)
+        level, text = "warn", (w["verdict_all_limited"].format(time=_until(resets[0], x["now"])) if resets
+                               else w["verdict_all_limited_unknown"])
+    elif limited:  # some lanes are out, the others carry on: said, not warned about
+        level, text = "ok", w["verdict_some_limited"].format(
+            free=free, total=len(x["agents"]), names=w["verdict_names_join"].join(a["label"] for a in limited))
     else:
         level, text = "ok", w["verdict_ok"]
     p = x["power"]
@@ -368,8 +432,7 @@ def _lane_card(a: dict, x: dict, runs: list[dict]) -> str:
                        f'data-timeout-s="{r["timeout_s"] or ""}"></div>')
     elif a["until"]:
         state = w["state_limited"]
-        until = _dt(a["until"])
-        meta.append(w["resets"].format(time=_when(until, x["now"], w["resets_today"], w["resets_other"])))
+        meta.append(w["resets"].format(time=_until(_dt(a["until"]), x["now"])))
     elif a.get("quota"):
         state = w["state_limited"]
         meta.append(a["quota"])
@@ -654,7 +717,7 @@ def _credits(x: dict) -> str:
     runs = sorted(((slug, h, end) for slug, h, end in _runs(x["state"]) if end.date() == now.date()),
                   key=lambda r: r[2], reverse=True)[:c["max"]]
     if not runs:
-        return _none(w)
+        return idle_line(x)
     items = []
     for slug, h, _ in runs:
         spent = str(h.get("spent") or "")
@@ -672,6 +735,9 @@ def _limits(x: dict) -> str:
     lanes = x["state"].get("lanes") if isinstance(x["state"].get("lanes"), dict) else {}
     if not x["agents"]:
         return _none(w)
+    ran: dict = {}  # lane -> when its newest run ended
+    for _, h, end in _runs(x["state"]):
+        ran[h.get("lane")] = max(end, ran.get(h.get("lane"), end))
     rows = []
     for a in x["agents"]:
         rec = lanes.get(a["lane"]) if isinstance(lanes.get(a["lane"]), dict) else {}
@@ -679,9 +745,16 @@ def _limits(x: dict) -> str:
         if until and until > now:
             span = (until - since).total_seconds() if since and since < until else 0
             pct = round(min(100, max(0, 100 * (now - since).total_seconds() / span))) if span else 0
-            text, cls = w["limit_until"].format(time=_when(until, now, c["time_today"], c["time_other"])), "cd bad"
+            days = (until.date() - now.date()).days
+            text = (w["limit_far"].format(time=_until(until, now), days=days) if days >= c["far_days"]
+                    else w["limit_until"].format(time=_until(until, now)))
+            cls = "cd bad"
         elif a.get("quota"):
             pct, text, cls = 0, a["quota"], "cd bad"
+        elif (until and (now - until).days < c["passed_days"]
+              and not (a["lane"] in ran and ran[a["lane"]] > until)):
+            # the reset has passed but the lane has not run since: free on paper, not yet tried
+            pct, text, cls = 100, w["limit_passed"].format(time=_until(until, now)), "cd sub"
         else:
             pct, text, cls = 0, w["limit_none"], "cd sub"
         rows.append(f'<div class="reset" style="--c:{e(a["colour"])}"><b>{e(a["label"])}</b>'
@@ -714,7 +787,7 @@ def _today(x: dict) -> str:
     c, w = _b()["today"], x["words"]
     rows = sorted(x["timeline"], key=lambda r: r["start"], reverse=True)[:c["max"]]
     if not rows:
-        return _none(w)
+        return idle_line(x)
     items = []
     for r in rows:
         at = c["time"].format(h=int(r["start"]), m=int(round((r["start"] % 1) * 60)) % 60)
@@ -730,14 +803,23 @@ def _projects(x: dict) -> str:
     c = _b()["projects"]
     lead = re.compile(c["lead_pattern"])
     skip = tuple(s.upper() for s in c["skip"])
-    items = []
+    rows = []
     for t in _hot_bullets(c["note"], c["section"]):
-        if not t or t.upper().startswith(skip):
+        if not t or t.upper().startswith(skip) or snapshot.done_line(t):  # struck through = finished
             continue
         m = lead.match(t)
         who, text = (m.group("who") or "", m.group("text")) if m else ("", t)
-        items.append(f'<li><b>{e(who)}</b><span>{e(_cut(text, c["item_chars"]))}</span></li>')
-    return f'<ul>{"".join(items[:c["max"]])}</ul>' if items else _none(x["words"])
+        try:
+            day = dt.date.fromisoformat(m.group("date")) if m and m.group("date") else None
+        except ValueError:
+            day = None
+        rows.append((day, who, text))
+    if c.get("newest_first"):  # dated lines newest first, undated after them, each in the note's order
+        rows.sort(key=lambda r: (r[0] is None, -r[0].toordinal() if r[0] else 0))
+    items = [f'<li><b>{e(who)}</b><span>{e(_cut(text, c["item_chars"]))}</span>'
+             + (f'<span class="why">{e(day.strftime(c["date_format"]))}</span>' if day and c.get("date_format") else "")
+             + '</li>' for day, who, text in rows[:c["max"]]]
+    return f'<ul>{"".join(items)}</ul>' if items else _none(x["words"])
 
 
 def _progress(x: dict) -> str:
@@ -762,7 +844,22 @@ def _markets(x: dict) -> str:
             change, cls = "", ""
         items.append(f'<li><b>{e(r["ticker"])}</b><span class="t">{e(r.get("price", ""))}</span>'
                      f'<span class="why {cls}">{e(change)}</span></li>')
-    html = f'<ul>{"".join(items)}</ul>' if items else _none(x["words"])
+    info = x.get("markets_info") or {}
+    stamp = lambda t: _when(t, x["now"], c["time_today"], c["time_other"])  # noqa: E731
+    written = info.get("written")
+    if items:
+        html = f'<ul>{"".join(items)}</ul>'
+        if written and (x["now"] - written).total_seconds() > c["stale_hours"] * 3600:
+            html += f'<div class="none cant">{e(c["stale"].format(time=stamp(written)))}</div>'
+    elif info.get("why") == "missing":  # never written: say so, and what would write it
+        html = f'<div class="none">{e(c["none_missing"].format(file=info.get("file", "")))}</div>'
+    elif info.get("why"):
+        why = (_b().get("source_why") or {}).get(info["why"], info["why"])
+        html = f'<div class="none cant">{e(x["words"]["cant_read"].format(name=info.get("file", ""), why=why))}</div>'
+    elif written:
+        html = f'<div class="none">{e(c["none_empty"].format(file=info.get("file", ""), time=stamp(written)))}</div>'
+    else:
+        html = _none(x["words"])
     return html + _insiders(x.get("insiders"), c)
 
 
@@ -847,6 +944,10 @@ def build(x: dict) -> dict:
     x = dict(x, words=b["words"], log=log_lines())
     if "counts" not in x:
         x["counts"] = day_counts(x["state"], x["now"], x["log"], *_open_ids(x["t"]))
+    try:
+        x["idle"], x["idle_paused"] = idle_reason(x)
+    except Exception:  # noqa: BLE001 -- no reason to give: the cards fall back to the empty word
+        x["idle"], x["idle_paused"] = "", False
     problems = source_problems(b)
     for table, why in (x.get("failed") or {}).items():
         for cid in (b.get("table_cards") or {}).get(table, []):

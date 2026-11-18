@@ -184,13 +184,16 @@ class BoardFixtureTest(BoardBase):
         d = self.live.collect()
         fav = d["board"]["favicon"]
         self.assertEqual(fav["arcs"], [a["colour"] for a in SHIPPED["live"]["agents"]])
-        self.assertEqual(fav["dot"], BOARD["theme"][BOARD["favicon"]["scheme"]]["warn"])  # two lanes are limited
+        # two lanes are limited, two can still take work: said in the verdict, not a warning
+        self.assertEqual(fav["dot"], BOARD["theme"][BOARD["favicon"]["scheme"]]["ok"])
         # 2 header: the verdict line and the pill with working/stuck counts and battery
         self.assertIn("header", seen.sections)
-        until = (self.now + dt.timedelta(hours=3)).strftime(words["verdict_time"])
-        later = (self.now + dt.timedelta(hours=5)).strftime(words["verdict_time"])
-        self.assertEqual(d["board"]["verdict"], {  # the first limited lane, in the config's order
-            "level": "warn", "text": words["verdict_limited"].format(label="Copilot", time=later),
+        until = (self.now + dt.timedelta(hours=3)).strftime(BOARD["limits"]["time_today"])
+        later = (self.now + dt.timedelta(hours=5)).strftime(BOARD["limits"]["time_today"])
+        self.assertEqual(d["board"]["verdict"], {  # the limited lanes, in the config's order
+            "level": "ok", "text": words["verdict_some_limited"].format(
+                free=sum(a["state"] != "bad" for a in d["agents"]), total=len(d["agents"]),
+                names=words["verdict_names_join"].join(["Copilot", "Codex"])),
             "pill": words["pill"].format(working=1, stuck=0) + words["pill_power"].format(icon=lw["battery"], pct=64)})
         self.assertIn(d["board"]["verdict"]["text"], seen.chunks)
         self.assertIn(d["board"]["verdict"]["pill"], seen.chunks)
@@ -381,7 +384,7 @@ class CrossCheckTest(BoardBase):
         self.state(lambda st: st.update(lanes={"codex": {"limited_until": until.isoformat(timespec="seconds")}}))
         d = self.live.collect()
         day = until.strftime(BOARD["limits"]["time_other"])
-        self.assertEqual(d["board"]["verdict"]["text"], BOARD["words"]["verdict_limited"].format(label="Codex", time=day))
+        self.assertIn("Codex", d["board"]["verdict"]["text"])
         codex = next(a for a in d["agents"] if a["lane"] == "codex")
         self.assertEqual(codex["status"], SHIPPED["live"]["words"]["until"].format(time=day))
         self.assertIn(BOARD["words"]["limit_until"].format(time=day), section(board.render(d), "limits"))
@@ -470,8 +473,17 @@ class BoardEmptyTest(BoardBase):
         page = self.page()
         seen = read(page)
         words, lw = BOARD["words"], SHIPPED["live"]["words"]
-        for key in ("tree", "up_next", "tokens", "credits", "activity", "today", "projects", "markets"):
+        for key in ("tree", "up_next", "tokens", "activity", "projects"):
             self.assertIn(f'<div class="none">{words["empty"]}</div>', section(page, key), key)
+            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", section(page, key)), key)
+        # the cards about today's runs and the markets say why they are empty, still with no figure
+        never = BOARD["idle"]["words"]["never"]
+        for key in ("credits", "today", "lane:claude"):
+            self.assertIn(never, section(page, key), key)
+            self.assertNotIn(words["empty"], section(page, key), key)
+        self.assertIn(html.escape(BOARD["markets"]["none_missing"].format(file=SHIPPED["live"]["markets_file"])),
+                      section(page, "markets"))
+        for key in ("credits", "today", "markets"):
             self.assertIsNone(re.search(r">[^<]*\d[^<]*<", section(page, key)), key)
         self.assertIn(lw["nobody_working"], section(page, "cursors"))
         self.assertEqual(seen.sections.count("lane"), len(SHIPPED["live"]["agents"]))

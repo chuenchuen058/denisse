@@ -39,8 +39,8 @@ def page_cfg() -> dict:
 
 
 # -- a lane card, opened ------------------------------------------------------------
-def _block(label: str, rows: list[str], empty: str) -> str:
-    return f'<div class="mh">{e(label)}</div>' + ("".join(rows) or f'<div class="none">{e(empty)}</div>')
+def _block(label: str, rows: list[str], empty: str, empty_html: str = "") -> str:
+    return f'<div class="mh">{e(label)}</div>' + ("".join(rows) or empty_html or f'<div class="none">{e(empty)}</div>')
 
 
 def _line(time: str, text: str, result: str = "", cls: str = "", task: str = "") -> str:
@@ -70,7 +70,8 @@ def lane_detail(a: dict, x: dict, mine: list[dict]) -> str:
                       key=lambda r: r["start"], reverse=True)[:c["max_runs"]]
         parts.append(_block(w["earlier"], [
             _line(t.format(h=int(r["start"]), m=int(round((r["start"] % 1) * 60)) % 60), r["task"],
-                  r["result"], r["cls"], r.get("id", "")) for r in done], empty))
+                  r["result"], r["cls"], r.get("id", "")) for r in done], empty,
+            board.idle_line(x, board.lane_idle(a, x))))  # nothing finished: why, not "no data yet"
     queued = [t for t in board._queued(x) if t["lane"] == a["lane"]][:c["max_queued"]]
     if queued:
         parts.append(_block(w["queued"], [_line("", t["task"], task=t["id"]) for t in queued], empty))

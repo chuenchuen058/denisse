@@ -74,6 +74,7 @@ button.theme.gm:disabled{opacity:.6;cursor:progress}
 .card-today li,.card-projects li,.card-markets li,.card-funds li{display:flex;gap:12px;padding:7px 0;font-size:14px}
 .card-today li b,.card-projects li b,.card-markets li b,.card-funds li b{width:56px;flex:none;color:var(--sub);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card-today li .t,.card-markets li .t{margin-right:auto}
+.card-projects li .why{margin-left:auto;color:var(--sub);font-variant-numeric:tabular-nums}
 .card-funds li b{width:auto;min-width:56px;max-width:40%}.card-funds li.watch b{color:var(--accent)}
 .card-funds h4.date{margin-top:10px}.fine{color:var(--sub);font-size:12px;line-height:1.45;margin:10px 0 0}
 .card-activity li{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px}
@@ -114,6 +115,7 @@ button.theme.gm:disabled{opacity:.6;cursor:progress}
 .note{margin-top:10px}
 .reset{display:grid;grid-template-columns:90px 1fr 110px;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--line);font-size:14px}
 .reset.wide{grid-template-columns:150px 1fr 110px}
+.card-limits .reset{grid-template-columns:90px 1fr 230px}
 h3+.reset{border-top:0}
 .bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;border-radius:8px;background:var(--c);transition:width .6s ease}
