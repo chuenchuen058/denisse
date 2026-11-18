@@ -108,15 +108,17 @@ function tween(el, from, to) {
   requestAnimationFrame(step);
 }
 // New HTML into el; a counted number that changed runs from its old value. Nothing runs per tick.
+// What el shows is remembered on the element itself (el.shownHtml), not in a data- attribute: a
+// copy of the HTML in an attribute is the whole card again, escaped, in the page's DOM.
 function swap(el, html) {
   const sel = D.board.ix.count.selector, old = [...el.querySelectorAll(sel)].map(n => n.textContent);
   el.innerHTML = html;
-  el.dataset.html = html;
+  el.shownHtml = html;
   el.querySelectorAll(sel).forEach((n, i) => { if (old[i] !== undefined && old[i] !== n.textContent) tween(n, old[i], n.textContent); });
 }
 function rings(html) {
   const box = $("rings"), arc = r => r.querySelectorAll("circle")[1], was = {};
-  if (box.dataset.html === html) return;
+  if (box.shownHtml === html) return;
   for (const r of box.querySelectorAll("[data-ring]")) was[r.dataset.ring] = arc(r) ? getComputedStyle(arc(r)).strokeDasharray : "";
   swap(box, html);
   if (ONCE || calm.matches) return;
@@ -144,10 +146,10 @@ function cards() {
     el.className = `w ${c.cls}`;
     el.style.cssText = c.style;
     if (c.rows !== undefined) {  // who's editing what: the pointer layer outlives every update
-      if (!el.querySelector(".layer")) { el.innerHTML = c.html; el.dataset.html = c.rows; }
+      if (!el.querySelector(".layer")) { el.innerHTML = c.html; el.shownHtml = c.rows; }
       el.querySelector("h3").textContent = c.heading;
-      if (el.dataset.html !== c.rows) { el.querySelector(".rows").innerHTML = c.rows; el.dataset.html = c.rows; }
-    } else if (el.dataset.html !== c.html) swap(el, c.html);
+      if (el.shownHtml !== c.rows) { el.querySelector(".rows").innerHTML = c.rows; el.shownHtml = c.rows; }
+    } else if (el.shownHtml !== c.html) swap(el, c.html);
   }
   for (const el of [...grid.children]) if (!order.includes(el)) el.remove();
   // only touch the document order when it changed: moving a card would restart its pointers

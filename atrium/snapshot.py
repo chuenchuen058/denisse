@@ -193,7 +193,8 @@ def _probe(spec: dict, timeout: float, unknown: str) -> str:
     """Run spec["command"]: spec["yes"] if it worked (and its output names spec["image"],
     when one is given), else spec["no"]; `unknown` if it couldn't run at all."""
     try:
-        q = subprocess.run(spec["command"], capture_output=True, text=True, timeout=timeout)
+        q = subprocess.run(spec["command"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         ok = spec["image"] in q.stdout if spec.get("image") else q.returncode == 0
         return spec["yes"] if ok else spec["no"]
     except (OSError, subprocess.SubprocessError):

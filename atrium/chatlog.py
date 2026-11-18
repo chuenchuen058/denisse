@@ -72,9 +72,10 @@ def save(writer: str, body: str, vault: Path | None = None, now: dt.datetime | N
     git = list(c["git"])
     try:
         subprocess.run([*git, "add", "--", *files], cwd=vault, check=True, capture_output=True,
-                       text=True, timeout=c["git_timeout_s"])
+                       text=True, encoding="utf-8", errors="replace", timeout=c["git_timeout_s"])
         subprocess.run([*git, "commit", "-q", "-m", w["commit"].format(**kw), "--", *files], cwd=vault,
-                       check=True, capture_output=True, text=True, timeout=c["git_timeout_s"])
+                       check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=c["git_timeout_s"])
         out["committed"] = True
     except (OSError, subprocess.SubprocessError) as exc:
         out["error"] = (getattr(exc, "stderr", "") or str(exc)).strip()

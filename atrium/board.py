@@ -96,7 +96,8 @@ def _ollama() -> dict | None:
 def _gpu_line() -> str:
     c = _b()["local"]
     try:
-        r = subprocess.run(c["gpu_command"], capture_output=True, text=True, timeout=c["gpu_timeout_s"])
+        r = subprocess.run(c["gpu_command"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=c["gpu_timeout_s"])
     except (OSError, subprocess.SubprocessError):
         return ""
     return (r.stdout.splitlines() or [""])[0] if r.returncode == 0 else ""

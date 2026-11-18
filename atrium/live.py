@@ -308,14 +308,22 @@ def dress(data: dict, gm: dict) -> dict:
     return dict(data, board=b, gamemode=dict(page, on=bool(gm.get("on"))))
 
 
+def wire(obj) -> str:
+    """obj as the JSON this server sends (/data, /events, the drawer): ASCII only, every other
+    character a backslash-u escape. Whatever reads the bytes (the page, curl in a console, a script
+    that guesses the charset) decodes the same text, so a middle dot or an ellipsis can never
+    arrive as mojibake or U+FFFD (18 Nov 2026: /data read outside the browser showed both)."""
+    return json.dumps(obj, ensure_ascii=True)
+
+
 def payload(data: dict, version: int) -> str:
     now = dt.datetime.now()
     midnight = dt.datetime.combine(now.date(), dt.time())
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
     from . import run_claude
-    return json.dumps(dict(data, version=version, now_h=round(_hours(now, midnight), 4),
-                           day=now.date().isoformat(), run=run_claude.page_cfg()), ensure_ascii=False)
+    return wire(dict(data, version=version, now_h=round(_hours(now, midnight), 4),
+                     day=now.date().isoformat(), run=run_claude.page_cfg()))
 
 
 # -- noticing a change -----------------------------------------------------------
@@ -424,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
             from . import interact
             tid = (parse_qs(self.path.partition("?")[2]).get("id") or [""])[0]
             found, html_text = interact.task_detail(tid)
-            return self._send(200 if found else 404, json.dumps({"html": html_text}, ensure_ascii=False).encode("utf-8"),
+            return self._send(200 if found else 404, wire({"html": html_text}).encode("utf-8"),
                               "application/json; charset=utf-8")
         page = HERE / _c()["page_dir"]
         name = "index.html" if path in ("/", "") else path.lstrip("/")
@@ -475,7 +483,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, str(e).encode("utf-8"), "text/plain; charset=utf-8")
         except Exception as e:  # noqa: BLE001 -- a switch that failed half way says why, not a dropped socket
             return self._send(500, f"{type(e).__name__}: {e}".encode("utf-8"), "text/plain; charset=utf-8")
-        self._send(200, json.dumps(out).encode("utf-8"), "application/json; charset=utf-8")
+        self._send(200, wire(out).encode("utf-8"), "application/json; charset=utf-8")
 
     def _events(self):
         c = _c()
