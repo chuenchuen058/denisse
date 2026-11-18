@@ -193,6 +193,17 @@ h3+.proj{border-top:0}
 .proj .more{margin-top:0}
 .proj.open .more{grid-template-rows:1fr;visibility:visible;transition-delay:0s}
 @media (max-width:560px){.ph{grid-template-columns:1fr max-content max-content}.ph .bar{grid-column:1/-1;grid-row:2}}
+/* Claude Code loop (atrium/loop.py): a row per project; the dot is the state's (green building, amber waiting, red bad, grey idle) */
+.sd.warn{background:var(--warn)}
+.lstate{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;min-width:0}
+.lbtn{display:flex;gap:8px}
+.lbtn button{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:6px 14px;cursor:pointer;font:inherit;font-size:12.5px;font-weight:600;transition:background-color var(--ix-hover) ease}
+.lbtn button:hover{background-color:var(--hover,color-mix(in srgb,var(--text) 6%,transparent))}
+.lbtn button:focus-visible{outline:2px solid var(--accent,var(--sub));outline-offset:2px}
+.lbtn button:disabled{opacity:.6;cursor:progress}
+.loop .lg .t{min-width:48px}
+.lsaid{font-size:12.5px;color:var(--sub);padding-top:8px}.lsaid:empty{display:none}
+@media (max-width:560px){.loop .ph{grid-template-columns:1fr max-content}}
 /* the filter: one pill slides under the chosen segment */
 .tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .seg{position:relative;display:inline-flex;padding:3px;border-radius:999px;background:var(--hover,color-mix(in srgb,var(--text) 6%,transparent));border:1px solid var(--card-border,transparent)}

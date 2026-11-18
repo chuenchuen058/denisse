@@ -26,7 +26,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import board, conf, context, cursors, snapshot, usage_ledger
+from . import board, conf, context, cursors, loop, snapshot, usage_ledger
 
 HERE = Path(__file__).resolve().parent
 
@@ -374,7 +374,8 @@ def _clock() -> dict:
 
 
 def payload(data: dict, version: int, stamp: dict | None = None) -> str:
-    """data as the page gets it: with the clock, the Run in Claude settings and "fresh" (the page's
+    """data as the page gets it: with the clock, the Run in Claude settings, the Loop card's
+    buttons (atrium/loop.py; the same token, sent the same way) and "fresh" (the page's
     reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
@@ -382,7 +383,8 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     f = _fresh()
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
-    return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None), fresh=fresh, **_clock()))
+    return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None),
+                     loop=_safe(loop.page_cfg, None), fresh=fresh, **_clock()))
 
 
 # -- noticing a change -----------------------------------------------------------
@@ -412,7 +414,7 @@ def fingerprint() -> tuple:
         stat(context.VAULT / rel)
     try:  # the Projects card: each roadmap and each repo's head file (atrium/board.py)
         with conf.held():  # one read of the config for the list
-            files = board.project_files()
+            files = board.project_files() + loop.watch_files()  # and the Loop card's logs (atrium/loop.py)
         for p in files:
             stat(p)
     except Exception:  # noqa: BLE001 -- a bad project entry is that card's line, not a dead stream
@@ -532,16 +534,20 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = _refuse
 
     def do_POST(self):
-        """The two writes, each on its own path: the Do next card's Done / Snooze
-        (atrium/suggest.py) and the Game mode switch (orchestra/gamemode.py). Only from this
+        """The writes, each on its own path: the Do next card's Done / Snooze (atrium/suggest.py),
+        the Game mode switch (orchestra/gamemode.py), Run in Claude (atrium/run_claude.py) and the
+        Loop card's Start / Stop (atrium/loop.py; both also need the page's token). Only from this
         page: a loopback Host, a same-origin Origin when one is sent, a JSON body (which a
         cross-site form cannot send without a preflight this server never answers)."""
         from . import run_claude, suggest
         path = self.path.split("?", 1)[0]
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
+        lb = _safe(loop.buttons, None)
         if rc and path == rc["http_path"]:
             act = run_claude.launch  # also checks the page's per-run token
+        elif lb and path == lb["http_path"]:
+            act = loop.act  # the token too; starts the config's command or writes a STOP file
         elif path == suggest._c()["http_path"]:
             act = lambda body: suggest.act(body.get("action"), body.get("id"), dt.datetime.now())  # noqa: E731
         elif gmc and path == gmc["http_path"]:

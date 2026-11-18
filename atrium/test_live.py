@@ -98,6 +98,7 @@ class LiveBase(unittest.TestCase):
             if "root" in src:
                 src["root"] = str(self.tmp / "logs" / src["kind"])
         cfg["live"]["board"]["roadmaps"]["projects"] = []  # the Projects card: no real repo (test_projects sets its own)
+        cfg["live"]["board"]["loop"]["projects"] = []  # the Loop card: no real loop log (test_loop sets its own)
         for src in cfg.get("suggest", {}).get("sources", []):  # the Do next card: no files outside the temp vault
             src["root"] = "vault"
         (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")

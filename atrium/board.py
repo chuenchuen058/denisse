@@ -545,12 +545,21 @@ def roadmap_items(g: dict) -> list[dict]:
         status = g["marks"].get(m.group("mark"), "todo")
         if status == "todo" and not now:
             status, now = "now", True
-        line = m.group("text").strip()
-        # a flag word before the title ("URGENT - lag trim (...)") is kept with it, not taken for it
-        flag = lead.match(line) if lead else None
-        head = flag.group(0) if flag else ""
-        out.append({"title": (head + end.split(line[len(head):], maxsplit=1)[0]).strip(), "status": status})
+        out.append({"title": _title_of(m.group("text"), end, lead), "status": status})
     return out
+
+
+def _title_of(line: str, end, lead) -> str:
+    line = line.strip()
+    # a flag word before the title ("URGENT - lag trim (...)") is kept with it, not taken for it
+    flag = lead.match(line) if lead else None
+    head = flag.group(0) if flag else ""
+    return (head + end.split(line[len(head):], maxsplit=1)[0]).strip()
+
+
+def item_title(line: str, g: dict) -> str:
+    """A checklist item's title from its text, as roadmap_items cuts it (g: title_end, title_lead)."""
+    return _title_of(line, re.compile(g["title_end"]), re.compile(g["title_lead"]) if g.get("title_lead") else None)
 
 
 def _roadmap_kids(g: dict, c: dict) -> list[str]:
@@ -966,6 +975,11 @@ def _roadmaps(x: dict) -> str:
     return "".join(rows) or f'<div class="none">{e(c["words"]["none"])}</div>'
 
 
+def _loop(x: dict) -> str:
+    from . import loop  # the Loop card: atrium/loop.py (it imports this module)
+    return loop.card(x)
+
+
 def _progress(x: dict) -> str:
     if not x["progress"]:
         return _none(x["words"])
@@ -1117,7 +1131,7 @@ def build(x: dict) -> dict:
 
     plain = {"tree": _tree, "local": _local, "merged": _merged, "up_next": _up_next, "tokens": _tokens,
              "credits": _credits, "limits": _limits, "activity": _activity, "today": _today,
-             "projects": _projects, "roadmaps": _roadmaps, "progress": _progress, "markets": _markets, "funds": _funds}
+             "projects": _projects, "roadmaps": _roadmaps, "loop": _loop, "progress": _progress, "markets": _markets, "funds": _funds}
     if any(card["id"] == "do_next" for card in b["cards"]):
         from . import suggest  # the Do next card: atrium/suggest.py
         up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None

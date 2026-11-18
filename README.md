@@ -71,9 +71,10 @@ Day-to-day operation: [docs/operator_guide.md](docs/operator_guide.md).
   results, the queue as a tree, and a Do next card
   ([`atrium/suggest.py`](atrium/suggest.py)). It updates over server-sent
   events when a watched file changes. Clicking an item runs it as a prompt in a
-  new Claude Code window ([`atrium/run_claude.py`](atrium/run_claude.py)); the
-  page's writes accept only loopback, same-origin JSON and, for that one, a
-  per-run token.
+  new Claude Code window ([`atrium/run_claude.py`](atrium/run_claude.py)), and
+  a Loop card shows each project's Claude Code loop with Start and Stop
+  buttons ([`atrium/loop.py`](atrium/loop.py)); the page's writes accept only
+  loopback, same-origin JSON and, for those two, a per-run token.
 - **A hub snapshot**: small JSON tables for a remote dashboard
   ([`atrium/snapshot.py`](atrium/snapshot.py)), and an hourly digest of the
   laptop into the vault ([`atrium/digest.py`](atrium/digest.py)).

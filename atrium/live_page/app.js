@@ -214,6 +214,7 @@ function dress(typing) {
   const q = $("q");
   if (q) { q.value = query; if (typing) q.focus(); }
   sift(false);
+  said();
 }
 const openKey = el => el.dataset.open || el.dataset.key;
 function toggle(card) {
@@ -325,7 +326,7 @@ function take(d) {
   const first = !D, was = D && D.fresh, f = d.fresh;
   if (was && f && !ONCE && f.reload_on_new_page && f.page !== was.page) return location.reload();
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; got = Date.now(); guard(stamp); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; got = Date.now(); guard(stamp); }
   still = false;
   live(true);
   if (first) tick();
@@ -444,6 +445,31 @@ document.addEventListener("keydown", e => {
   else if ((e.key === "Enter" || e.key === " ") && (t.matches(D.board.ix.expand) || (D.board.ix.expand_rows && t.matches(D.board.ix.expand_rows)))) { e.preventDefault(); toggle(t); }
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (D) theme(); });
+// The Loop card's Start / Stop (atrium/loop.py): one POST with the page's token; the server starts
+// the config's command in a new console window or writes the loop's STOP file, and answers with
+// what it did. That line stays under the row (across redraws) for as long as the config says.
+const loopSaid = {};  // a row's key -> {text, at}
+function said() {
+  const l = D && D.loop;
+  for (const el of document.querySelectorAll("[data-loop-said]")) {
+    const s = loopSaid[el.dataset.loopSaid];
+    el.textContent = l && s && Date.now() - s.at < l.said_s * 1000 ? s.text : "";
+  }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-loop-act]"), l = D && D.loop;
+  if (!b || !l) return;
+  const key = b.dataset.loopKey;
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  const say = text => { loopSaid[key] = {text, at: Date.now()}; said(); };
+  b.disabled = true;
+  fetch(l.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: l.token, action: b.dataset.loopAct, key})})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => { say(j.said); return fetchData(); })
+    .catch(err => say(fill(l.words.failed, {why: err.message})))
+    .finally(() => { b.disabled = false; });
+});
 // The suggestion card's two buttons: the page's one write (atrium/suggest.py); the update that
 // follows (its state file is watched) redraws the card without the item.
 document.addEventListener("click", e => {
