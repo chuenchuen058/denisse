@@ -176,6 +176,23 @@ h3+.reset{border-top:0}
 .lg .t{color:var(--sub);flex:none;font-variant-numeric:tabular-nums}
 .lg .x{min-width:0;overflow-wrap:anywhere;margin-right:auto}
 .lg .why{flex:none}
+/* Projects (board.project_row): one row per roadmap; the bar's colour arrives inline as --c; a row with lists opens in place */
+.proj{padding:12px 8px;margin-inline:-8px;border-top:1px solid var(--line);border-radius:10px;transition:background-color var(--ix-hover) ease}
+h3+.proj{border-top:0}
+.proj[role=button]:hover{background-color:var(--hover,color-mix(in srgb,var(--text) 6%,transparent))}
+.proj:focus-visible{outline:2px solid var(--accent,var(--sub));outline-offset:2px}
+.ph{display:grid;grid-template-columns:minmax(0,220px) 1fr max-content max-content;align-items:center;gap:14px}
+.pn{font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj[data-open] .ph::after{content:"";width:6px;height:6px;margin:0 4px 3px;border-right:1.5px solid;border-bottom:1.5px solid;opacity:.6;transform:rotate(45deg);transition:transform var(--ix-expand) ease}
+.proj.open .ph::after{transform:rotate(225deg);margin-bottom:-3px}
+.pl{display:flex;gap:10px;align-items:baseline;font-size:13.5px;padding-top:6px;min-width:0}
+.pl .k{flex:none;color:var(--sub);font-size:12.5px;font-weight:600}
+.pl .x{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+.pl .why{flex:none;font-variant-numeric:tabular-nums}
+.proj.open .pl .x{white-space:normal;overflow-wrap:anywhere}
+.proj .more{margin-top:0}
+.proj.open .more{grid-template-rows:1fr;visibility:visible;transition-delay:0s}
+@media (max-width:560px){.ph{grid-template-columns:1fr max-content max-content}.ph .bar{grid-column:1/-1;grid-row:2}}
 /* the filter: one pill slides under the chosen segment */
 .tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .seg{position:relative;display:inline-flex;padding:3px;border-radius:999px;background:var(--hover,color-mix(in srgb,var(--text) 6%,transparent));border:1px solid var(--card-border,transparent)}

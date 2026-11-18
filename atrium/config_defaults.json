@@ -255,6 +255,39 @@
         "updated": "last updated {time}",
         "old": "last updated {time} · {min} min ago"
       }
+    },
+    "_roadmaps": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"roadmaps\" over this one, key by key (words and git too), so a config copy older than the Projects card still serves; see _roadmaps there. No project is listed here: they are config.json's.",
+    "roadmaps": {
+      "projects": [],
+      "parse": {"item_pattern": "^- \\[(?P<mark>.)\\] (?P<text>.+)$", "marks": {"x": "done", "!": "blocked", " ": "todo"},
+                "title_end": "\\s*(?:\\(|:| - |\\. )", "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+"},
+      "colour": "accent",
+      "item_chars": 90,
+      "commit_chars": 100,
+      "time_today": "%H:%M",
+      "time_other": "%d %b %H:%M",
+      "lists": [
+        {"status": "todo", "label": "Up next", "max": 8},
+        {"status": "blocked", "label": "Blocked", "max": 8},
+        {"status": "done", "label": "Done", "max": 8, "newest_first": true}
+      ],
+      "git": {"argv": ["git", "-C", "{repo}", "log", "-1", "--format=%ct%x09%s"], "sep": "\t", "timeout_s": 5,
+              "cache_s": 300, "head_file": ".git/logs/HEAD",
+              "env": {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}},
+      "words": {
+        "progress": "{done} of {total} done · {pct}%",
+        "now": "Building now",
+        "all_done": "Roadmap done",
+        "none_open": "Nothing open to build",
+        "blocked": "{n} blocked",
+        "commit": "Last commit",
+        "no_commit": "no commit read from {repo}",
+        "no_roadmap": "No roadmap at {path}",
+        "no_items": "No checklist items in {path}",
+        "list_head": "{label} · {n}",
+        "more": "+ {n} more",
+        "none": "No projects listed (config: live.board.roadmaps.projects)"
+      }
     }
   }
 }

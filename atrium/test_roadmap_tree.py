@@ -23,6 +23,16 @@ class RoadmapTree(unittest.TestCase):
             self.assertIn("1 of 4 done", html)
             self.assertIn("Gamma", html)
 
+    def test_a_flag_in_capitals_stays_with_its_title(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "ROADMAP.md"
+            p.write_text("- [ ] URGENT - lag and scenery trim (Chuen's playtest): too laggy\n"
+                         "- [ ] Gadgets - bought with cash\n- [ ] API keys: rotate them\n", encoding="utf-8")
+            self.assertEqual([i["title"] for i in board.roadmap_items(self.group(p))],
+                             ["URGENT - lag and scenery trim", "Gadgets", "API keys"])
+            self.assertEqual([i["title"] for i in board.roadmap_items(dict(self.group(p), title_lead=""))],
+                             ["URGENT", "Gadgets", "API keys"])  # without the setting: the old reading
+
     def test_missing_file_is_empty(self):
         self.assertEqual(board.roadmap_items(self.group(Path(tempfile.gettempdir()) / "no-such-roadmap.md")), [])
 

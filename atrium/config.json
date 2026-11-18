@@ -484,6 +484,7 @@
         {"id": "needs_look", "class": ""},
         {"id": "up_next", "class": "span2"},
         {"id": "tree", "class": "span4"},
+        {"id": "roadmaps", "class": "span4"},
         {"id": "today", "class": "span2"},
         {"id": "activity", "class": "span2"},
         {"id": "limits", "class": "span2"},
@@ -501,8 +502,8 @@
         "tree": "What to work on", "local": "Local agents · on this laptop", "cursors": "Live · who's editing what",
         "merged": "Merged today", "needs_look": "⚠︎ Needs a look", "up_next": "Up next", "tokens": "Tokens spent",
         "credits": "Credits per task · today", "limits": "Limits & resets", "activity": "Live activity",
-        "today": "Today", "projects": "Projects", "progress": "Progress", "markets": "Markets",
-        "funds": "Who's trading what"
+        "today": "Today", "projects": "Active right now", "roadmaps": "Projects", "progress": "Progress",
+        "markets": "Markets", "funds": "Who's trading what"
       },
       "theme": {
         "light": {"bg": "#f2f2f7", "card": "#ffffff", "text": "#1c1c1e", "sub": "#636368", "line": "#e5e5ea",
@@ -605,6 +606,8 @@
               " ": "todo"
             },
             "title_end": "\\s*(?:\\(|:| - |\\. )",
+            "_title_lead": "A flag in capitals before the title ('URGENT - lag and scenery trim (...)') stays with it: without this the title was cut at the dash and read 'URGENT' (18 Nov 2026).",
+            "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+",
             "progress": "{done} of {total} done ({pct}%)",
             "progress_class": "d",
             "more": "+ {n} more",
@@ -760,6 +763,43 @@
       "projects": {"note": "hot.md", "section": "Active right now", "max": 5, "item_chars": 110, "skip": ["TODO"],
                    "newest_first": true, "date_format": "%d %b",
                    "lead_pattern": "^(?:(?P<date>\\d{4}-\\d{2}-\\d{2})\\s*)?(?:\\[(?P<who>[^\\]]+)\\]\\s*)?(?P<text>.*)$"},
+      "_roadmaps": "The Projects card (Chuen, 18 Nov 2026): one row per entry of projects, so adding a project is one line there. A project: key (what the page remembers an opened row by), name, roadmap (its ROADMAP.md checklist; ~ and %VARS% are expanded, a relative path is under this checkout), repo (where git reads the last commit; left out = no commit line), colour (the bar's: a theme variable name, '#hex' or 'lane:<lane>'; left out = colour below); it may also carry its own item_pattern / marks / title_end. parse: how a checklist line is read (the same reading as the tree's roadmap group, board.roadmap_items): the first open item is what is being built now. Each row: the name, a bar and words.progress, the item being built (words.now), the last commit and its time; a click opens lists (each a status of done / blocked / todo with its label, at most max rows, newest_first for the ones ticked last). git: argv ({repo} = the repo folder) must print '<unix time><sep><subject>'; read again only when head_file (inside the repo) changes or cache_s has passed. The roadmap files and each head_file are also watched, so a ticked item or a new commit redraws the card at once. The older hot.md card (\"projects\" above, heading 'Active right now') is separate.",
+      "roadmaps": {
+        "projects": [
+          {"key": "roblox", "name": "Steal a Specimen", "roadmap": "~/GitHub/steal-a-specimen/ROADMAP.md",
+           "repo": "~/GitHub/steal-a-specimen", "colour": "accent"},
+          {"key": "atrium", "name": "Atrium hub", "roadmap": "atrium/ROADMAP.md", "repo": ".", "colour": "ok"}
+        ],
+        "parse": {"item_pattern": "^- \\[(?P<mark>.)\\] (?P<text>.+)$", "marks": {"x": "done", "!": "blocked", " ": "todo"},
+                  "title_end": "\\s*(?:\\(|:| - |\\. )", "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+"},
+        "colour": "accent",
+        "item_chars": 90,
+        "commit_chars": 100,
+        "time_today": "%H:%M",
+        "time_other": "%d %b %H:%M",
+        "lists": [
+          {"status": "todo", "label": "Up next", "max": 8},
+          {"status": "blocked", "label": "Blocked", "max": 8},
+          {"status": "done", "label": "Done", "max": 8, "newest_first": true}
+        ],
+        "git": {"argv": ["git", "-C", "{repo}", "log", "-1", "--format=%ct%x09%s"], "sep": "\t", "timeout_s": 5,
+                "cache_s": 300, "head_file": ".git/logs/HEAD",
+                "env": {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}},
+        "words": {
+          "progress": "{done} of {total} done · {pct}%",
+          "now": "Building now",
+          "all_done": "Roadmap done",
+          "none_open": "Nothing open to build",
+          "blocked": "{n} blocked",
+          "commit": "Last commit",
+          "no_commit": "no commit read from {repo}",
+          "no_roadmap": "No roadmap at {path}",
+          "no_items": "No checklist items in {path}",
+          "list_head": "{label} · {n}",
+          "more": "+ {n} more",
+          "none": "No projects listed (config: live.board.roadmaps.projects)"
+        }
+      },
       "_markets": "Tickers from snapshot paths.hub/<markets_file>. With no ticker to show the card says why: none_missing (the file was never written; 18 Nov 2026: nothing schedules `python -m markets snapshot`, and it still prices from sample data, so the card must not pretend), words.cant_read for a broken file, none_empty for a file with no tickers. Tickers from a file older than stale_hours get the stale line under them. time_today / time_other: strftime for the file's time.",
       "markets": {"row_change": "{sign}{pct:.1f}%", "up": "+", "down": "",
                   "none_missing": "No markets data · {file} has never been written (nothing runs `python -m markets snapshot`)",
@@ -813,6 +853,8 @@
         "_vars_layout": "15 Nov 2026 design pass. page-max: the page's widest (was a fixed 1280px, which left a third of a 1920 screen empty). tree-col: the narrowest a 'What to work on' column may get before the groups wrap onto another row (a long item wraps inside its column). title-lines: how many lines a Do next title shows before it is cut (hovering the card shows it whole). feed: how long the newest Live activity row takes to drop in (only that row moves; before, every row replayed it on each update). lift now applies only to cards that open when clicked (the lane cards); every other card answers a hover with its edge colour alone.",
         "expand": {
           "cards": "[data-section=\"lane\"]",
+          "_rows": "rows inside a card that open in place when clicked (the Projects card's rows); the page remembers each by its data-open value.",
+          "rows": "[data-open]",
           "max_files": 6, "max_log": 5, "log_chars": 140, "log_time": "%H:%M", "max_runs": 4, "max_queued": 4,
           "words": {"files": "Files touched", "log": "Latest from the runner", "earlier": "Finished today",
                     "queued": "Queued for this lane"}

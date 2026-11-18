@@ -410,6 +410,13 @@ def fingerprint() -> tuple:
                             stat(x)
     for rel in w["vault"]:
         stat(context.VAULT / rel)
+    try:  # the Projects card: each roadmap and each repo's head file (atrium/board.py)
+        with conf.held():  # one read of the config for the list
+            files = board.project_files()
+        for p in files:
+            stat(p)
+    except Exception:  # noqa: BLE001 -- a bad project entry is that card's line, not a dead stream
+        pass
     return tuple(seen)
 
 

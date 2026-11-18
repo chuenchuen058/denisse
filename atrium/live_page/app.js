@@ -201,8 +201,9 @@ function stamp() {
 // After every redraw: the opened cards stay open, the tooltips, the filter and its text are put back.
 function dress(typing) {
   const ix = D.board.ix;
-  for (const el of document.querySelectorAll(ix.expand)) {
-    const on = opened.has(el.dataset.key);
+  // cards that open (by their key) and rows inside a card that open (by their data-open)
+  for (const el of document.querySelectorAll([ix.expand, ix.expand_rows].filter(Boolean).join(","))) {
+    const on = opened.has(openKey(el));
     el.classList.toggle("open", on);
     el.tabIndex = 0;
     el.setAttribute("role", "button");
@@ -214,8 +215,9 @@ function dress(typing) {
   if (q) { q.value = query; if (typing) q.focus(); }
   sift(false);
 }
+const openKey = el => el.dataset.open || el.dataset.key;
 function toggle(card) {
-  const key = card.dataset.key;
+  const key = openKey(card);
   if (opened.has(key)) opened.delete(key); else opened.add(key);
   card.classList.toggle("open", opened.has(key));
   card.setAttribute("aria-expanded", opened.has(key));
@@ -421,7 +423,7 @@ document.addEventListener("click", e => {
   }
   const row = t.closest(ix.rows);
   if (row) return show(row.dataset.task);
-  const card = t.closest(ix.expand);
+  const card = (ix.expand_rows && t.closest(ix.expand_rows)) || t.closest(ix.expand);  // a row that opens, else its card
   if (card) toggle(card);
 });
 document.addEventListener("input", e => { if (D && e.target.id === "q") { query = e.target.value; sift(false); } });
@@ -439,7 +441,7 @@ document.addEventListener("keydown", e => {
   if (e.key === k.theme) nextTheme();
   else if (D.gamemode && e.key === D.gamemode.key) gameMode();
   else if (e.key === k.filter && $("q")) { e.preventDefault(); $("q").focus(); $("q").select(); }
-  else if ((e.key === "Enter" || e.key === " ") && t.matches(D.board.ix.expand)) { e.preventDefault(); toggle(t); }
+  else if ((e.key === "Enter" || e.key === " ") && (t.matches(D.board.ix.expand) || (D.board.ix.expand_rows && t.matches(D.board.ix.expand_rows)))) { e.preventDefault(); toggle(t); }
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (D) theme(); });
 // The suggestion card's two buttons: the page's one write (atrium/suggest.py); the update that

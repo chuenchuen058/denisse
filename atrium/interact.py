@@ -32,7 +32,8 @@ e = lambda s: board.e(s)  # noqa: E731 -- the board's own escaping
 def page_cfg() -> dict:
     """The part of the config app.js acts on. No file pattern or server-side limit is sent."""
     i = _i()
-    return {"vars": i["vars"], "expand": i["expand"]["cards"], "rows": i["drawer"]["rows"],
+    return {"vars": i["vars"], "expand": i["expand"]["cards"], "expand_rows": i["expand"].get("rows", ""),
+            "rows": i["drawer"]["rows"],
             "path": i["drawer"]["path"], "words": {k: i["drawer"]["words"][k] for k in i["drawer"]["page_words"]},
             "filter": {k: i["filter"][k] for k in ("storage_key", "default", "rows")},
             "count": i["count"], "tips": i["tips"], "keys": i["keys"]}

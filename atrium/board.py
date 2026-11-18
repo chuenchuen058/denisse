@@ -14,6 +14,7 @@ import datetime as dt
 import html
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -538,12 +539,17 @@ def roadmap_items(g: dict) -> list[dict]:
     except OSError:
         return []
     item, end = re.compile(g["item_pattern"], re.M), re.compile(g["title_end"])
+    lead = re.compile(g["title_lead"]) if g.get("title_lead") else None
     out, now = [], False
     for m in item.finditer(text):
         status = g["marks"].get(m.group("mark"), "todo")
         if status == "todo" and not now:
             status, now = "now", True
-        out.append({"title": end.split(m.group("text").strip(), maxsplit=1)[0].strip(), "status": status})
+        line = m.group("text").strip()
+        # a flag word before the title ("URGENT - lag trim (...)") is kept with it, not taken for it
+        flag = lead.match(line) if lead else None
+        head = flag.group(0) if flag else ""
+        out.append({"title": (head + end.split(line[len(head):], maxsplit=1)[0]).strip(), "status": status})
     return out
 
 
@@ -822,6 +828,144 @@ def _projects(x: dict) -> str:
     return f'<ul>{"".join(items)}</ul>' if items else _none(x["words"])
 
 
+# -- projects: one row per roadmap (config "roadmaps") -------------------------------
+DEFAULTS = Path(__file__).with_name("config_defaults.json")
+
+
+def roadmaps_cfg() -> dict:
+    """ "live" -> "board" -> "roadmaps": config.json's keys laid over atrium/config_defaults.json
+    (its words, git and parse blocks key by key), so a config copy older than the card still serves."""
+    try:
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["roadmaps"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    over = _b().get("roadmaps") or {}
+    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
+    for k in ("words", "git", "parse"):
+        out[k] = {**(base.get(k) or {}), **(over.get(k) or {})}
+    return out
+
+
+def _path(p) -> Path:
+    """A config path: ~ and %VARS% expanded; a relative one is under this checkout."""
+    q = Path(os.path.expandvars(str(p))).expanduser()
+    return q if q.is_absolute() else snapshot.REPO / q
+
+
+def project_files() -> list[Path]:
+    """What live.fingerprint() watches for the Projects card: each roadmap, and each repo's head
+    file (it changes with every commit). Stat only, by the caller."""
+    c = roadmaps_cfg()
+    out = []
+    for p in c.get("projects") or []:
+        if p.get("roadmap"):
+            out.append(_path(p["roadmap"]))
+        if p.get("repo"):
+            out.append(_path(p["repo"]) / c["git"]["head_file"])
+    return out
+
+
+def _git_commit(repo: Path, g: dict) -> dict | None:
+    """{when, subject} of the repo's newest commit, or None (no repo, no commit, no git)."""
+    # no inherited GIT_* (a lane's GIT_DIR would point the call at another repo), as in cursors.py
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(g.get("env") or {})
+    try:
+        r = subprocess.run([a.format(repo=repo) for a in g["argv"]], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=g["timeout_s"], env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    stamp, sep, subject = (r.stdout.splitlines() or [""])[0].partition(g["sep"])
+    if r.returncode != 0 or not sep:
+        return None
+    try:
+        when = dt.datetime.fromtimestamp(int(stamp))
+    except (ValueError, OverflowError, OSError):
+        return None
+    return {"when": when, "subject": subject.strip()}
+
+
+def last_commit(repo: Path) -> dict | None:
+    """_git_commit(repo), asked again only when the repo's head file changed or cache_s passed."""
+    g = roadmaps_cfg()["git"]
+    try:
+        st = (repo / g["head_file"]).stat()
+        mark = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        mark = None
+    mine, key = f"commit:{repo}:", f"commit:{repo}:{mark}"
+    for k in [k for k in _cache if k.startswith(mine) and k != key]:
+        _cache.pop(k, None)  # the head moved: the older answer is never asked for again
+    return _cached(key, g["cache_s"], lambda: _git_commit(repo, g))
+
+
+def _project_line(key: str, text: str, why: str = "", cls: str = "") -> str:
+    return (f'<div class="pl"><span class="k">{e(key)}</span><span class="x">{e(text)}</span>'
+            + (f'<span class="why {e(cls)}">{e(why)}</span>' if why else "") + '</div>')
+
+
+def project_row(p: dict, c: dict, x: dict) -> str:
+    """One project: its name, a bar (done of total), what is being built now, the last commit; and,
+    hidden until the row is clicked (app.js, by data-open), its up next / blocked / done lists."""
+    w = c["words"]
+    items = roadmap_items({**c["parse"], **p, "path": str(_path(p["roadmap"]))})
+    style = f' style="--c:{e(_colour(p.get("colour") or c["colour"], x))}"'
+    name = f'<b class="pn">{e(p["name"])}</b>'
+    commit = ""
+    if p.get("repo"):
+        got = last_commit(_path(p["repo"]))
+        commit = (_project_line(w["commit"], _cut(got["subject"], c["commit_chars"]),
+                                _when(got["when"], x["now"], c["time_today"], c["time_other"])) if got
+                  else _project_line(w["commit"], w["no_commit"].format(repo=p["repo"])))
+    if not items:  # no file, or a file with no checklist line: said, with the path as the config has it
+        why = w["no_items"] if _path(p["roadmap"]).is_file() else w["no_roadmap"]
+        return (f'<div class="proj"{style}><div class="ph">{name}</div>'
+                f'<div class="none cant">{e(why.format(path=p["roadmap"]))}</div>{commit}</div>')
+    by: dict[str, list] = {}
+    for r in items:
+        by.setdefault(r["status"], []).append(r)
+    done, total, blocked = len(by.get("done", [])), len(items), len(by.get("blocked", []))
+    pct = round(100 * done / total)
+    flag = w["blocked"].format(n=blocked) if blocked else ""
+    if by.get("now"):
+        now = _project_line(w["now"], _cut(by["now"][0]["title"], c["item_chars"]), flag, "bad")
+    else:
+        now = _project_line(w["all_done"] if done == total else w["none_open"], "", flag, "bad")
+    blocks = []
+    for l in c["lists"]:
+        rows = list(by.get(l["status"], []))
+        if not rows:
+            continue
+        if l.get("newest_first"):
+            rows.reverse()
+        shown = rows[:l["max"]]
+        more = len(rows) - len(shown)
+        blocks.append(f'<div class="mh">{e(w["list_head"].format(label=l["label"], n=len(rows)))}</div>'
+                      + "".join(f'<div class="lg"><span class="x">{e(_cut(r["title"], c["item_chars"]))}</span></div>'
+                                for r in shown)
+                      + (f'<div class="none">{e(w["more"].format(n=more))}</div>' if more > 0 else ""))
+    opens = f' data-open="{e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
+    return (f'<div class="proj"{opens}{style}><div class="ph">{name}'
+            f'<div class="bar"><i style="width:{pct}%"></i></div>'
+            f'<span class="cd">{e(w["progress"].format(done=done, total=total, pct=pct))}</span></div>'
+            f'{now}{commit}'
+            + (f'<div class="more"><div>{"".join(blocks)}</div></div>' if blocks else "") + '</div>')
+
+
+def _roadmaps(x: dict) -> str:
+    c = roadmaps_cfg()
+    rows = []
+    for p in c.get("projects") or []:
+        try:
+            rows.append(project_row(p, c, x))
+        except Exception as exc:  # noqa: BLE001 -- one project's failure is its own line, not the card's
+            name = p.get("name", "") if isinstance(p, dict) else ""
+            why = x["words"].get("cant_build", "{why}").format(why=type(exc).__name__)
+            rows.append(f'<div class="proj"><div class="ph"><b class="pn">{e(name)}</b></div>'
+                        f'<div class="none cant">{e(why)}</div></div>')
+    return "".join(rows) or f'<div class="none">{e(c["words"]["none"])}</div>'
+
+
 def _progress(x: dict) -> str:
     if not x["progress"]:
         return _none(x["words"])
@@ -973,7 +1117,7 @@ def build(x: dict) -> dict:
 
     plain = {"tree": _tree, "local": _local, "merged": _merged, "up_next": _up_next, "tokens": _tokens,
              "credits": _credits, "limits": _limits, "activity": _activity, "today": _today,
-             "projects": _projects, "progress": _progress, "markets": _markets, "funds": _funds}
+             "projects": _projects, "roadmaps": _roadmaps, "progress": _progress, "markets": _markets, "funds": _funds}
     if any(card["id"] == "do_next" for card in b["cards"]):
         from . import suggest  # the Do next card: atrium/suggest.py
         up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None
