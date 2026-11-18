@@ -237,5 +237,24 @@
       "minutes": "{n} min",
       "no_facts": "no facts read"
     }
+  },
+  "live": {
+    "_note": "atrium/live.py lays config.json's \"live\" -> \"fresh\" over this one, key by key (see its _fresh note there). Edit config.json, not this file.",
+    "fresh": {
+      "retry_ms": 2000,
+      "retry_grow": 1.5,
+      "retry_max_ms": 15000,
+      "silent_s": 45,
+      "reload_on_new_page": true,
+      "amber_after_s": 180,
+      "amber_in_game_mode": false,
+      "time_format": "%H:%M",
+      "stamp_chars": 12,
+      "page": ["retry_ms", "retry_grow", "retry_max_ms", "silent_s", "reload_on_new_page", "amber_after_s", "amber_in_game_mode", "words"],
+      "words": {
+        "updated": "last updated {time}",
+        "old": "last updated {time} · {min} min ago"
+      }
+    }
   }
 }

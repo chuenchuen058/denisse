@@ -133,6 +133,20 @@ function rings(html) {
 }
 
 // -- the board -----------------------------------------------------------------------
+// One step of a redraw: if it throws, the console says so and the steps after it still run, so
+// one card (or the favicon, or a timer) that cannot be drawn never leaves the page blank.
+function guard(step, ...args) {
+  try { return step(...args); } catch (err) { console.error(err); }
+}
+function card(el, c) {
+  el.className = `w ${c.cls}`;
+  el.style.cssText = c.style;
+  if (c.rows !== undefined) {  // who's editing what: the pointer layer outlives every update
+    if (!el.querySelector(".layer")) { el.innerHTML = c.html; el.shownHtml = c.rows; }
+    el.querySelector("h3").textContent = c.heading;
+    if (el.shownHtml !== c.rows) { el.querySelector(".rows").innerHTML = c.rows; el.shownHtml = c.rows; }
+  } else if (el.shownHtml !== c.html) swap(el, c.html);
+}
 function cards() {
   const grid = $("grid"), order = [];
   for (const c of D.board.cards) {
@@ -143,13 +157,7 @@ function cards() {
       el.dataset.section = c.section;
     }
     order.push(el);
-    el.className = `w ${c.cls}`;
-    el.style.cssText = c.style;
-    if (c.rows !== undefined) {  // who's editing what: the pointer layer outlives every update
-      if (!el.querySelector(".layer")) { el.innerHTML = c.html; el.shownHtml = c.rows; }
-      el.querySelector("h3").textContent = c.heading;
-      if (el.shownHtml !== c.rows) { el.querySelector(".rows").innerHTML = c.rows; el.shownHtml = c.rows; }
-    } else if (el.shownHtml !== c.html) swap(el, c.html);
+    guard(card, el, c);  // a card that fails keeps what it showed; the others are drawn
   }
   for (const el of [...grid.children]) if (!order.includes(el)) el.remove();
   // only touch the document order when it changed: moving a card would restart its pointers
@@ -159,20 +167,34 @@ function cards() {
 function draw() {
   if (!D) return;
   const b = D.board, k = b.cursor_cfg;
-  document.title = b.title;
-  theme();
-  root.style.setProperty("--cur-arrow", k.arrow_px + "px");
-  root.style.setProperty("--cur-tag", k.tag_px + "px");
-  root.style.setProperty("--cur-row", k.row_px + "px");
-  root.style.setProperty("--cur-glide", k.glide_ms + "ms");
-  for (const [name, v] of Object.entries(b.ix.vars)) root.style.setProperty(`--ix-${name}`, v);
-  $("top").innerHTML = b.header;
-  rings(b.rings);
-  $("foot").textContent = D.words.foot;
   const typing = document.activeElement && document.activeElement.id === "q";
-  cards();
-  dress(typing);
-  favicon(); clock(); timers(); place(); live(online);
+  document.title = b.title;
+  guard(theme);
+  guard(() => {
+    root.style.setProperty("--cur-arrow", k.arrow_px + "px");
+    root.style.setProperty("--cur-tag", k.tag_px + "px");
+    root.style.setProperty("--cur-row", k.row_px + "px");
+    root.style.setProperty("--cur-glide", k.glide_ms + "ms");
+    for (const [name, v] of Object.entries(b.ix.vars)) root.style.setProperty(`--ix-${name}`, v);
+  });
+  guard(() => { $("top").innerHTML = b.header; });
+  guard(rings, b.rings);
+  guard(() => { $("foot").textContent = D.words.foot; });
+  guard(cards);
+  guard(dress, typing);
+  for (const step of [favicon, clock, timers, place, stamp]) guard(step);
+  guard(live, online);
+}
+
+// -- the stamp: when the server last built this data; amber once that is too long ago ---------
+function stamp() {
+  const el = $("stamp"), f = D && D.fresh;
+  if (!el || !f) return;
+  if (!f.built) { el.textContent = ""; el.classList.remove("warn"); return; }
+  const age = (f.age_s || 0) + (Date.now() - got) / 1000;
+  const old = age > f.amber_after_s && (f.amber_in_game_mode || !(D.gamemode && D.gamemode.on));
+  el.textContent = D.board.clock.join + fill(old ? f.words.old : f.words.updated, {time: f.built, min: Math.floor(age / 60)});
+  el.classList.toggle("warn", old);
 }
 
 // -- what answers the reader -------------------------------------------------------------
@@ -283,7 +305,7 @@ function gameMode() {
   fetch(g.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
                                          body: JSON.stringify({on: turnOn})})
     .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
-    .then(() => fetch("data").then(r => r.json()).then(take))
+    .then(fetchData)
     .catch(err => alert(fill(g.failed, {why: err.message})))
     .finally(() => { switching = false; if (D) draw(); });
 }
@@ -295,26 +317,85 @@ function live(on) {
   if (D && state) state.textContent = on ? D.words.live : D.words.stale;
 }
 
-function take(d) { const first = !D; if (!D || d.version !== D.version || d.day !== D.day) { D = d; got = Date.now(); draw(); } else { D.now_h = d.now_h; got = Date.now(); } still = false; live(true); if (first) tick(); }
+// A full copy of the data. Another server run (it restarted) counts as new even when its version
+// number happens to match; page files that changed under this tab mean it reloads itself.
+function take(d) {
+  const first = !D, was = D && D.fresh, f = d.fresh;
+  if (was && f && !ONCE && f.reload_on_new_page && f.page !== was.page) return location.reload();
+  if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; got = Date.now(); guard(stamp); }
+  still = false;
+  live(true);
+  if (first) tick();
+}
+// The stream's quiet beat: the server's clock and when the data was last built. Anything else that
+// changed (another server run, another day, new page files) is fetched whole.
+function beat(s) {
+  const f = D && D.fresh;
+  if (!f) return;
+  if (s.boot !== f.boot || s.page !== f.page || s.day !== D.day) return fetchData();
+  D.now_h = s.now_h;
+  Object.assign(f, s);
+  got = Date.now();
+  stamp();
+  live(true);
+}
+function fetchData() {
+  return fetch("data")
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw Object.assign(new Error(t), {said: true}); }))
+    .then(take)
+    .catch(err => { live(false); if (!D && err.said) $("foot").textContent = err.message; });  // nothing built yet: the server's reason
+}
 
+// -- the stream, and getting it back --------------------------------------------------------
+let retry = null, wait = 0, heard = 0;  // the pending retry, its wait in ms, when the stream last spoke
+function drop() {
+  if (es) { es.close(); es = null; }
+  if (retry) { clearTimeout(retry); retry = null; }
+}
+// The stream failed or went silent (the server restarted, the laptop slept): close it and open a
+// new one, waiting a little longer after each failed try. Every wait is the config's ("fresh").
+function again() {
+  live(false);
+  const f = D && D.fresh;
+  if (!f) {  // nothing shown yet, so no settings: the browser retries by the stream's own retry: line
+    if (es && es.readyState === EventSource.CLOSED) es = null;  // it gave up: a visible tab or the network coming back asks again
+    return;
+  }
+  drop();
+  wait = Math.min(wait ? wait * f.retry_grow : f.retry_ms, f.retry_max_ms);
+  retry = setTimeout(() => { retry = null; connect(); }, wait);
+}
 function connect() {
-  if (es || document.hidden) return;
-  fetch("data").then(r => r.json()).then(take).catch(() => live(false));  // first paint without waiting on the stream
+  if (es || retry || document.hidden) return;
+  fetchData();  // first paint without waiting on the stream
   if (ONCE) return;
-  es = new EventSource("events");
-  es.addEventListener("update", e => take(JSON.parse(e.data)));
-  es.onopen = () => live(true);
-  es.onerror = () => live(false);
+  const mine = es = new EventSource("events");
+  heard = Date.now();  // a new stream gets its full silent_s to speak, not what was left of the last one's
+  const hear = (e, use) => { if (es !== mine) return; heard = Date.now(); wait = 0; guard(() => use(JSON.parse(e.data))); };
+  mine.addEventListener("update", e => hear(e, take));
+  mine.addEventListener("stamp", e => hear(e, beat));
+  mine.onopen = () => { if (es === mine) { heard = Date.now(); live(true); } };
+  mine.onerror = () => { if (es === mine) again(); };
+}
+// A stream that looks open but has sent nothing for too long is not one (checked on the tick).
+function watch() {
+  const f = D && D.fresh;
+  if (es && f && heard && Date.now() - heard > f.silent_s * 1000) again();
 }
 
 // No tab visible: close the stream, so the laptop does no work for a page nobody sees.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { if (es) { es.close(); es = null; } } else { still = true; connect(); }
+  if (document.hidden) drop(); else { still = true; wait = 0; connect(); }
 });
+addEventListener("online", () => { if (!es) { drop(); wait = 0; connect(); } });
 // A new width moves the rows: put the cursors back where they belong, without a glide.
 addEventListener("resize", () => { if (D) { still = true; place(); still = false; sift(false); } });
 // The clock and the lane timers tick; only while the tab is visible.
-function tick() { if (!document.hidden) { clock(); timers(); } setTimeout(tick, D.board.clock.tick_ms); }
+function tick() {
+  if (!document.hidden) for (const step of [clock, timers, stamp, watch]) guard(step);
+  setTimeout(tick, D.board.clock.tick_ms);
+}
 // The board is redrawn with every update, so every click is caught here: the theme button, the
 // drawer's close and the veil behind it, a filter segment, a task row, a card that opens.
 document.addEventListener("click", e => {

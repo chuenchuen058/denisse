@@ -313,6 +313,23 @@
     "poll_s": 2,
     "refresh_s": 60,
     "keepalive_s": 15,
+    "_fresh": "Robustness (18 Nov 2026: the page needed a manual reload after the server restarted). Reconnecting: retry_ms = the first wait before the page asks for the stream again (also sent to the browser as the stream's retry: line), times retry_grow after each failed try, never above retry_max_ms; silent_s = a stream that has sent nothing for this long (keepalive_s is the longest it should be quiet) is dropped and opened again; reload_on_new_page = a tab whose page files (app.js, style.css, index.html) changed under it reloads itself, so a restart with new code needs no click. The stamp: the header's 'last updated hh:mm' is when the data was last built (time_format); it turns amber, with words.old, once that is more than amber_after_s ago (a build that keeps failing, or a lost connection); not while game mode is on unless amber_in_game_mode (nothing is rebuilt then, by design). stamp_chars = length of the page files' stamp. page = the keys sent to app.js. Same keys in atrium/config_defaults.json.",
+    "fresh": {
+      "retry_ms": 2000,
+      "retry_grow": 1.5,
+      "retry_max_ms": 15000,
+      "silent_s": 45,
+      "reload_on_new_page": true,
+      "amber_after_s": 180,
+      "amber_in_game_mode": false,
+      "time_format": "%H:%M",
+      "stamp_chars": 12,
+      "page": ["retry_ms", "retry_grow", "retry_max_ms", "silent_s", "reload_on_new_page", "amber_after_s", "amber_in_game_mode", "words"],
+      "words": {
+        "updated": "last updated {time}",
+        "old": "last updated {time} · {min} min ago"
+      }
+    },
     "page_dir": "live_page",
     "_markets_file": "The Markets card's data, in snapshot paths.hub under the served .review (markets/ writes it).",
     "markets_file": "markets.json",

@@ -13,6 +13,7 @@ colour: atrium/config.json "live".
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,7 @@ import socket
 import sys
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -31,6 +33,37 @@ HERE = Path(__file__).resolve().parent
 
 def _c() -> dict:
     return conf.section("live")
+
+
+DEFAULTS = HERE / "config_defaults.json"
+
+
+def _fresh() -> dict:
+    """ "live" -> "fresh": the page's own reconnecting and its 'last updated' stamp. config.json's
+    keys laid over atrium/config_defaults.json, so a config copy older than these keys still serves."""
+    try:
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["fresh"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    over = _c().get("fresh") or {}
+    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
+    out["words"] = {**(base.get("words") or {}), **(over.get("words") or {})}
+    return out
+
+
+def page_stamp() -> str:
+    """The page's own files (size and mtime of each) as one short word. A tab that sees it change
+    reloads itself: after a restart with new code it runs the new app.js, not the one it loaded."""
+    c = _c()
+    seen = []
+    try:
+        for p in sorted((HERE / c["page_dir"]).iterdir()):
+            if p.suffix in TYPES:
+                st = p.stat()
+                seen.append((p.name, st.st_mtime_ns, st.st_size))
+    except OSError:
+        pass
+    return hashlib.sha1(repr(seen).encode("utf-8")).hexdigest()[:_fresh()["stamp_chars"]]
 
 
 def _review() -> Path:
@@ -333,14 +366,23 @@ def wire(obj) -> str:
     return json.dumps(obj, ensure_ascii=True)
 
 
-def payload(data: dict, version: int) -> str:
+def _clock() -> dict:
+    """The server's time of day, for the page's timers: hours since midnight and the date."""
     now = dt.datetime.now()
     midnight = dt.datetime.combine(now.date(), dt.time())
+    return {"now_h": round(_hours(now, midnight), 4), "day": now.date().isoformat()}
+
+
+def payload(data: dict, version: int, stamp: dict | None = None) -> str:
+    """data as the page gets it: with the clock, the Run in Claude settings and "fresh" (the page's
+    reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
     from . import run_claude
-    return wire(dict(data, version=version, now_h=round(_hours(now, midnight), 4),
-                     day=now.date().isoformat(), run=run_claude.page_cfg()))
+    f = _fresh()
+    fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
+    # a Run in Claude that cannot be set up costs its button, not the page
+    return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None), fresh=fresh, **_clock()))
 
 
 # -- noticing a change -----------------------------------------------------------
@@ -386,6 +428,18 @@ class Hub:
         self.version = 0
         self.at = 0.0
         self.day = None  # the date self.data was built on
+        self.boot = uuid.uuid4().hex  # this server's run: a page that sees another one starts afresh
+        self.built_at = None  # the wall clock of the last build that worked (self.at: the same, monotonic)
+
+    def stamp(self) -> dict:
+        """What the page's 'last updated' line needs: this run, the page files' stamp, when the data
+        was last built (as text) and how many seconds ago. A build that keeps failing, or game mode,
+        leaves the time where it was: that is the point of showing it."""
+        f = _fresh()
+        at = self.built_at
+        return {"boot": self.boot, "page": page_stamp(),
+                "built": at.strftime(f["time_format"]) if at else "",
+                "age_s": max(0, round(time.monotonic() - self.at)) if at else None}
 
     def get(self) -> tuple[int, dict]:
         """(version, data). A build that fails keeps the last good copy (tried again next poll);
@@ -404,6 +458,7 @@ class Hub:
                     try:
                         self.data = collect()
                         self.fp, self.at, self.built, self.day = fp, time.monotonic(), self.built + 1, today
+                        self.built_at = dt.datetime.now()
                     except Exception:
                         if self.data is None:
                             raise
@@ -448,7 +503,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 -- nothing built yet: say why, not a dropped socket
                 why = _c()["board"]["words"]["cant_build"].format(why=type(exc).__name__)
                 return self._send(503, why.encode("utf-8"), "text/plain; charset=utf-8")
-            return self._send(200, payload(data, v).encode("utf-8"), "application/json; charset=utf-8")
+            return self._send(200, payload(data, v, self.hub.stamp()).encode("utf-8"),
+                              "application/json; charset=utf-8")
         if path == _c()["board"]["interactive"]["drawer"]["path"]:  # one task's drawer: read-only
             from urllib.parse import parse_qs
             from . import interact
@@ -517,17 +573,24 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         sent, quiet = -1, 0.0
         try:
+            # how long the browser waits before it asks for the stream again after losing it
+            self.wfile.write(f"retry: {int(_fresh()['retry_ms'])}\n\n".encode("utf-8"))
+            self.wfile.flush()
             while not self._gone():
                 try:
                     v, data = self.hub.get()
                 except Exception:  # noqa: BLE001 -- nothing built yet: tried again next poll
                     v = sent
                 if v != sent:
-                    self.wfile.write(f"event: update\ndata: {payload(data, v)}\n\n".encode("utf-8"))
+                    self.wfile.write(
+                        f"event: update\ndata: {payload(data, v, self.hub.stamp())}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     sent, quiet = v, 0.0
                 elif quiet >= c["keepalive_s"]:
-                    self.wfile.write(b": keepalive\n\n")
+                    # nothing changed: the line that keeps the socket open, and with it a stamp
+                    # (the clock and when the data was last built), so the page knows it is current
+                    beat = wire(dict(self.hub.stamp(), **_clock()))
+                    self.wfile.write(f": keepalive\nevent: stamp\ndata: {beat}\n\n".encode("utf-8"))
                     self.wfile.flush()
                     quiet = 0.0
                 if self.server.stopping.wait(c["poll_s"]):

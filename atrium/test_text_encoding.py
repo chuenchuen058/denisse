@@ -148,6 +148,9 @@ class ServedBytesTest(BoardBase):
         c.request("GET", "/events")
         r = c.getresponse()
         self.assertIn("charset=utf-8", r.getheader("Content-Type").lower())
+        head = [r.fp.readline() for _ in range(2)]  # the stream's retry: line and the blank after it
+        head[0].decode("ascii")
+        self.assertTrue(head[0].startswith(b"retry: "), head[0])
         lines = [r.fp.readline() for _ in range(2)]
         c.close()
         self.assertEqual(lines[0], b"event: update\n")

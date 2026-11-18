@@ -348,7 +348,7 @@ def _header(x: dict, runs: list[dict]) -> tuple[dict, str]:
     else:
         pill += w["pill_power_unknown"]
     head = (f'<div><div class="date"><span id="clock"></span><span class="sep">{e(b["clock"]["join"])}</span>'
-            f'<span id="verdict" class="{level}">{e(text)}</span></div>'
+            f'<span id="verdict" class="{level}">{e(text)}</span><span id="stamp"></span></div>'
             f'<h1 data-section="title">{e(b["title"])}</h1></div>'
             f'<div class="right"><div class="pill" data-section="pill"><span class="dot {level}" id="dot"></span>'
             f'<span>{e(pill)}</span><span id="state"></span></div>'

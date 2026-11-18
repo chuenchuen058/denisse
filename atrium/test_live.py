@@ -537,8 +537,9 @@ class LiveScenarioTest(LiveBase):
                     break
                 lines.append(line)
             c.close()
-        self.assertEqual(sum(l.startswith(b"data: ") for l in lines), 1)
+        self.assertEqual(lines.count(b"event: update\n"), 1)
         self.assertIn(b": keepalive\n", lines)
+        self.assertIn(b"event: stamp\n", lines)  # the quiet beat: the clock and when the data was built
         self.assertEqual(col.call_count, 1)  # refresh_s is an hour: stat only after the first
 
     # -- server -------------------------------------------------------------------

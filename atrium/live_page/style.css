@@ -7,6 +7,7 @@
 body{background-color:var(--bg);background-image:var(--bg-image,none);background-attachment:fixed;color:var(--text);font:15px/1.35 var(--font);padding:28px;max-width:var(--ix-page-max,1280px);margin:auto}
 .top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:22px}
 .date{color:var(--sub);font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+#stamp{font-variant-numeric:tabular-nums}
 .date .warn{color:var(--warn-text,var(--warn))}.date .bad{color:var(--bad-text,var(--bad))}
 h1{font-size:34px;font-weight:700;letter-spacing:-.5px;margin-top:2px}
 .right{display:flex;align-items:center;gap:10px}
