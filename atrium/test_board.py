@@ -275,7 +275,7 @@ class BoardFixtureTest(BoardBase):
         self.assertEqual(act, [("11:41", "Don gave an opinion (high confidence): Heron nest survey"),
                                ("11:40", "Claude started: Heron nest survey"),
                                ("10:05", "Codex limited until 15:00"),
-                               ("09:31", "✓ Merged: Zebra crossing repaint"),
+                               ("09:31", "Merged: Zebra crossing repaint"),
                                ("09:30", "PASS: Zebra crossing repaint"),
                                ("09:00", "Claude started: Zebra crossing repaint")])
         # 12 today and projects

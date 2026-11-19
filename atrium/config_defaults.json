@@ -256,6 +256,25 @@
         "old": "last updated {time} · {min} min ago"
       }
     },
+    "_look": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
+    "look": {
+      "vars": {
+        "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",
+        "mono": "\"Cascadia Mono\", ui-monospace, \"SF Mono\", Consolas, monospace",
+        "fs-xs": "12px", "fs-sm": "13px", "fs-md": "14px", "fs-lg": "16px", "fs-xl": "20px", "fs-title": "28px", "fs-big": "40px",
+        "lh": "1.45", "lh-tight": "1.15", "fw": "400", "fw-mid": "500", "fw-bold": "600", "track-big": "-0.02em",
+        "sp-1": "4px", "sp-2": "8px", "sp-3": "12px", "sp-4": "16px", "sp-5": "20px", "sp-6": "24px", "sp-8": "32px",
+        "rad-card": "16px", "rad-ctl": "10px", "rad-row": "8px", "rad-tag": "6px", "rad-key": "4px",
+        "ctl-h": "36px", "btn-h": "32px", "row-h": "36px", "bar-h": "8px", "prog-h": "4px", "dot": "8px", "icon": "16px",
+        "ring": "64px", "lane-h": "152px", "tile-h": "120px", "q-w": "208px",
+        "col-time": "56px", "col-name": "88px", "col-name-wide": "152px", "col-val": "112px", "col-val-wide": "232px", "col-proj": "220px",
+        "ease": "cubic-bezier(.22,1,.36,1)", "ease-tick": "linear", "t-fast": "160ms", "t-fill": "600ms", "t-tick": "1000ms",
+        "t-pulse": "1800ms", "pulse-r": "6px", "rise": "6px", "press": ".98"
+      },
+      "bars": ".bar i",
+      "legend": [{"class": "", "text": "ok or running"}, {"class": "warn", "text": "waiting"},
+                 {"class": "bad", "text": "needs a look"}, {"class": "idle", "text": "idle"}]
+    },
     "_roadmaps": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"roadmaps\" over this one, key by key (words and git too), so a config copy older than the Projects card still serves; see _roadmaps there. No project is listed here: they are config.json's.",
     "roadmaps": {
       "projects": [],

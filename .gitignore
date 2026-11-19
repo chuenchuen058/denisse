@@ -63,3 +63,7 @@ memory/invest-fixtures/
 eval/bakeoff/
 # eval/run_scheduled.ps1's retry count (eval/eval.json scheduled.retry_state)
 eval/retry_state.json
+
+# Atrium page screenshots (atrium/design/shots.py): they show hot.md lines and task titles; repo is public
+atrium/design/before-*.png
+atrium/design/after-*.png

@@ -59,8 +59,8 @@ function timers() {
     const elapsed = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     el.textContent = limit ? fill(w.timer_limit, {elapsed, limit: Math.round(limit / 60)}) : fill(w.timer, {elapsed});
     const bar = el.previousElementSibling;
-    if (bar && limit) {
-      bar.firstElementChild.style.width = Math.min(D.board.bar_full_pct, s / limit * 100) + "%";
+    if (bar && limit) {  // the bar is scaled, never resized: no layout work on the tick
+      bar.firstElementChild.style.transform = `scaleX(${Math.min(D.board.bar_full_pct, s / limit * 100) / 100})`;
       bar.classList.toggle("over", s > limit);
     }
   }
@@ -112,9 +112,28 @@ function tween(el, from, to) {
 // copy of the HTML in an attribute is the whole card again, escaped, in the page's DOM.
 function swap(el, html) {
   const sel = D.board.ix.count.selector, old = [...el.querySelectorAll(sel)].map(n => n.textContent);
+  const was = lengths(el);
   el.innerHTML = html;
   el.shownHtml = html;
   el.querySelectorAll(sel).forEach((n, i) => { if (old[i] !== undefined && old[i] !== n.textContent) tween(n, old[i], n.textContent); });
+  grow(el, was);
+}
+// A bar that got longer fills up from where it was (a new one from empty): it is slid in from the
+// left inside its track, so nothing is resized and its round end stays round. Which elements are
+// bars: the config's ("look" -> "bars"). A bar that got shorter just is shorter.
+const bars = el => { const sel = D.board.look && D.board.look.bars; return sel ? [...el.querySelectorAll(sel)] : []; };
+const lengths = el => bars(el).map(n => parseFloat(n.style.width) || 0);
+function grow(el, was) {
+  if (ONCE || calm.matches || !el.isConnected) return;
+  bars(el).forEach((n, i) => {
+    const to = parseFloat(n.style.width) || 0, from = was[i] || 0;
+    if (!(to > from)) return;
+    n.style.transition = "none";
+    n.style.transform = `translateX(${(from / to - 1) * 100}%)`;
+    void n.offsetWidth;  // apply the start before the transition comes back
+    n.style.transition = "";
+    n.style.transform = "";
+  });
 }
 function rings(html) {
   const box = $("rings"), arc = r => r.querySelectorAll("circle")[1], was = {};
@@ -148,13 +167,14 @@ function card(el, c) {
   } else if (el.shownHtml !== c.html) swap(el, c.html);
 }
 function cards() {
-  const grid = $("grid"), order = [];
+  const grid = $("grid"), order = [], fresh = [];
   for (const c of D.board.cards) {
     let el = grid.querySelector(`:scope > [data-key="${CSS.escape(c.key)}"]`);
     if (!el) {
       el = document.createElement("div");
       el.dataset.key = c.key;
       el.dataset.section = c.section;
+      fresh.push(el);
     }
     order.push(el);
     guard(card, el, c);  // a card that fails keeps what it showed; the others are drawn
@@ -162,6 +182,7 @@ function cards() {
   for (const el of [...grid.children]) if (!order.includes(el)) el.remove();
   // only touch the document order when it changed: moving a card would restart its pointers
   if (order.some((el, i) => grid.children[i] !== el)) grid.append(...order);
+  for (const el of fresh) guard(grow, el, []);  // a card new to the page: its bars fill once, from empty
 }
 
 function draw() {
@@ -176,9 +197,12 @@ function draw() {
     root.style.setProperty("--cur-row", k.row_px + "px");
     root.style.setProperty("--cur-glide", k.glide_ms + "ms");
     for (const [name, v] of Object.entries(b.ix.vars)) root.style.setProperty(`--ix-${name}`, v);
+    // every size the stylesheet uses (type, spacing, corners, motion): the config's "look"
+    for (const [name, v] of Object.entries((b.look && b.look.vars) || {})) root.style.setProperty(`--${name}`, v);
   });
   guard(() => { $("top").innerHTML = b.header; });
   guard(rings, b.rings);
+  guard(() => { const l = $("legend"); if (l && l.shownHtml !== b.legend) { l.innerHTML = b.legend || ""; l.shownHtml = b.legend; } });
   guard(() => { $("foot").textContent = D.words.foot; });
   guard(cards);
   guard(dress, typing);
@@ -221,10 +245,11 @@ function toggle(card) {
   const key = openKey(card);
   if (opened.has(key)) opened.delete(key); else opened.add(key);
   card.classList.toggle("open", opened.has(key));
+  card.classList.toggle("opening", opened.has(key));  // what it holds fades in on this click only, not on every redraw
   card.setAttribute("aria-expanded", opened.has(key));
 }
-// The filter: one pill slides under the chosen segment; the other groups and, with text in the
-// quick filter, the rows without it are hidden.
+// The filter: one highlight slides under the chosen segment (a clip that moves; no width is
+// animated); the other groups and, with text in the quick filter, the rows without it are hidden.
 function sift(glide) {
   const bar = document.querySelector("[data-filter]"), f = D.board.ix.filter;
   const text = query.trim().toLowerCase();
@@ -236,8 +261,8 @@ function sift(glide) {
   const groups = JSON.parse(on.dataset.groups), pill = bar.querySelector(".slide"), card = bar.closest(".w");
   for (const b of all) { b.classList.toggle("on", b === on); b.setAttribute("aria-pressed", b === on); }
   pill.classList.toggle("still", !glide);
-  pill.style.width = on.offsetWidth + "px";
-  pill.style.transform = `translateX(${on.offsetLeft}px)`;
+  const before = on.offsetLeft - pill.offsetLeft, after = pill.offsetWidth - before - on.offsetWidth;
+  pill.style.clipPath = `inset(0 ${Math.max(0, after)}px 0 ${Math.max(0, before)}px round ${getComputedStyle(on).borderRadius})`;
   let left = 0;
   for (const g of card.querySelectorAll("[data-group]")) {
     const off = groups.length > 0 && !groups.includes(g.dataset.group);

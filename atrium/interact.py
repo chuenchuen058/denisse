@@ -87,13 +87,15 @@ def group_key(g: dict) -> str:
 
 def filter_bar() -> str:
     """The segmented control (app.js slides the one highlight under the chosen segment and
-    hides the other groups) and the quick filter's box."""
+    hides the other groups) and the quick filter's box, with the key that jumps to it as a keycap."""
     f = _i()["filter"]
+    key = (_i().get("keys") or {}).get("filter", "")
     segs = "".join(f'<button type="button" data-seg="{e(s["key"])}" data-groups="{e(json.dumps(s["groups"]))}">'
                    f'{e(s["label"])}</button>' for s in f["segments"])
     return (f'<div class="tools"><div class="seg" data-filter><i class="slide"></i>{segs}</div>'
-            f'<input class="q" id="q" type="search" autocomplete="off" placeholder="{e(f["quick"]["placeholder"])}" '
-            f'aria-label="{e(f["quick"]["label"])}"></div>')
+            f'<label class="qb"><input class="q" id="q" type="search" autocomplete="off" '
+            f'placeholder="{e(f["quick"]["placeholder"])}" aria-label="{e(f["quick"]["label"])}">'
+            + (f'<kbd aria-hidden="true">{e(key)}</kbd>' if key else "") + '</label></div>')
 
 
 def filter_empty(words: dict) -> str:

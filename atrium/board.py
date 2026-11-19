@@ -855,6 +855,27 @@ def roadmaps_cfg() -> dict:
     return out
 
 
+def look_cfg() -> dict:
+    """ "live" -> "board" -> "look": the page's sizes (type, spacing, corners, motion) as CSS
+    variables, which bars fill up, and the legend of the status dots. config.json's keys laid over
+    atrium/config_defaults.json (vars key by key), so an older config copy still gets a styled page."""
+    try:
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["look"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    over = _b().get("look") or {}
+    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
+    out["vars"] = {k: v for k, v in {**(base.get("vars") or {}), **(over.get("vars") or {})}.items()
+                   if not k.startswith("_")}
+    return out
+
+
+def legend(look: dict) -> str:
+    """The footer's key to the status dots: one dot (the cards' own .sd) and its word each."""
+    return "".join(f'<span class="lk"><i class="sd {e(l.get("class", ""))}"></i>{e(l.get("text", ""))}</span>'
+                   for l in look.get("legend") or [] if isinstance(l, dict))
+
+
 def _path(p) -> Path:
     """A config path: ~ and %VARS% expanded; a relative one is under this checkout."""
     q = Path(os.path.expandvars(str(p))).expanduser()
@@ -1165,8 +1186,13 @@ def build(x: dict) -> dict:
             cards.append({"key": cid, "section": cid, "cls": f"card-{cid} {cls}".strip(), "style": "",
                           "html": h3 + _note(note) + guard(plain[cid], x)})
     theme = b["theme"]
+    try:
+        look = look_cfg()
+    except Exception:  # noqa: BLE001 -- a broken look block costs the page its sizes, never its data
+        look = {}
     return {"title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
             "rings": guard(_rings, x), "cards": cards,
+            "look": {"vars": look.get("vars") or {}, "bars": look.get("bars", "")}, "legend": guard(legend, look),
             "theme": theme, "theme_storage_key": b["theme_storage_key"], "clock": b["clock"],
             "theme_default": b.get("theme_default", ""), "theme_cycle": b.get("theme_cycle") or list(theme),
             "favicon": dict(b["favicon"], arcs=[a["colour"] for a in x["agents"]],
