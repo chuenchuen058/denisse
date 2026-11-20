@@ -3,8 +3,9 @@
 The Loop card (atrium/ROADMAP.md "Claude Code loop control", Chuen 18 Nov 2026; atrium/loop.py):
 each project's Claude Code loop read from its .claude-loop/loop.log and newest session log. The
 state from sample loop.log text (building, between sessions, sleeping until the reset, stopped at
-the limit, stopped, roadmap done, never run, and what silence makes of a log whose window was
-closed); the card's row; the Start / Stop buttons (off unless the config turns them on, the
+the limit, stopped, roadmap done, never run), checked against the loop's process (alive however
+quiet, a confirmed unexpected exit, a clean stop, or not checkable: "Verify loop liveness",
+Codex review 20 Nov 2026; the process list is always a made-up one); the card's row; the Start / Stop buttons (off unless the config turns them on, the
 page's token, Start opens the config's command line, Stop only writes the STOP file) and their
 POST route. Temp .review, temp vault and a temp repo, a fixed clock (noon, 15 Jun 2026); no real
 loop is read, nothing is started."""
@@ -53,8 +54,21 @@ SESSION = "\n".join([
     "Tests pass & <nothing> is red.", ""])
 
 
-def state(lines, now=NOW, heard=None):
-    return loop.read_state(lines, now, C, heard)
+BORN = dt.datetime(2026, 6, 15, 10, 59, 59)  # when the loop's process began: just before its first line
+ALIVE = {"proc": loop.ALIVE, "pid": 4242, "created": BORN}
+DEAD = {"proc": loop.DEAD, "pid": None, "created": None}
+UNKNOWN = {"proc": loop.UNKNOWN, "pid": None, "created": None}
+SLEEP = "2026-06-15 11:40:05 usage limit reached (rc=1); sleeping {min} min until the reset, then carrying on"
+
+
+def state(lines, now=NOW, heard=None, proc=None):
+    return loop.read_state(lines, now, C, heard, proc)
+
+
+def loop_proc(repo, pid=4242, created=BORN, **over):
+    """A process as loop.processes() lists it: the loop's script run for repo."""
+    return dict({"pid": pid, "name": "python.exe", "cwd": "C:/elsewhere", "created": created,
+                 "argv": ["C:/py/python.exe", "-u", "tools/fable_loop.py", "--repo", str(repo)]}, **over)
 
 
 def text(s: str) -> str:
@@ -85,11 +99,19 @@ class StateTest(unittest.TestCase):
         self.assertEqual(st["state"], "building")
         self.assertEqual(st["why"], WORDS["reason"]["ended"].format(n=2, result="NOT done"))
 
-    def test_an_ended_line_with_nothing_after_it_is_a_closed_window(self):
+    def test_an_ended_line_with_nothing_after_it_is_unknown_until_the_process_is_checked(self):
         st = state(BUILDING[:-1])  # 20 min after "session 2 ended": the next session starts within seconds
-        self.assertEqual(st["state"], C["gone_state"])
-        self.assertEqual(st["why"], WORDS["reason"]["gone"].format(time="11:39"))
+        self.assertEqual(st["state"], C["unknown_state"])
+        self.assertEqual(st["why"], WORDS["reason"]["unknown_line"].format(time="11:39"))
         self.assertGreater((NOW - st["at"]).total_seconds(), C["gone_after_s"]["ended"])
+        self.assertEqual((st["live"], st["startable"]), (True, False))  # it may be running: no second loop
+        gone = state(BUILDING[:-1], proc=DEAD)
+        self.assertEqual(gone["state"], C["exited_state"])
+        self.assertEqual((gone["live"], gone["startable"]), (False, True))
+        there = state(BUILDING[:-1], proc=ALIVE)
+        self.assertEqual(there["state"], "building")
+        self.assertEqual(there["why"], WORDS["reason"]["alive_line"].format(time="11:39", pid=4242))
+        self.assertEqual((there["live"], there["startable"]), (True, False))
 
     def test_sleeping_until_the_reset(self):
         lines = BUILDING + ["2026-06-15 11:40:05 usage limit reached (rc=1); sleeping 257 min until the reset, then carrying on"]
@@ -100,11 +122,11 @@ class StateTest(unittest.TestCase):
         woke = state(lines, now=st["until"] + dt.timedelta(minutes=C["wake_grace_min"] - 1))
         self.assertEqual(woke["state"], "sleeping")  # the reset's margin: not yet a closed window
 
-    def test_a_sleep_it_never_woke_from_is_a_closed_window(self):
-        lines = BUILDING + ["2026-06-15 11:40:05 usage limit reached (rc=1); sleeping 10 min until the reset, then carrying on"]
+    def test_a_sleep_it_has_not_woken_from_is_unknown_until_the_process_is_checked(self):
+        lines = BUILDING + [SLEEP.format(min=10)]
         st = state(lines, now=dt.datetime(2026, 6, 15, 13, 0, 0))
-        self.assertEqual(st["state"], C["gone_state"])
-        self.assertEqual(st["why"], WORDS["reason"]["gone_sleep"].format(time="11:50"))
+        self.assertEqual(st["state"], C["unknown_state"])
+        self.assertEqual(st["why"], WORDS["reason"]["unknown_sleep"].format(time="11:50"))
 
     def test_stopped_at_the_usage_limit(self):
         st = state(BUILDING + ["2026-06-15 11:40:05 usage limit reached (rc=1); stopping. Restart by hand after the reset."])
@@ -136,22 +158,28 @@ class StateTest(unittest.TestCase):
 
     def test_started_and_waiting_for_another_session(self):
         self.assertEqual(state([STARTED], now=dt.datetime(2026, 6, 15, 11, 0, 1))["state"], "starting")
-        self.assertEqual(state([STARTED])["state"], C["gone_state"])  # an hour on with no session line
+        self.assertEqual(state([STARTED])["state"], C["unknown_state"])  # an hour on with no session line
+        self.assertEqual(state([STARTED], proc=DEAD)["state"], C["exited_state"])
         waiting = state(["2026-06-15 11:00:00 loop started; waiting for [35488]"])
         self.assertEqual(waiting["state"], "waiting")  # however long the other session takes
 
     def test_a_session_with_no_output_for_too_long_is_quiet(self):
         late = NOW + dt.timedelta(minutes=C["quiet_min"])
-        self.assertEqual(state(BUILDING, now=late)["state"], C["quiet_state"])  # 50 min since its line
-        self.assertEqual(state(BUILDING, now=late)["quiet_min"], 50)
+        self.assertEqual(state(BUILDING, now=late, proc=ALIVE)["state"], C["quiet_state"])  # 50 min since its line
+        self.assertEqual(state(BUILDING, now=late, proc=ALIVE)["quiet_min"], 50)
         heard = late - dt.timedelta(minutes=2)  # the session log was written 2 min ago: it is working
+        self.assertEqual(state(BUILDING, now=late, heard=heard, proc=ALIVE)["state"], "building")
         self.assertEqual(state(BUILDING, now=late, heard=heard)["state"], "building")
 
     def test_live_and_stop_states_are_states_the_config_names(self):
-        named = set(C["states"].values()) | {C["never_state"], C["gone_state"], C["quiet_state"]}
+        named = set(C["states"].values()) | {C["never_state"], C["quiet_state"], C["exited_state"],
+                                             C["unknown_state"], C["starting_state"]}
         self.assertTrue(set(C["live_states"]) <= named)
         self.assertTrue(set(C["stop_states"]) <= named)
-        self.assertNotIn(C["quiet_state"], C["live_states"])  # a closed window must not block Start
+        self.assertTrue(set(C["on_item_states"]) <= named)
+        for s in (C["quiet_state"], C["exited_state"], C["unknown_state"]):
+            self.assertNotIn(s, C["live_states"])  # these come from the process check, not from a log line
+        self.assertNotIn(C["exited_state"], C["stop_states"])  # nothing is left to stop
         for s in named:
             self.assertIn(s, WORDS["state"], s)
             self.assertIn(s, C["state_class"], s)
@@ -166,6 +194,243 @@ class StateTest(unittest.TestCase):
         self.assertEqual(loop.actions(["only words", ""], C), [])
 
 
+class LivenessStateTest(unittest.TestCase):
+    """The log's last line against what the process list said (atrium/ROADMAP.md "Verify loop
+    liveness", Codex review 20 Nov 2026): alive, confirmed gone, or not checkable."""
+
+    QUIET = NOW + dt.timedelta(minutes=C["quiet_min"])
+
+    def test_quiet_but_alive_is_still_live_and_start_is_not_safe(self):
+        st = state(BUILDING, now=self.QUIET, proc=ALIVE)
+        self.assertEqual(st["state"], C["quiet_state"])
+        self.assertEqual(st["why"], WORDS["reason"]["alive_quiet"].format(pid=4242))
+        self.assertEqual((st["live"], st["startable"]), (True, False))
+        self.assertIn(st["state"], C["stop_states"])  # it can still be asked to stop
+
+    def test_quiet_and_gone_is_a_confirmed_unexpected_exit(self):
+        st = state(BUILDING, now=self.QUIET, proc=DEAD)
+        self.assertEqual(st["state"], C["exited_state"])
+        self.assertEqual(st["why"], WORDS["reason"]["exited"].format(time="11:40"))
+        self.assertEqual((st["live"], st["startable"]), (False, True))
+        soon = state(BUILDING, proc=DEAD)  # no silence has to run out first: the process is gone now
+        self.assertEqual(soon["state"], C["exited_state"])
+
+    def test_a_dead_loop_whose_last_line_was_waiting_is_not_live(self):
+        lines = ["2026-06-14 09:00:00 loop started; waiting for [35488]"]  # a day ago
+        self.assertEqual(C["states"]["waiting"], "waiting")
+        dead = state(lines, proc=DEAD)
+        self.assertEqual(dead["state"], C["exited_state"])
+        self.assertEqual((dead["live"], dead["startable"]), (False, True))
+        alive = state(lines, proc=dict(ALIVE, created=dt.datetime(2026, 6, 14, 8, 59, 59)))
+        self.assertEqual((alive["state"], alive["live"], alive["why"]), ("waiting", True, ""))
+        unknown = state(lines, proc=UNKNOWN)  # long past unknown_after_s and nothing to check it against
+        self.assertEqual(unknown["state"], C["unknown_state"])
+        self.assertFalse(unknown["startable"])
+        fresh = state(lines, now=dt.datetime(2026, 6, 14, 9, 5, 0), proc=UNKNOWN)
+        self.assertEqual((fresh["state"], fresh["note"]), ("waiting", WORDS["reason"]["unverified"]))
+
+    def test_sleeping_with_the_process_there_gone_and_unknown(self):
+        lines = BUILDING + [SLEEP.format(min=10)]  # due to wake at 11:50
+        for proc in (ALIVE, UNKNOWN):
+            st = state(lines, now=dt.datetime(2026, 6, 15, 11, 45, 0), proc=proc)
+            self.assertEqual((st["state"], st["live"], st["why"]), ("sleeping", True, ""))
+        self.assertEqual(state(lines, now=dt.datetime(2026, 6, 15, 11, 45, 0), proc=DEAD)["state"], C["exited_state"])
+        late = dt.datetime(2026, 6, 15, 13, 0, 0)
+        alive = state(lines, now=late, proc=ALIVE)  # overdue, and nothing is said about why
+        self.assertEqual((alive["state"], alive["live"]), ("sleeping", True))
+        self.assertEqual(alive["why"], WORDS["reason"]["alive_sleep"].format(time="11:50", pid=4242))
+        self.assertEqual(state(lines, now=late, proc=DEAD)["state"], C["exited_state"])
+        unknown = state(lines, now=late, proc=UNKNOWN)
+        self.assertEqual((unknown["state"], unknown["live"], unknown["startable"]), (C["unknown_state"], True, False))
+
+    def test_a_clean_stop_is_not_an_unexpected_exit(self):
+        for line, want in (("STOP file found; stopping", "stopped"), ("roadmap done; stopping", "done"),
+                           ("same item not done twice in a row; stopping", "stuck"),
+                           ("max_sessions reached; stopping", "stopped"),
+                           ("usage limit reached (rc=1); stopping. Restart by hand after the reset.", "limit")):
+            for proc in (DEAD, UNKNOWN, None):
+                st = state(BUILDING + [f"2026-06-15 11:50:00 {line}"], proc=proc)
+                self.assertEqual((st["state"], st["live"], st["startable"], st["note"]), (want, False, True, ""), line)
+
+    def test_a_process_still_there_after_a_stop_line_holds_start_back(self):
+        lines = BUILDING + ["2026-06-15 11:50:00 STOP file found; stopping"]
+        st = state(lines, proc=ALIVE)
+        self.assertEqual((st["state"], st["live"], st["startable"]), ("stopped", True, False))
+        self.assertEqual(st["note"], WORDS["reason"]["still_running"].format(pid=4242))
+        leaving = state(lines, now=dt.datetime(2026, 6, 15, 11, 50, 5), proc=ALIVE)  # within exit_grace_s
+        self.assertEqual((leaving["state"], leaving["live"], leaving["note"]), ("stopped", False, ""))
+
+    def test_a_process_newer_than_the_logs_last_line_is_a_loop_that_has_not_written_yet(self):
+        born = dt.datetime(2026, 6, 15, 11, 58, 0)
+        for lines in (BUILDING, BUILDING + ["2026-06-15 11:50:00 roadmap done; stopping"]):
+            st = state(lines, proc=dict(ALIVE, pid=777, created=born))
+            self.assertEqual((st["state"], st["live"], st["startable"]), (C["starting_state"], True, False))
+            self.assertEqual(st["why"], WORDS["reason"]["newer"].format(pid=777))
+        never = state([], proc=dict(ALIVE, pid=777, created=born))
+        self.assertEqual((never["state"], never["live"], never["at"]), (C["starting_state"], True, None))
+        self.assertEqual((state([], proc=DEAD)["state"], state([], proc=DEAD)["startable"]), (C["never_state"], True))
+
+    def test_unknown_can_be_made_startable_by_config_only(self):
+        c = dict(C, process=dict(C["process"], start_when_unknown=True))
+        st = loop.read_state(BUILDING, self.QUIET, c, None, UNKNOWN)
+        self.assertEqual((st["state"], st["startable"]), (C["unknown_state"], True))
+        self.assertIs(C["process"]["start_when_unknown"], False)
+
+    def test_no_word_claims_a_closed_window_or_a_sleeping_laptop(self):
+        said = json.dumps(WORDS).lower()
+        for claim in ("window was", "window may", "laptop", "asleep"):
+            self.assertNotIn(claim, said)
+
+
+class ProcessTest(unittest.TestCase):
+    """Which process is a project's loop: by what it runs and for which repo, never by pid."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.repo = self.tmp / "demo"
+        (self.tmp / "tool" / "tools").mkdir(parents=True)
+        self.repo.mkdir()
+        self.p = {"key": "demo", "name": "Demo", "repo": str(self.repo)}
+
+    def live(self, procs, p=None):
+        return loop.liveness(p or self.p, C, procs)
+
+    def test_the_loops_script_for_this_repo_is_alive_with_its_pid_and_creation_time(self):
+        got = self.live([loop_proc(self.tmp / "other", pid=1), loop_proc(self.repo, pid=2)])
+        self.assertEqual(got, {"proc": loop.ALIVE, "pid": 2, "created": BORN})
+
+    def test_a_loop_for_another_repo_or_another_program_is_not_this_loop(self):
+        others = [loop_proc(self.tmp / "other"),
+                  {"pid": 5, "name": "python.exe", "argv": ["python.exe", "-m", "atrium", "live"], "cwd": str(self.repo),
+                   "created": BORN},
+                  {"pid": 6, "name": "python.exe", "argv": ["python.exe", "notes_on_fable_loop.py.txt"], "cwd": None,
+                   "created": BORN}]
+        self.assertEqual(self.live(others)["proc"], loop.DEAD)
+        self.assertEqual(self.live([])["proc"], loop.DEAD)
+
+    def test_without_the_repo_flag_the_repo_is_the_scripts_own(self):
+        own = {"pid": 9, "name": "python.exe", "argv": ["python.exe", "tools\\fable_loop.py", "35488"],
+               "cwd": str(self.tmp / "tool"), "created": BORN}
+        tool = dict(self.p, repo=str(self.tmp / "tool"))
+        self.assertEqual(self.live([own], tool)["proc"], loop.ALIVE)
+        self.assertEqual(self.live([own])["proc"], loop.DEAD)  # not the demo repo's loop
+        absolute = dict(own, argv=["python.exe", str(self.tmp / "tool" / "tools" / "fable_loop.py")], cwd=None)
+        self.assertEqual(self.live([absolute], tool)["proc"], loop.ALIVE)
+
+    def test_a_relative_repo_is_read_from_the_working_directory(self):
+        rel = loop_proc("demo", cwd=str(self.tmp))
+        self.assertEqual(self.live([rel])["proc"], loop.ALIVE)
+
+    def test_a_reused_pid_is_not_the_loop(self):
+        was = self.live([loop_proc(self.repo, pid=4242)])
+        self.assertEqual((was["proc"], was["pid"]), (loop.ALIVE, 4242))
+        # the loop ended and Windows gave its pid to another program, or to a loop for another repo
+        reused = [{"pid": 4242, "name": "python.exe", "argv": ["python.exe", "-m", "http.server"], "cwd": str(self.repo),
+                   "created": dt.datetime(2026, 6, 15, 11, 55, 0)}]
+        self.assertEqual(self.live(reused)["proc"], loop.DEAD)
+        self.assertEqual(self.live([loop_proc(self.tmp / "other", pid=4242)])["proc"], loop.DEAD)
+        st = state(BUILDING, proc=self.live(reused))
+        self.assertEqual((st["state"], st["startable"]), (C["exited_state"], True))
+        # and a new loop that happens to get the old pid is told from the old one by when it was created
+        again = self.live([loop_proc(self.repo, pid=4242, created=dt.datetime(2026, 6, 15, 11, 58, 0))])
+        self.assertEqual(state(BUILDING, proc=again)["state"], C["starting_state"])
+
+    def test_two_processes_for_one_loop_give_the_older(self):  # a launcher stub and the interpreter it starts
+        got = self.live([loop_proc(self.repo, pid=8, created=BORN + dt.timedelta(seconds=1)), loop_proc(self.repo, pid=7)])
+        self.assertEqual((got["pid"], got["created"]), (7, BORN))
+
+    def test_no_process_information_is_unknown_not_dead(self):
+        self.assertEqual(self.live(None)["proc"], loop.UNKNOWN)
+        unread = {"pid": 3, "name": "python.exe", "argv": None, "cwd": None, "created": None}  # not ours to read
+        self.assertEqual(self.live([unread])["proc"], loop.UNKNOWN)
+        no_cwd = {"pid": 4, "name": "python.exe", "argv": ["python.exe", "tools/fable_loop.py"], "cwd": None, "created": BORN}
+        self.assertEqual(self.live([no_cwd])["proc"], loop.UNKNOWN)  # a loop, but for which repo cannot be told
+        self.assertEqual(self.live([unread, loop_proc(self.repo)])["proc"], loop.ALIVE)  # found is found
+
+    def test_psutil_is_asked_only_about_interpreters_and_a_process_it_cannot_read_stays_unread(self):
+        class Error(Exception):
+            pass
+
+        class NoSuchProcess(Error):
+            pass
+
+        class P:
+            def __init__(self, pid, name, argv=None, fail=None):
+                self.pid, self.info, self.argv, self.fail = pid, {"name": name}, argv, fail
+
+            def cmdline(self):
+                if self.fail:
+                    raise self.fail
+                return self.argv
+
+            def create_time(self):
+                return BORN.timestamp()
+
+            def cwd(self):
+                return "C:/work"
+
+        fake = mock.Mock(Error=Error, NoSuchProcess=NoSuchProcess)
+        fake.process_iter.return_value = [P(1, "notepad.exe", fail=AssertionError("not an interpreter: not asked")),
+                                          P(2, "python.exe", ["python.exe", "x.py"]), P(3, "pythonw.exe", fail=Error()),
+                                          P(4, "python.exe", fail=NoSuchProcess()), P(5, None)]
+        with mock.patch.dict("sys.modules", {"psutil": fake}):
+            got = loop._from_psutil(C["process"])
+        self.assertEqual(fake.process_iter.call_args.args, (["name"],))
+        self.assertEqual([(g["pid"], g["argv"], g["created"]) for g in got],
+                         [(2, ["python.exe", "x.py"], BORN), (3, None, None)])
+        with mock.patch.dict("sys.modules", {"psutil": None}):  # not installed
+            self.assertIsNone(loop._from_psutil(C["process"]))
+
+    def test_the_configs_command_is_the_second_source(self):
+        rows = [{"pid": 2, "name": "python.exe", "created": "2026-06-15T10:59:59",
+                 "cmdline": f'"C:\\Program Files\\Py\\python.exe" -u tools\\fable_loop.py --repo "{self.repo}"'},
+                {"pid": 3, "name": "python.exe", "cmdline": None, "created": "?"},
+                {"pid": 4, "name": "pwsh.exe", "cmdline": "pwsh", "created": "2026-06-15T10:59:59"}]
+        done = mock.Mock(returncode=0, stdout=json.dumps(rows))
+        with mock.patch.object(loop.shutil, "which", return_value="C:/ps.exe"), \
+                mock.patch.object(loop.subprocess, "run", return_value=done) as run:
+            got = loop._from_command(C["process"])
+            self.assertEqual(run.call_args.args[0][1:], C["process"]["command"]["argv"][1:])
+            self.assertEqual(run.call_args.kwargs["timeout"], C["process"]["command"]["timeout_s"])
+            self.assertEqual([g["pid"] for g in got], [2, 3])
+            self.assertEqual(got[0]["argv"][0], "C:\\Program Files\\Py\\python.exe")
+            self.assertEqual(self.live(got)["proc"], loop.ALIVE)
+            self.assertEqual(self.live(got[1:])["proc"], loop.UNKNOWN)  # a command line it could not read
+            done.stdout = json.dumps(rows[0])  # PowerShell prints one row as an object, none as nothing
+            self.assertEqual(len(loop._from_command(C["process"])), 1)
+            done.stdout = ""
+            self.assertEqual(loop._from_command(C["process"]), [])
+            done.returncode = 1
+            self.assertIsNone(loop._from_command(C["process"]))
+        with mock.patch.object(loop.shutil, "which", return_value=None):
+            self.assertIsNone(loop._from_command(C["process"]))
+
+    def test_sources_are_tried_in_order_and_none_answering_is_no_information(self):
+        boom = mock.Mock(side_effect=RuntimeError("no"))
+        with mock.patch.dict(loop.SOURCES, {"psutil": boom, "command": lambda pc: [loop_proc(self.repo)]}):
+            self.assertEqual(len(loop._scan(C["process"])), 1)
+        with mock.patch.dict(loop.SOURCES, {"psutil": boom, "command": lambda pc: None}):
+            self.assertIsNone(loop._scan(C["process"]))
+        self.assertEqual(set(C["process"]["sources"]), set(loop.SOURCES))
+
+    def test_the_list_is_kept_for_a_while_but_read_again_for_a_button_or_a_newer_log(self):
+        import time
+        with mock.patch.object(loop, "_scan", return_value=[]) as scan, mock.patch.dict(loop._SEEN, {"at": None, "procs": None}):
+            loop.processes(C)
+            loop.processes(C)
+            self.assertEqual(scan.call_count, 1)
+            loop.processes(C, newer_than=time.time() - 3600)  # an old log: the kept list will do
+            self.assertEqual(scan.call_count, 1)
+            loop.processes(C, fresh=True)
+            self.assertEqual(scan.call_count, 2)
+            loop.processes(C, newer_than=time.time() + 1)  # the log was written after the list was read
+            self.assertEqual(scan.call_count, 3)
+            loop._SEEN["at"] -= C["process"]["cache_s"] + 1
+            loop.processes(C)
+            self.assertEqual(scan.call_count, 4)
+
+
 class Base(BoardBase):
     def setUp(self):
         super().setUp()
@@ -173,6 +438,15 @@ class Base(BoardBase):
         self.repo = self.tmp / "demo"
         self.dir = self.repo / C["dir"]
         self.repo.mkdir()
+        self.procs = [loop_proc(self.repo)]  # the process list: this repo's loop is running (None: no list)
+        self.asked = []
+        seen = mock.patch.object(loop, "processes", side_effect=self._processes)  # never the real processes
+        seen.start()
+        self.addCleanup(seen.stop)
+
+    def _processes(self, c, fresh=False, newer_than=None):
+        self.asked.append(fresh)
+        return self.procs
 
     def loops(self, *entries, **over):
         def change(live):
@@ -243,6 +517,7 @@ class CardTest(Base):
 
     def test_a_stopped_loop_says_why(self):
         self.log(BUILDING + ["2026-06-15 11:50:00 same item not done twice in a row; stopping"])
+        self.procs = []
         self.loops(self.demo())
         card = self.card()
         self.assertIn(f'<span class="sd {C["state_class"]["stuck"]}"></span>{WORDS["state"]["stuck"]}</span>', card)
@@ -251,6 +526,7 @@ class CardTest(Base):
     def test_roadmap_done_and_one_session_today(self):
         self.log(["2026-06-15 09:00:00 loop started; waiting for nothing", f"2026-06-15 09:00:00 session 1: {ITEM_A}",
                   "2026-06-15 09:30:00 session 1 ended rc=0; item done", "2026-06-15 09:30:20 roadmap done; stopping"])
+        self.procs = []
         self.loops(self.demo())
         card = self.card()
         self.assertIn(WORDS["state"]["done"], card)
@@ -258,6 +534,7 @@ class CardTest(Base):
         self.assertIn(html.escape(WORDS["last_line"].format(time="09:30")), card)
 
     def test_a_repo_with_no_loop_log_says_never_run_and_where_the_log_would_be(self):
+        self.procs = []
         self.loops(self.demo())
         card = self.card()
         self.assertIn(WORDS["state"][C["never_state"]], card)
@@ -375,6 +652,7 @@ class ButtonsTest(Base):
 
     def stopped(self):
         self.log(BUILDING + ["2026-06-15 11:50:00 STOP file found; stopping"])
+        self.procs = []  # and its process is gone
 
     def test_buttons_are_off_unless_the_config_turns_them_on(self):
         self.stopped()
@@ -399,6 +677,7 @@ class ButtonsTest(Base):
         self.assertIn(html.escape(WORDS["confirm_start"].format(name="Demo project").split("\n")[0]), card)
         self.assertNotIn('data-loop-act="stop"', card)
         self.log(BUILDING)
+        self.procs = [loop_proc(self.repo)]
         card = self.card()
         self.assertIn(f'data-loop-act="stop" data-loop-key="demo">{WORDS["stop"]}</button>', card)
         self.assertNotIn('data-loop-act="start"', card)
@@ -433,6 +712,86 @@ class ButtonsTest(Base):
         out = self.act("start")
         self.assertEqual(out, {"ok": False, "said": WORDS["running"].format(name="Demo project")})
         self.assertEqual(self.started, [])
+
+    def test_start_is_refused_for_a_quiet_loop_whose_process_is_alive(self):
+        self.buttons(True)
+        self.log(BUILDING)  # its last line is 20 min old and there is no session log: nothing heard
+        self.loops(self.demo(), quiet_min=5)
+        card = self.card()
+        self.assertIn(html.escape(WORDS["state"]["quiet"].format(min=20)), card)
+        self.assertIn(html.escape(WORDS["reason"]["alive_quiet"].format(pid=4242)), card)
+        self.assertNotIn('data-loop-act="start"', card)
+        self.assertIn('data-loop-act="stop"', card)
+        out = self.act("start")
+        self.assertEqual(out, {"ok": False, "said": WORDS["running"].format(name="Demo project")})
+        self.assertEqual(self.started, [])
+        self.assertIs(self.asked[-1], True)  # the button reads the processes afresh, the card may use the kept list
+        self.assertIn(False, self.asked)
+
+    def test_a_loop_that_exited_unexpectedly_says_so_and_can_be_started(self):
+        self.buttons(True)
+        self.log(BUILDING)
+        self.procs = []  # every process could be read and none is this loop
+        self.loops(self.demo())
+        card = self.card()
+        self.assertIn(f'<span class="sd {C["state_class"]["exited"]}"></span>{WORDS["state"]["exited"]}</span>', card)
+        self.assertIn(html.escape(WORDS["reason"]["exited"].format(time="11:40")), card)
+        self.assertIn(f'<span class="k">{WORDS["last_item"]}</span>', card)  # not "Building now"
+        self.assertNotIn(f'<span class="k">{WORDS["item"]}</span>', card)
+        self.assertIn('data-loop-act="start"', card)
+        self.assertNotIn('data-loop-act="stop"', card)
+        self.assertTrue(self.act("start")["ok"])
+        self.assertEqual(len(self.started), 1)
+
+    def test_with_no_process_information_start_is_held_back_and_the_card_says_unknown(self):
+        self.buttons(True)
+        self.log(BUILDING)
+        self.procs = None
+        self.loops(self.demo())
+        card = self.card()  # nothing overdue yet: the log's word, marked as not checked
+        self.assertIn(WORDS["state"]["building"], card)
+        self.assertIn(html.escape(WORDS["reason"]["unverified"]), card)
+        self.assertNotIn('data-loop-act="start"', card)
+        self.loops(self.demo(), quiet_min=5)
+        card = self.card()
+        self.assertIn(f'<span class="sd {C["state_class"]["unknown"]}"></span>{WORDS["state"]["unknown"]}</span>', card)
+        self.assertIn(html.escape(WORDS["reason"]["unknown_quiet"].format(min=20)), card)
+        self.assertNotIn(WORDS["state"]["stopped"], card)
+        self.assertNotIn('data-loop-act="start"', card)
+        self.assertIn('data-loop-act="stop"', card)  # writing the STOP file is safe either way
+        out = self.act("start")
+        self.assertEqual(out, {"ok": False, "said": WORDS["not_verified"].format(name="Demo project")})
+        self.assertEqual(self.started, [])
+        self.edit(lambda live: live["board"]["loop"]["process"].update(start_when_unknown=True))
+        self.assertIn('data-loop-act="start"', self.card())
+        self.assertTrue(self.act("start")["ok"])
+
+    def test_a_cleanly_stopped_loop_starts_even_with_no_process_information(self):
+        self.buttons(True)
+        self.stopped()
+        self.procs = None
+        self.loops(self.demo())
+        self.assertIn('data-loop-act="start"', self.card())
+        self.assertTrue(self.act("start")["ok"])
+
+    def test_a_process_left_after_the_stop_line_holds_start_back(self):
+        self.buttons(True)
+        self.stopped()
+        self.procs = [loop_proc(self.repo)]
+        self.loops(self.demo())
+        card = self.card()
+        self.assertIn(html.escape(WORDS["reason"]["still_running"].format(pid=4242)), card)
+        self.assertNotIn('data-loop-act="start"', card)
+        self.assertFalse(self.act("start")["ok"])
+        self.assertEqual(self.started, [])
+
+    def test_a_loop_process_with_no_log_yet_is_starting(self):
+        self.buttons(True)
+        self.loops(self.demo())
+        card = self.card()
+        self.assertIn(WORDS["state"][C["starting_state"]], card)
+        self.assertIn(html.escape(WORDS["reason"]["newer"].format(pid=4242)), card)
+        self.assertNotIn('data-loop-act="start"', card)
 
     def test_start_removes_a_stop_file_left_in_place_and_says_so(self):
         self.buttons(True)
