@@ -418,19 +418,32 @@ def status(p: dict, c: dict, now: dt.datetime, fresh: bool = False) -> dict:
     if launched:
         written = max(written or 0, launched["t"])
     proc = liveness(p, c, processes(c, fresh=fresh, newer_than=written))
-    st = read_state(snapshot.tail_lines(log, c["log_lines"]), now, c, newest[1] if newest else None, proc)
+    got = _tail(log, c["log_lines"])
+    st = read_state(got.lines if got else [], now, c, newest[1] if newest else None, proc)
     launched = pending(p, c, proc)
     if launched:
         when = board._when(launched["at"], now, c["time_today"], c["time_other"])
         st.update(state=c["starting_state"], why=c["words"]["reason"]["launching"].format(time=when, pid=launched["pid"] or ""),
                   note="", live=True, startable=False)
+    word = c["words"]["reason"].get("log_partial", "")
+    partial = [board.tail_problem(got, log.name, c["log_lines"], word)]
     st.update(log=log.is_file(), stop=(d / c["stop_file"]).exists(), session="", heard=None, actions=[],
               pending=launched)
     if newest:
+        said = _tail(newest[0], c["session_tail_lines"])
+        partial.append(board.tail_problem(said, newest[0].name, c["session_tail_lines"], word))
         st.update(session=newest[0].name, heard=newest[1],
-                  actions=actions(snapshot.tail_lines(newest[0], c["session_tail_lines"]), c,
-                                  board._path(p["repo"])))
+                  actions=actions(said.lines if said else [], c, board._path(p["repo"])))
+    st["partial"] = [x for x in partial if x]
     return st
+
+
+def _tail(p: Path, n: int) -> snapshot.Tail | None:
+    """snapshot.tail(p, n), None when p can't be read (no log yet, locked)."""
+    try:
+        return snapshot.tail(p, n)
+    except OSError:
+        return None
 
 
 # -- the card -------------------------------------------------------------------------
@@ -464,6 +477,7 @@ def row(p: dict, c: dict, now: dt.datetime) -> str:
         lines = f'<div class="none">{e((w["no_lines"] if st["log"] else w["no_log"]).format(path=where))}</div>'
         if st["why"]:
             lines += board._project_line(w["why"], st["why"])
+        lines += "".join(f'<div class="none cant">{e(t)}</div>' for t in st.get("partial") or [])
     else:
         label = w["state"][st["state"]].format(time=stamp(st["until"]) if st["until"] else "",
                                                min=st.get("quiet_min", 0))
@@ -485,6 +499,7 @@ def row(p: dict, c: dict, now: dt.datetime) -> str:
             lines += board._project_line(w["why"], st["why"])
         if st["note"]:
             lines += f'<div class="none cant">{e(st["note"])}</div>'
+        lines += "".join(f'<div class="none cant">{e(t)}</div>' for t in st.get("partial") or [])
         if st["stop"]:
             lines += f'<div class="none cant">{e(w["stop_pending"] if st["live"] else w["stop_left"])}</div>'
         if st["session"]:

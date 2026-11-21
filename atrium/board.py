@@ -126,16 +126,34 @@ def idle_swap(html_text: str, reason: str) -> str:
 
 
 # -- reads ------------------------------------------------------------------------
-def log_lines() -> list[tuple[dt.datetime, str]]:
-    """(time, rest) of the runner.log's newest lines, oldest first; other lines are skipped."""
+def log_tail() -> tuple[list[tuple[dt.datetime, str]], snapshot.Tail | None]:
+    """log_lines() and the snapshot.Tail they came from (None: runner.log could not be read), so
+    a tail cut short by snapshot.tail max_bytes can say so on its cards (words.cant_tail)."""
     c = _b()["runner_log"]
+    try:
+        got = snapshot.tail(snapshot.REVIEW / c["file"], c["lines"])
+    except OSError:
+        return [], None
     out = []
-    for l in snapshot.tail_lines(snapshot.REVIEW / c["file"], c["lines"]):
+    for l in got.lines:
         stamp, _, rest = l.partition(" ")
         when = _dt(stamp)
         if when and rest:
             out.append((when, rest))
-    return out
+    return out, got
+
+
+def log_lines() -> list[tuple[dt.datetime, str]]:
+    """(time, rest) of the runner.log's newest lines, oldest first; other lines are skipped."""
+    return log_tail()[0]
+
+
+def tail_problem(got: snapshot.Tail | None, name: str, lines: int, word: str) -> str:
+    """word filled in when got is a tail cut short (fewer than lines whole lines in its window),
+    else "": {kb} = the window read, {name}, {lines}."""
+    if got is None or got.complete or not word:
+        return ""
+    return word.format(kb=max(1, round(got.window / 1024)), name=name, file=name, lines=lines)
 
 
 def _hot_bullets(note: str, section: str, skip_block: list[str] | None = None) -> list[str]:
@@ -1181,7 +1199,8 @@ def build(x: dict) -> dict:
     """The board for live.collect()'s data. x: now, t (snapshot tables), state, agents, usage,
     where, timeline, progress, markets, power, live_words, titles."""
     b = _b()
-    x = dict(x, words=b["words"], log=log_lines())
+    log, got = log_tail()
+    x = dict(x, words=b["words"], log=log)
     if "counts" not in x:
         x["counts"] = day_counts(x["state"], x["now"], x["log"], *_open_ids(x["t"]))
     try:
@@ -1193,6 +1212,11 @@ def build(x: dict) -> dict:
         for cid in (b.get("table_cards") or {}).get(table, []):
             if b["words"].get("cant_table"):
                 problems.setdefault(cid, []).append(b["words"]["cant_table"].format(table=table, why=why))
+    rl = b["runner_log"]
+    cut = tail_problem(got, rl["file"], rl["lines"], b["words"].get("cant_tail", ""))
+    if cut:
+        for cid in rl.get("cards") or []:
+            problems.setdefault(cid, []).append(cut)
 
     def guard(make, *args):
         """One card's html; its own failure is a line on that card, never the page's."""

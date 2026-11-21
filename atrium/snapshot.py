@@ -15,7 +15,9 @@ import os
 import re
 import subprocess
 import sys
+from collections import OrderedDict
 from pathlib import Path
+from typing import NamedTuple
 
 from . import conf, handoff
 from .context import _read, _section, _bullets
@@ -84,28 +86,148 @@ def read_state() -> tuple[dict, str]:
     return (data if not why else {"tasks": {}, "days": {}}), why
 
 
-def tail_lines(p: Path, n: int) -> list[str]:
-    """The last n lines of p (a growing log), [] when it can't be read."""
+# -- the ends of growing logs ---------------------------------------------------------
+# tail_lines used to read and split the whole file (runner.log was 0.8 MB on 20 Nov 2026) and keep
+# its full text in _texts, so every append made the next build, held under live.Hub.get's lock,
+# read all of it again (Codex review, 20 Nov 2026). Now only the end is read, backwards in
+# chunk_bytes steps, never more than max_bytes, and only the lines asked for are kept, for at
+# most cache_files files (config snapshot.tail, defaults atrium/config_defaults.json).
+DEFAULTS = Path(__file__).with_name("config_defaults.json")
+_BREAK = re.compile(rb"\r\n|\r|\n")
+
+
+class Tail(NamedTuple):
+    lines: list[str]  # the last lines found, oldest first; never a line whose start was not read
+    complete: bool    # all n lines were found, or the whole file was read
+    read: int         # bytes read for this answer (0: kept from an earlier read)
+    window: int       # bytes of the file's end the answer covers
+
+
+def tail_cfg() -> dict:
+    """config.json snapshot.tail over config_defaults.json snapshot.tail, so an older config copy
+    still bounds its reads."""
     try:
-        return read_text(p).splitlines()[-n:] if n else []
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["snapshot"]["tail"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    top = _c().get("tail") or {}
+    return {k: v for k, v in {**base, **top}.items() if not k.startswith("_")}
+
+
+_tail_cache: "OrderedDict[tuple, tuple[tuple, Tail]]" = OrderedDict()
+_tails: "OrderedDict[tuple, tuple[tuple, str]]" = OrderedDict()
+
+
+def _ident(s: os.stat_result) -> tuple:
+    """What a file is, as far as its end goes: a rotated log (a new file at the path: another
+    inode), a truncated one (smaller) and an appended one (larger, newer) each read again."""
+    return s.st_ino, s.st_dev, s.st_mtime_ns, s.st_size
+
+
+def _keep(cache: OrderedDict, key, value, most: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > max(0, most):
+        cache.popitem(last=False)
+
+
+class _Moved(Exception):
+    """The file got shorter while its end was being read (truncated, or rotated in place)."""
+
+    def __init__(self, got: int):
+        super().__init__(got)
+        self.got = got
+
+
+def _read_end(f, size: int, n: int, chunk: int, cap: int) -> tuple[bytes, int, int, int]:
+    """(whole lines, where the window starts, bytes read, window bytes) from the end of f's
+    first size bytes: backwards in chunk steps until n whole lines are in, the start is reached
+    or cap bytes are held. A window that starts inside a line loses that line's end (the byte
+    before the window says whether it does)."""
+    pos, buf, got = size, b"", 0
+    while pos > 0 and len(buf) < cap:
+        step = min(chunk, pos, cap - len(buf))
+        f.seek(pos - step)
+        part = f.read(step)
+        got += len(part)
+        if len(part) != step:
+            raise _Moved(got)
+        pos, buf = pos - step, part + buf
+        # n whole lines need n breaks before the last line's end (a final break ends that line)
+        if len(_BREAK.findall(buf)) - buf.endswith((b"\n", b"\r")) >= n:
+            break
+    window = len(buf)
+    if pos > 0:
+        f.seek(pos - 1)
+        before = f.read(1)
+        got += len(before)
+        if len(before) != 1:
+            raise _Moved(got)
+        if not (before == b"\n" or (before == b"\r" and not buf.startswith(b"\n"))):
+            m = _BREAK.search(buf)  # the end of a line that starts before the window
+            buf = buf[m.end():] if m else b""
+    return buf, pos, got, window
+
+
+def tail(p: Path, n: int) -> Tail:
+    """The last n lines of p (a growing log), read from its end only (config snapshot.tail):
+    complete False when max_bytes held fewer than n whole lines and the file goes on before
+    them, so a caller can say so instead of passing the rest off as all of it. A line cut by
+    the window's start is left out, never shown as whole; decoding starts after a line break,
+    so a UTF-8 character is never split. Kept against the file's identity, mtime and size.
+    OSError as open()."""
+    if n <= 0:
+        return Tail([], True, 0, 0)
+    c = tail_cfg()
+    chunk, cap = max(1, int(c["chunk_bytes"])), max(1, int(c["max_bytes"]))
+    at = (str(p), n)
+    read = 0
+    for _ in range(max(0, int(c["retries"])) + 1):
+        with open(p, "rb") as f:
+            key = _ident(os.fstat(f.fileno()))  # the size read up to: a later append waits for the next look
+            hit = _tail_cache.get(at)
+            if hit and hit[0] == key:
+                _tail_cache.move_to_end(at)
+                return hit[1]._replace(read=0)
+            try:
+                buf, pos, got, window = _read_end(f, key[3], n, chunk, cap)
+            except _Moved as moved:
+                read += moved.got
+                continue
+        read += got
+        break
+    else:  # it kept getting shorter under every read: nothing passed off as its end
+        return Tail([], False, read, 0)
+    lines = buf.decode(c["encoding"], errors=c["errors"]).splitlines()
+    out = Tail(lines[-n:], pos == 0 or len(lines) >= n, read, window)
+    _keep(_tail_cache, at, (key, out._replace(read=0)), int(c["cache_files"]))
+    return out
+
+
+def tail_lines(p: Path, n: int) -> list[str]:
+    """The last n lines of p (a growing log), [] when it can't be read. tail() for whether
+    they are all n."""
+    try:
+        return tail(p, n).lines
     except OSError:
         return []
 
 
-_tails: dict[str, tuple[tuple, str]] = {}
-
-
 def tail_chars(p: Path, n: int) -> str:
     """The last n characters of p (up to 4 bytes each read from the end, not the whole log),
-    kept against its (mtime, size). OSError as Path.read_text."""
-    key = _key(p)
-    hit = _tails.get(str(p))
-    if hit and hit[0] == key:
-        return hit[1]
+    kept against its identity, mtime and size, for at most snapshot.tail cache_files files.
+    OSError as open()."""
+    c = tail_cfg()
+    at = (str(p), n)
     with open(p, "rb") as f:
-        f.seek(max(0, key[1] - 4 * n))
-        text = f.read().decode("utf-8", errors="replace")[-n:]
-    _tails[str(p)] = (key, text)
+        key = _ident(os.fstat(f.fileno()))
+        hit = _tails.get(at)
+        if hit and hit[0] == key:
+            _tails.move_to_end(at)
+            return hit[1]
+        f.seek(max(0, key[3] - 4 * n))
+        text = f.read(4 * n).decode(c["encoding"], errors="replace")[-n:]
+    _keep(_tails, at, (key, text), int(c["cache_files"]))
     return text
 
 
