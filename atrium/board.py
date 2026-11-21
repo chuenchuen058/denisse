@@ -549,18 +549,52 @@ def _node(cls: str, text: str, small: str = "") -> str:
             + (f' <small>{e(small)}</small>' if small else "") + '</span>')
 
 
-def roadmap_items(g: dict) -> list[dict]:
+def read_roadmap(g: dict) -> dict:
     """A project's ROADMAP.md checklist (`- [x]` done, `- [!]` blocked, `- [ ]` to do) as
-    {title, status, text}: the checklist only. Which item is being built is not read here: it is
-    what a running loop's session says it is on (roadmap_activity; Codex review, 20 Nov 2026)."""
+    {items: [{title, status, text}], error, why}: error None, "missing" (no such file) or
+    "unreadable" (it could not be opened or decoded; why says how, with no file text). The path goes
+    through _path (~ and %VARS%, relative = this checkout); it is decoded as g's encoding / errors
+    (roadmaps.parse: utf-8-sig drops the BOM Windows editors write, which kept a first-line item from
+    matching), and CRLF / lone CR read as LF (Codex review, 20 Nov 2026). Which item is being built
+    is not read here: it is what a running loop's session says it is on (roadmap_activity)."""
+    out = {"items": [], "error": None, "why": ""}
+    rc = roadmaps_cfg()
+    g, w = {**rc["parse"], **g}, rc["words"]  # a group without its own decoding keys reads as the card's
+    enc = g["encoding"]
     try:
-        text = Path(g["path"]).expanduser().read_text(encoding="utf-8")
-    except OSError:
-        return []
+        raw = _path(g["path"]).read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return dict(out, error="missing")
+    except OSError as exc:
+        return dict(out, error="unreadable", why=exc.strerror or type(exc).__name__)
+    try:
+        text = raw.decode(enc, g["errors"])
+    except UnicodeDecodeError as exc:
+        return dict(out, error="unreadable", why=w["why_bytes"].format(encoding=enc, at=exc.start))
+    except LookupError:  # an encoding or errors name Python does not know: the config's mistake
+        return dict(out, error="unreadable", why=w["why_encoding"].format(encoding=enc))
+    text = re.sub(r"\r\n?", "\n", text)
     item, end = re.compile(g["item_pattern"], re.M), re.compile(g["title_end"])
     lead = re.compile(g["title_lead"]) if g.get("title_lead") else None
-    return [{"title": _title_of(m.group("text"), end, lead), "status": g["marks"].get(m.group("mark"), "todo"),
-             "text": m.group("text").strip()} for m in item.finditer(text)]
+    out["items"] = [{"title": _title_of(m.group("text"), end, lead), "status": g["marks"].get(m.group("mark"), "todo"),
+                     "text": m.group("text").strip()} for m in item.finditer(text)]
+    return out
+
+
+def roadmap_items(g: dict) -> list[dict]:
+    """read_roadmap(g)'s items: [] for a missing or unreadable file as for one with no checklist."""
+    return read_roadmap(g)["items"]
+
+
+def roadmap_problem(r: dict, path) -> str:
+    """The words for a read_roadmap result that has no items ("" if it has some): no file, a file
+    that could not be read (and why), or a file with no checklist line. path: as the config has it."""
+    if r["items"]:
+        return ""
+    w = roadmaps_cfg()["words"]
+    if r["error"] == "unreadable":
+        return w["unreadable"].format(path=path, why=r["why"])
+    return (w["no_roadmap"] if r["error"] == "missing" else w["no_items"]).format(path=path)
 
 
 def match_item(said: str, items: list[dict], min_chars: int) -> int | None:
@@ -631,8 +665,14 @@ def item_title(line: str, g: dict) -> str:
 
 
 def _roadmap_kids(g: dict, c: dict, now: dt.datetime | None = None) -> list[str]:
-    items = roadmap_items(g)
-    act = roadmap_activity(g.get("loop"), items, now or dt.datetime.now(), roadmaps_cfg())
+    rc = roadmaps_cfg()
+    r = read_roadmap(g)  # the group's own keys over the Projects card's reading (roadmaps.parse)
+    items = r["items"]
+    if r["error"] == "unreadable":  # said in this branch, the others kept (Codex review, 20 Nov 2026)
+        return [f'<li>{_node(g.get("error_class", ""), _cut(roadmap_problem(r, g["path"]), c["item_chars"]))}</li>']
+    if not items:  # no file or no checklist: no branch, as an empty hot.md section has none
+        return []
+    act = roadmap_activity(g.get("loop"), items, now or dt.datetime.now(), rc)
     if act["mode"] == "active":  # only the item a running session is on is "now"
         items[act["index"]] = dict(items[act["index"]], status="now")
     kids = []
@@ -663,44 +703,54 @@ def _tree(x: dict) -> str:
     labels = {a["lane"]: a["label"] for a in x["agents"]}
     branches = []
     for g in c["groups"]:
-        kids = []
-        if g["source"] == "hot":
-            opened, done = [], []
-            for t in _hot_bullets(c["note"], g["section"], c["skip_block"]):
-                if not t or t.upper() in skip or snapshot.done_line(t):  # struck = done: not waiting
-                    continue
-                m = done_re.match(t)
-                (done if m else opened).append(m.group("text") if m else t)
-            # an open bullet carries its whole text, so a click can run it in Claude (atrium/run_claude.py)
-            run = ' data-run="hot" data-group="{g}" data-text="{t}"' if run_claude.cfg() else ""
-            kids = ([f'<li{run.format(g=e(g["title"]), t=e(t))}>{_node(c["open_class"], _cut(t, c["item_chars"]))}</li>'
-                     for t in opened[:c["max_open"]]]
-                    + [f'<li>{_node(c["done_class"], _cut(t, c["item_chars"]))}</li>' for t in done[:c["max_done"]]])
-        elif g["source"] == "queue":
-            queued = {t["id"] for t in _queued(x)}
-            for s in g["statuses"]:
-                rows = [t for t in x["t"]["tasks"] if t["status"] == s["status"]
-                        and (s["status"] != "queued" or t["id"] in queued)]
-                if not rows:
-                    continue
-                leaves = "".join(
-                    f'<li data-task="{e(t["id"])}" data-status="{e(s["label"])}">' + _node(g["urgent_class"] if t["priority"] in g["urgent_priorities"] else s["class"],
-                                   _cut(t["task"], c["item_chars"]), labels.get(t["lane"], t["lane"])) + "</li>"
-                    for t in rows[:g["max_per_status"]])
-                more = len(rows) - g["max_per_status"]
-                if more > 0:
-                    leaves += f'<li>{_node(s["class"], x["live_words"]["more_files"].format(n=more))}</li>'
-                kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
-        elif g["source"] == "roadmap":
-            kids = _roadmap_kids(g, c, x["now"])
+        try:
+            kids = _tree_kids(g, c, x, done_re, skip, labels)
+        except Exception as exc:  # noqa: BLE001 -- one group's failure is its own branch, not the tree's
+            why = x["words"].get("cant_build", "{why}").format(why=type(exc).__name__)
+            kids = [f'<li>{_node(g.get("error_class", ""), why)}</li>']
         if kids:
-            branches.append(f'<ul data-group="{e(interact.group_key(g))}"><li><span class="nd">{e(g["title"])}</span>'
+            branches.append(f'<ul data-group="{e(interact.group_key(g))}"><li><span class="nd">{e(g.get("title", ""))}</span>'
                             f'<ul>{"".join(kids)}</ul></li></ul>')
     if not branches:
         return _none(x["words"])
     legend = "".join(_node(l["class"], l["text"]) for l in c["legend"])
     return (f'{interact.filter_bar()}<div class="tree">{"".join(branches)}</div>'
             f'{interact.filter_empty(x["words"])}<div class="leg">{legend}</div>')
+
+
+def _tree_kids(g: dict, c: dict, x: dict, done_re, skip: set, labels: dict) -> list[str]:
+    """One tree group's nodes (its source: hot.md section, Orchestra queue or a roadmap)."""
+    kids = []
+    if g["source"] == "hot":
+        opened, done = [], []
+        for t in _hot_bullets(c["note"], g["section"], c["skip_block"]):
+            if not t or t.upper() in skip or snapshot.done_line(t):  # struck = done: not waiting
+                continue
+            m = done_re.match(t)
+            (done if m else opened).append(m.group("text") if m else t)
+        # an open bullet carries its whole text, so a click can run it in Claude (atrium/run_claude.py)
+        run = ' data-run="hot" data-group="{g}" data-text="{t}"' if run_claude.cfg() else ""
+        kids = ([f'<li{run.format(g=e(g["title"]), t=e(t))}>{_node(c["open_class"], _cut(t, c["item_chars"]))}</li>'
+                 for t in opened[:c["max_open"]]]
+                + [f'<li>{_node(c["done_class"], _cut(t, c["item_chars"]))}</li>' for t in done[:c["max_done"]]])
+    elif g["source"] == "queue":
+        queued = {t["id"] for t in _queued(x)}
+        for s in g["statuses"]:
+            rows = [t for t in x["t"]["tasks"] if t["status"] == s["status"]
+                    and (s["status"] != "queued" or t["id"] in queued)]
+            if not rows:
+                continue
+            leaves = "".join(
+                f'<li data-task="{e(t["id"])}" data-status="{e(s["label"])}">' + _node(g["urgent_class"] if t["priority"] in g["urgent_priorities"] else s["class"],
+                               _cut(t["task"], c["item_chars"]), labels.get(t["lane"], t["lane"])) + "</li>"
+                for t in rows[:g["max_per_status"]])
+            more = len(rows) - g["max_per_status"]
+            if more > 0:
+                leaves += f'<li>{_node(s["class"], x["live_words"]["more_files"].format(n=more))}</li>'
+            kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
+    elif g["source"] == "roadmap":
+        kids = _roadmap_kids(g, c, x["now"])
+    return kids
 
 
 def _tile(name: str, dot: str, s: str = "", m: str = "", f: str = "") -> str:
@@ -1011,7 +1061,8 @@ def project_row(p: dict, c: dict, x: dict) -> str:
     """One project: its name, a bar (done of total), what is being built now, the last commit; and,
     hidden until the row is clicked (app.js, by data-open), its up next / blocked / done lists."""
     w = c["words"]
-    items = roadmap_items({**c["parse"], **p, "path": str(_path(p["roadmap"]))})
+    read = read_roadmap({**c["parse"], **p, "path": p["roadmap"]})
+    items = read["items"]
     style = f' style="--c:{e(_colour(p.get("colour") or c["colour"], x))}"'
     name = f'<b class="pn">{e(p["name"])}</b>'
     commit = ""
@@ -1020,10 +1071,9 @@ def project_row(p: dict, c: dict, x: dict) -> str:
         commit = (_project_line(w["commit"], _cut(got["subject"], c["commit_chars"]),
                                 _when(got["when"], x["now"], c["time_today"], c["time_other"])) if got
                   else _project_line(w["commit"], w["no_commit"].format(repo=p["repo"])))
-    if not items:  # no file, or a file with no checklist line: said, with the path as the config has it
-        why = w["no_items"] if _path(p["roadmap"]).is_file() else w["no_roadmap"]
+    if not items:  # no file, an unreadable one or no checklist line: said, with the path as the config has it
         return (f'<div class="proj"{style}><div class="ph">{name}</div>'
-                f'<div class="none cant">{e(why.format(path=p["roadmap"]))}</div>{commit}</div>')
+                f'<div class="none cant">{e(roadmap_problem(read, p["roadmap"]))}</div>{commit}</div>')
     by: dict[str, list] = {}
     for r in items:
         by.setdefault(r["status"], []).append(r)
@@ -1047,11 +1097,11 @@ def project_row(p: dict, c: dict, x: dict) -> str:
             continue
         if l.get("newest_first"):
             rows.reverse()
-        shown = rows[:l["max"]]
-        more = len(rows) - len(shown)
+        listed = rows[:l["max"]]  # (was `shown`, which then no longer held the row's item for a later list)
+        more = len(rows) - len(listed)
         blocks.append(f'<div class="mh">{e(w["list_head"].format(label=l["label"], n=len(rows)))}</div>'
                       + "".join(f'<div class="lg"><span class="x">{e(_cut(r["title"], c["item_chars"]))}</span></div>'
-                                for r in shown)
+                                for r in listed)
                       + (f'<div class="none">{e(w["more"].format(n=more))}</div>' if more > 0 else ""))
     opens = f' data-open="{e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
     return (f'<div class="proj"{opens}{style}><div class="ph">{name}'

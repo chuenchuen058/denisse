@@ -2,7 +2,7 @@
 
 The Projects card (atrium/ROADMAP.md "Projects section", Chuen 18 Nov 2026): one row per project
 in atrium/config.json "live" -> "board" -> "roadmaps" -> "projects". Each row reads a ROADMAP.md
-checklist (board.roadmap_items, the reading the tree's Roblox branch uses) and the repo's newest
+checklist (board.read_roadmap, the reading the tree's Roblox branch uses) and the repo's newest
 commit: the name, a bar with done of total and the percentage, the item being built now, the last
 commit and its time; clicked, it opens its up next / blocked / done lists. A missing roadmap, one
 with no checklist, a folder that is no repo and a broken entry each say so on their own row.
@@ -21,7 +21,7 @@ from atrium import board, conf, interact, loop
 from atrium.test_board import BOARD, BoardBase, section
 from atrium.test_live import SHIPPED, w
 
-READ_ROADMAP = board.roadmap_items  # the real one: BoardBase swaps it for an empty list
+READ_ROADMAP = board.read_roadmap  # the real one: BoardBase swaps it for an empty reading
 ROADS = BOARD["roadmaps"]
 WORDS = ROADS["words"]
 HERE = Path(__file__).resolve().parent
@@ -44,7 +44,7 @@ class Base(BoardBase):
     def setUp(self):
         testing_git.hermetic_git(self)  # first: no inherited GIT_* reaches a real repo
         super().setUp()
-        p = mock.patch.object(board, "roadmap_items", READ_ROADMAP)
+        p = mock.patch.object(board, "read_roadmap", READ_ROADMAP)
         p.start()
         self.addCleanup(p.stop)
         w(self.review, "state.json", json.dumps({"tasks": {}, "days": {}, "lanes": {}}))
@@ -162,6 +162,19 @@ class EmptyStatesTest(Base):
         self.projects(self.demo(repo=""))
         self.assertIn(html.escape(WORDS["no_items"].format(path=str(self.road))), self.card())
 
+    def test_an_unreadable_roadmap_says_why_on_its_own_row(self):  # Codex review, 20 Nov 2026
+        self.road.write_bytes(b"- [x] Alpha\n- [ ] Beta \xff\n")
+        other = self.tmp / "other" / "ROADMAP.md"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_bytes("﻿- [ ] First line item: kept\r\n- [x] Done one\r\n".encode("utf-8"))
+        self.projects(self.demo(repo=""), {"key": "other", "name": "Second project", "roadmap": str(other)})
+        card = text(self.card())
+        why = WORDS["why_bytes"].format(encoding=ROADS["parse"]["encoding"], at=23)
+        self.assertIn(WORDS["unreadable"].format(path=str(self.road), why=why), card)
+        self.assertIn("Second project", card)  # the BOM'd, CRLF one beside it reads in full
+        self.assertIn(WORDS["progress"].format(done=1, total=2, pct=50), card)
+        self.assertIn("First line item", card)
+
     def test_a_folder_that_is_no_repo_has_no_commit_to_show(self):
         self.projects(self.demo())  # self.repo was never `git init`ed
         card = self.card()
@@ -213,7 +226,7 @@ class ConfigTest(Base):
         groups = [g for g in BOARD["tree"]["groups"] if g["source"] == "roadmap"]
         self.assertTrue(any("steal-a-specimen" in g["path"] for g in groups))
         for k, v in ROADS["parse"].items():  # one reading of a checklist line for the tree and the card
-            self.assertEqual(groups[0][k], v, k)
+            self.assertEqual({**ROADS["parse"], **groups[0]}[k], v, k)  # a key it leaves out is parse's
 
     def test_the_defaults_file_carries_the_same_settings(self):
         d = json.loads(conf.DEFAULT.with_name("config_defaults.json").read_text(encoding="utf-8"))["live"]["roadmaps"]

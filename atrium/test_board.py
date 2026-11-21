@@ -120,8 +120,9 @@ class BoardBase(LiveBase):
         super().setUp()
         board._cache.clear()
         self.addCleanup(board._cache.clear)
-        # roadmap_items: the tree's roadmap group reads a real project's ROADMAP.md (test_roadmap_tree covers it)
-        for name, value in (("_gpu_line", ""), ("_ollama", None), ("roadmap_items", [])):
+        # read_roadmap: the tree's roadmap group reads a real project's ROADMAP.md (test_roadmap_tree covers it)
+        for name, value in (("_gpu_line", ""), ("_ollama", None),
+                            ("read_roadmap", {"items": [], "error": None, "why": ""})):
             p = mock.patch.object(board, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)

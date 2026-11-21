@@ -288,7 +288,8 @@
     "roadmaps": {
       "projects": [],
       "parse": {"item_pattern": "^- \\[(?P<mark>.)\\] (?P<text>.+)$", "marks": {"x": "done", "!": "blocked", " ": "todo"},
-                "title_end": "\\s*(?:\\(|:| - |\\. )", "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+"},
+                "title_end": "\\s*(?:\\(|:| - |\\. )", "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+",
+                "encoding": "utf-8-sig", "errors": "strict"},
       "min_match_chars": 12,
       "activity_class": {"idle": "", "unknown": "warn"},
       "colour": "accent",
@@ -320,6 +321,9 @@
         "no_commit": "no commit read from {repo}",
         "no_roadmap": "No roadmap at {path}",
         "no_items": "No checklist items in {path}",
+        "unreadable": "Could not read {path}: {why}",
+        "why_bytes": "not {encoding} text at byte {at}",
+        "why_encoding": "no such encoding as {encoding} (roadmaps.parse)",
         "list_head": "{label} · {n}",
         "more": "+ {n} more",
         "none": "No projects listed (config: live.board.roadmaps.projects)"
