@@ -533,19 +533,69 @@ def _node(cls: str, text: str, small: str = "") -> str:
 
 def roadmap_items(g: dict) -> list[dict]:
     """A project's ROADMAP.md checklist (`- [x]` done, `- [!]` blocked, `- [ ]` to do) as
-    {title, status}; the first open item is "now" (what its Claude Code loop is building)."""
+    {title, status, text}: the checklist only. Which item is being built is not read here: it is
+    what a running loop's session says it is on (roadmap_activity; Codex review, 20 Nov 2026)."""
     try:
         text = Path(g["path"]).expanduser().read_text(encoding="utf-8")
     except OSError:
         return []
     item, end = re.compile(g["item_pattern"], re.M), re.compile(g["title_end"])
     lead = re.compile(g["title_lead"]) if g.get("title_lead") else None
-    out, now = [], False
-    for m in item.finditer(text):
-        status = g["marks"].get(m.group("mark"), "todo")
-        if status == "todo" and not now:
-            status, now = "now", True
-        out.append({"title": _title_of(m.group("text"), end, lead), "status": status})
+    return [{"title": _title_of(m.group("text"), end, lead), "status": g["marks"].get(m.group("mark"), "todo"),
+             "text": m.group("text").strip()} for m in item.finditer(text)]
+
+
+def match_item(said: str, items: list[dict], min_chars: int) -> int | None:
+    """The index of the one item whose checklist text starts with what a loop logged for its
+    session (tools/fable_loop.py logs the line's first characters), or None: nothing logged, no
+    item, or more than one. Fewer than min_chars logged must be an item's whole text."""
+    said = (said or "").strip()
+    if not said:
+        return None
+    hits = [i for i, r in enumerate(items)
+            if (r.get("text", "").startswith(said) if len(said) >= min_chars else r.get("text") == said)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def roadmap_activity(key, items: list[dict], now: dt.datetime, c: dict) -> dict:
+    """What the loop under live.board.loop key `key` is doing to a roadmap's items: {mode, index,
+    label, why}. mode: none (no loop key, or no such loop), active (index: the open item its session
+    is on, the loop's process confirmed running), idle (the loop is not on an item: stopped,
+    sleeping, between sessions...) or unknown (it is, or may be, on one, but which item or whether
+    its process runs could not be told). label: the Loop card's words for its state; why: the
+    roadmaps words.act_* saying why no item is claimed. c: roadmaps_cfg()."""
+    out = {"mode": "none", "index": None, "label": "", "why": ""}
+    if not key or not items:
+        return out
+    from . import loop  # atrium/loop.py imports this module
+    lc = loop.cfg()
+    p = next((p for p in lc.get("projects") or [] if isinstance(p, dict) and p.get("key") == key), None)
+    if not p:
+        return out
+    w, states = c["words"], lc["words"]["state"]
+    try:
+        st = loop.status(p, lc, now)
+    except Exception:  # noqa: BLE001 -- a loop that cannot be read claims no item
+        return dict(out, mode="unknown", label=states.get(lc["unknown_state"], ""), why=w["act_unverified"])
+    when = _when(st["until"], now, lc["time_today"], lc["time_other"]) if st.get("until") else ""
+    out.update(mode="idle", label=states.get(st["state"], st["state"]).format(time=when, min=st.get("quiet_min", 0)))
+    on_item = st["state"] in lc["on_item_states"]
+    if st["state"] == lc["unknown_state"]:
+        out.update(mode="unknown", why=w["act_unverified"])
+    elif on_item and st["event"] == lc["session_event"]:
+        i = match_item(st["item"], items, c["min_match_chars"])
+        if st["proc"] != loop.ALIVE:  # the log says a session, but no process was seen running it
+            out.update(mode="unknown", why=w["act_unverified"])
+        elif i is None:
+            out.update(mode="unknown", why=w["act_unknown_item"])
+        elif items[i]["status"] == "todo":
+            out.update(mode="active", index=i, why="")
+        elif items[i]["status"] == "done":  # ticked by the session, which is still committing
+            out["why"] = w["act_finishing"]
+        else:
+            out.update(mode="unknown", why=w["act_unknown_item"])
+    elif on_item:  # its last line ended a session (or switched model): the next has not begun
+        out["why"] = w["act_between"]
     return out
 
 
@@ -562,8 +612,11 @@ def item_title(line: str, g: dict) -> str:
     return _title_of(line, re.compile(g["title_end"]), re.compile(g["title_lead"]) if g.get("title_lead") else None)
 
 
-def _roadmap_kids(g: dict, c: dict) -> list[str]:
+def _roadmap_kids(g: dict, c: dict, now: dt.datetime | None = None) -> list[str]:
     items = roadmap_items(g)
+    act = roadmap_activity(g.get("loop"), items, now or dt.datetime.now(), roadmaps_cfg())
+    if act["mode"] == "active":  # only the item a running session is on is "now"
+        items[act["index"]] = dict(items[act["index"]], status="now")
     kids = []
     for s in g["statuses"]:
         rows = [r for r in items if r["status"] == s["status"]]
@@ -577,6 +630,8 @@ def _roadmap_kids(g: dict, c: dict) -> list[str]:
         if more > 0:
             leaves += f'<li>{_node(s["class"], g["more"].format(n=more))}</li>'
         kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
+    if act["mode"] in ("idle", "unknown") and g.get("loop_line"):  # why no item is "Building now"
+        kids.insert(0, f'<li>{_node((g.get("loop_class") or {}).get(act["mode"], ""), g["loop_line"].format(state=act["label"]), act["why"])}</li>')
     if items and g.get("progress"):
         done = sum(r["status"] == "done" for r in items)
         kids.insert(0, f'<li>{_node(g["progress_class"], g["progress"].format(done=done, total=len(items), pct=round(100 * done / len(items))))}</li>')
@@ -619,7 +674,7 @@ def _tree(x: dict) -> str:
                     leaves += f'<li>{_node(s["class"], x["live_words"]["more_files"].format(n=more))}</li>'
                 kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
         elif g["source"] == "roadmap":
-            kids = _roadmap_kids(g, c)
+            kids = _roadmap_kids(g, c, x["now"])
         if kids:
             branches.append(f'<ul data-group="{e(interact.group_key(g))}"><li><span class="nd">{e(g["title"])}</span>'
                             f'<ul>{"".join(kids)}</ul></li></ul>')
@@ -957,13 +1012,19 @@ def project_row(p: dict, c: dict, x: dict) -> str:
     done, total, blocked = len(by.get("done", [])), len(items), len(by.get("blocked", []))
     pct = round(100 * done / total)
     flag = w["blocked"].format(n=blocked) if blocked else ""
-    if by.get("now"):
-        now = _project_line(w["now"], _cut(by["now"][0]["title"], c["item_chars"]), flag, "bad")
+    act = roadmap_activity(p.get("loop"), items, x["now"], c)
+    # on the row: the item a running session is on, else the first open one (as up next)
+    shown = act["index"] if act["mode"] == "active" else next((i for i, r in enumerate(items) if r["status"] == "todo"), None)
+    if shown is not None:
+        now = _project_line(w["now" if act["mode"] == "active" else "next"],
+                            _cut(items[shown]["title"], c["item_chars"]), flag, "bad")
     else:
         now = _project_line(w["all_done"] if done == total else w["none_open"], "", flag, "bad")
+    if act["mode"] in ("idle", "unknown"):  # the loop's state, and why no item is claimed
+        now += _project_line(w["loop"], act["label"], act["why"], (c.get("activity_class") or {}).get(act["mode"], ""))
     blocks = []
     for l in c["lists"]:
-        rows = list(by.get(l["status"], []))
+        rows = [r for i, r in enumerate(items) if r["status"] == l["status"] and i != shown]
         if not rows:
             continue
         if l.get("newest_first"):

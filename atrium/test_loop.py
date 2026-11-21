@@ -87,6 +87,18 @@ class StateTest(unittest.TestCase):
         self.assertEqual(st["today"], 3)  # yesterday's session is not today's
         self.assertEqual(st["why"], "")
 
+    def test_a_session_line_naming_its_model_is_read_and_a_model_switch_carries_on(self):
+        # tools/fable_loop.py writes "session N (<model>): <item>" since it gained fallback models; the
+        # old pattern missed those lines, so the card read the loop's last "ended" line instead
+        lines = [STARTED, f"2026-06-15 11:40:00 session 1 (fable): {ITEM_D}",
+                 "2026-06-15 11:40:04 usage limit reached on fable (rc=1); carrying on with opus"]
+        st = state(lines, now=dt.datetime(2026, 6, 15, 11, 41, 0), proc=ALIVE)
+        self.assertEqual((st["state"], st["event"]), ("building", "fallback"))
+        self.assertEqual(st["why"], WORDS["reason"]["fallback"].format(model="fable", next="opus"))
+        st = state(lines + [f"2026-06-15 11:40:04 session 2 (opus): {ITEM_D}"], proc=ALIVE)
+        self.assertEqual((st["state"], st["event"], st["item"], st["n"]), ("building", "session", ITEM_D, "2"))
+        self.assertEqual(st["since"], dt.datetime(2026, 6, 15, 11, 40, 0))
+
     def test_the_same_item_across_a_restart_is_still_that_item(self):
         lines = ["2026-06-15 07:00:00 loop started; waiting for nothing",
                  f"2026-06-15 07:00:00 session 1: {ITEM_D}",

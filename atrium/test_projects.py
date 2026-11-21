@@ -8,6 +8,7 @@ commit and its time; clicked, it opens its up next / blocked / done lists. A mis
 with no checklist, a folder that is no repo and a broken entry each say so on their own row.
 Temp .review, temp vault, a temp roadmap and a temp git repo, a fixed clock (noon, 15 Jun 2026);
 no real project is read."""
+import datetime as dt
 import html
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import testing_git
-from atrium import board, conf, interact
+from atrium import board, conf, interact, loop
 from atrium.test_board import BOARD, BoardBase, section
 from atrium.test_live import SHIPPED, w
 
@@ -85,7 +86,10 @@ class RowTest(Base):
         self.assertIn('style="--c:#123456"', card)
         self.assertIn('<i style="width:33%"></i>', card)  # 2 of 6
         self.assertIn(WORDS["progress"].format(done=2, total=6, pct=33), text(card))
-        self.assertIn(f'<span class="k">{WORDS["now"]}</span><span class="x">Delta</span>', card)
+        # no loop is joined to it: the first open item is up next, never "being built"
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card)
+        self.assertNotIn(WORDS["now"], card)
+        self.assertNotIn(f'<span class="k">{WORDS["loop"]}</span>', card)
         self.assertIn(f'<span class="why bad">{WORDS["blocked"].format(n=1)}</span>', card)
         self.assertIn(f'<span class="k">{WORDS["commit"]}</span><span class="x">Add the widget &amp; its test</span>'
                       f'<span class="why ">14 Jun 09:30</span>', card)
@@ -281,6 +285,121 @@ class CommitCacheTest(Base):
                 self.assertIsNone(board._git_commit(self.repo, g), out)
 
 
+LOOP = BOARD["loop"]
+STARTED = "2026-06-15 11:00:00 loop started; waiting for nothing"
+BORN = dt.datetime(2026, 6, 15, 10, 59, 59)
+
+
+def loop_proc(repo):
+    """A process as loop.processes() lists it: the loop's script run for repo."""
+    return {"pid": 4242, "name": "python.exe", "cwd": "C:/elsewhere", "created": BORN,
+            "argv": ["C:/py/python.exe", "-u", "tools/fable_loop.py", "--repo", str(repo)]}
+
+
+class ActivityTest(Base):
+    """'Report actual roadmap activity' (Codex review, 20 Nov 2026): an item reads as being built only
+    while the project's loop runs a session on it; the process list is always a made-up one."""
+    def setUp(self):
+        super().setUp()
+        self.procs = [loop_proc(self.repo)]
+        p = mock.patch.object(loop, "processes", side_effect=lambda *a, **k: self.procs)
+        p.start()
+        self.addCleanup(p.stop)
+        loop._PENDING.clear()
+        self.addCleanup(loop._PENDING.clear)
+
+        def change(live):
+            live["board"]["loop"]["projects"] = [{"key": "demo-loop", "name": "Demo loop", "repo": str(self.repo)}]
+            live["board"]["roadmaps"]["projects"] = [self.demo(repo="", loop="demo-loop")]
+        self.edit(change)
+
+    def log(self, *lines):
+        w(self.repo / LOOP["dir"], LOOP["log_file"], "\n".join([STARTED, *lines]) + "\n")
+
+    def loop_line(self, card) -> str:
+        at = card.index(f'<span class="k">{WORDS["loop"]}</span>')
+        return text(card[at:card.index("</div>", at)])
+
+    def test_a_running_session_on_the_first_open_item_is_building_now(self):
+        self.log("2026-06-15 11:40:00 session 3 (opus): Delta: being built")  # the line as fable_loop writes it now
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["now"]}</span><span class="x">Delta</span>', card)
+        self.assertNotIn(f'<span class="k">{WORDS["loop"]}</span>', card)
+
+    def test_a_session_on_a_different_item_is_that_item(self):
+        self.log("2026-06-15 11:40:00 session 3: Epsilon: later")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["now"]}</span><span class="x">Epsilon</span>', card)
+        more = card[card.index('<div class="more">'):]
+        self.assertIn('<span class="x">Delta</span>', more)  # still up next, in the opened list
+        self.assertNotIn('<span class="x">Epsilon</span>', more)
+
+    def test_a_stopped_loop_is_up_next_with_its_state(self):
+        self.procs = []
+        self.log("2026-06-15 11:40:00 session 3: Delta: being built", "2026-06-15 11:50:00 STOP file found; stopping")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card)
+        self.assertNotIn(WORDS["now"], card)
+        self.assertIn(LOOP["words"]["state"]["stopped"], self.loop_line(card))
+
+    def test_a_sleeping_loop_is_up_next_with_when_it_wakes(self):
+        self.log("2026-06-15 11:40:00 session 3: Delta: being built",
+                 "2026-06-15 11:40:05 usage limit reached (rc=1); sleeping 60 min until the reset, then carrying on")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card)
+        self.assertIn(LOOP["words"]["state"]["sleeping"].format(time="12:40"), self.loop_line(card))
+
+    def test_between_sessions_is_up_next(self):
+        self.log("2026-06-15 11:40:00 session 3: Delta: being built", "2026-06-15 11:59:00 session 3 ended rc=0; item done",
+                 "2026-06-15 11:59:30 usage limit reached on fable (rc=1); carrying on with opus")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card)
+        self.assertIn(WORDS["act_between"], self.loop_line(card))
+
+    def test_an_absent_loop_claims_nothing(self):
+        for key in ("", "no-such-loop"):
+            self.edit(lambda live: live["board"]["roadmaps"]["projects"][0].update(loop=key))
+            self.log("2026-06-15 11:40:00 session 3: Epsilon: later")
+            card = self.card()
+            self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card, key)
+            self.assertNotIn(f'<span class="k">{WORDS["loop"]}</span>', card)
+
+    def test_an_unchecked_process_or_an_unknown_item_is_said_so(self):
+        self.procs = None  # no process list: the log's session is not taken at its word
+        self.log("2026-06-15 11:40:00 session 3: Delta: being built")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card)
+        self.assertIn(WORDS["act_unverified"], self.loop_line(card))
+        self.assertIn(f'class="why {ROADS["activity_class"]["unknown"]}"', card)
+        self.procs = [loop_proc(self.repo)]
+        self.log("2026-06-15 11:40:00 session 3: Omega: not on this roadmap")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Delta</span>', card)
+        self.assertIn(WORDS["act_unknown_item"], self.loop_line(card))
+
+    def test_an_item_the_session_already_ticked_is_finishing(self):
+        w(self.repo, "ROADMAP.md", ROADMAP.replace("- [ ] Delta", "- [x] Delta"))
+        self.log("2026-06-15 11:40:00 session 3: Delta: being built")
+        card = self.card()
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Epsilon</span>', card)
+        self.assertIn(WORDS["act_finishing"], self.loop_line(card))
+
+    def test_matching_needs_one_item_and_enough_characters(self):
+        items = [{"text": "Delta: being built"}, {"text": "Delta: being built twice"}, {"text": "Eps"}]
+        n = ROADS["min_match_chars"]
+        self.assertIsNone(board.match_item("Delta: being", items, n))  # two items start so
+        self.assertEqual(board.match_item("Delta: being built tw", items, n), 1)
+        self.assertEqual(board.match_item("Eps", items, n), 2)  # short, but the whole text
+        self.assertIsNone(board.match_item("E", items, n))
+        self.assertIsNone(board.match_item("", items, n))
+
+    def test_the_shipped_projects_name_their_loops(self):
+        keys = {p["key"] for p in LOOP["projects"]}
+        for p in ROADS["projects"]:
+            self.assertIn(p.get("loop"), keys, p["name"])
+        self.assertIn(next(g for g in BOARD["tree"]["groups"] if g["source"] == "roadmap")["loop"], keys)
+
+
 class WatchTest(Base):
     def test_a_ticked_item_or_a_new_commit_changes_the_fingerprint(self):
         self.commit("First commit")
@@ -303,7 +422,7 @@ class WatchTest(Base):
         self.assertGreater(v2, v1)
         card = next(c for c in d2["board"]["cards"] if c["key"] == "roadmaps")["html"]
         self.assertIn(WORDS["progress"].format(done=3, total=6, pct=50), text(card))
-        self.assertIn(f'<span class="k">{WORDS["now"]}</span><span class="x">Epsilon</span>', card)
+        self.assertIn(f'<span class="k">{WORDS["next"]}</span><span class="x">Epsilon</span>', card)
 
     def test_a_bad_projects_entry_does_not_stop_the_fingerprint(self):
         self.projects("not an object")
