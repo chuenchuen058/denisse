@@ -237,12 +237,37 @@ def waiting_items(tasks: list[dict]) -> list[dict]:
         if t["status"] == "draft":
             rows.append({"item": w["draft"].format(task=t["task"]), "from": w["orchestra"], "kind": "draft"})
         if t["status"] == "parked":
-            why = REVIEW / "parked" / f"{t['id']}.why.txt"
-            reason = (why.read_text(encoding="utf-8").split(" ", 1)[-1].splitlines()[0] if why.exists()
-                      else w["parked_default"])
-            rows.append({"item": w["parked"].format(task=t["task"], reason=reason[:w["reason_chars"]]),
-                         "from": w["orchestra"], "kind": "parked", "task": t["task"], "reason": reason})
+            reason, problem = parked_reason(t, w)
+            row = {"item": w["parked"].format(task=t.get("task", ""), reason=reason[:w["reason_chars"]]),
+                   "from": w["orchestra"], "kind": "parked", "task": t.get("task", ""), "reason": reason}
+            if problem:
+                row["reason_problem"] = problem
+            rows.append(row)
     return rows
+
+
+def parked_reason(t: dict, w: dict) -> tuple[str, str]:
+    """(reason, problem) for one parked task, from its why file's first line with text (the
+    stamp before it cut off). No file = parked_default and no problem. A file that is empty,
+    not text in reason_encoding, unreadable or gone between the look and the read gives that
+    case's words in reason_unavailable and its key as the problem: one bad file costs only
+    its own reason, never the list (Codex review, 20 Nov 2026)."""
+    gone = w["reason_unavailable"]
+    try:
+        why = REVIEW / w["why_file"].format(id=t["id"])
+        if not why.exists():
+            return w["parked_default"], ""
+        text = why.read_bytes().decode(w["reason_encoding"], w["reason_errors"])
+    except FileNotFoundError:
+        return gone["gone"], "gone"
+    except UnicodeDecodeError:
+        return gone["undecodable"].format(encoding=w["reason_encoding"]), "undecodable"
+    except Exception as exc:  # noqa: BLE001 -- a folder where the file was, no access, a bad id
+        return gone["unreadable"].format(why=type(exc).__name__), "unreadable"
+    for line in re.sub(w["reason_stamp"], "", text, count=1).splitlines():
+        if line.strip():
+            return line.strip(), ""
+    return gone["empty"], "empty"
 
 
 def _waiting(tasks: list[dict]) -> list[dict]:

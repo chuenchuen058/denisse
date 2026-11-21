@@ -1215,10 +1215,23 @@ def build(x: dict) -> dict:
              "credits": _credits, "limits": _limits, "activity": _activity, "today": _today,
              "projects": _projects, "roadmaps": _roadmaps, "loop": _loop, "progress": _progress, "markets": _markets, "funds": _funds}
     if any(card["id"] == "do_next" for card in b["cards"]):
-        from . import suggest  # the Do next card: atrium/suggest.py
-        up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None
-        needs = [n for n in snapshot.waiting_items(x["t"].get("tasks", [])) if n.get("kind") != "note"]
-        plain["do_next"] = lambda x: suggest.card(suggest.current(x["now"], needs, model_up=up))
+        # the Do next card's inputs, each guarded: a bad parked reason or a dead model check
+        # costs the card those inputs (and says so), never the build (Codex review, 20 Nov 2026)
+        try:
+            up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None
+        except Exception:  # noqa: BLE001 -- read as the model being down
+            up = False
+        try:
+            needs = [n for n in snapshot.waiting_items(x["t"].get("tasks", [])) if n.get("kind") != "note"]
+        except Exception as exc:  # noqa: BLE001
+            needs = []
+            if b["words"].get("cant_needs"):
+                problems.setdefault("do_next", []).append(b["words"]["cant_needs"].format(why=type(exc).__name__))
+
+        def _do_next(x, needs=needs, up=up):
+            from . import suggest  # the Do next card: atrium/suggest.py
+            return suggest.card(suggest.current(x["now"], needs, model_up=up))
+        plain["do_next"] = _do_next
     cards = []
     for card in b["cards"]:
         cid, cls = card["id"], card.get("class", "")

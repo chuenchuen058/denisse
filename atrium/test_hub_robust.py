@@ -9,6 +9,7 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 from unittest import mock
 
 from atrium import board, conf, usage_ledger
@@ -253,6 +254,108 @@ class BackgroundScanTest(BoardBase):
             got = usage_ledger.update({}, self.now)["days"].get(day, {})
             self.assertEqual(got.get("claude", {}).get("in"), 10, "the scan's totals are served after it lands")
             self.assertFalse((self.review / BOARD["tokens"]["ledger"]).exists())  # the page never writes
+
+
+class ParkedReasonTest(BoardBase):
+    """A parked task's why file that is empty, not text, unreadable or gone mid-read keeps the
+    task listed with its own unavailable line; the other cards render and a fixed file clears
+    it (Codex review, 20 Nov 2026). The fixture's t-parked is 'Badger sett repair'."""
+    WAIT = SHIPPED["snapshot"]["waiting"]
+    GONE = WAIT["reason_unavailable"]
+    WHY = "parked/t-parked.why.txt"
+
+    def setUp(self):
+        super().setUp()
+        fixture(self.review, self.vault, self.now)
+
+    def parked(self) -> dict:
+        d = self.live.collect()
+        (row,) = [n for n in self.snap.waiting_items(self.snap.tables(["tasks"])["tasks"]) if n["kind"] == "parked"]
+        self.assertIn("Badger sett repair", row["item"])
+        cards = {c["key"]: c["html"] for c in d["board"]["cards"]}
+        self.assertIn("Badger sett repair", cards["tree"])
+        self.assertIn("Kestrel box build", cards["projects"])  # the rest of the board still renders
+        self.assertNotIn(board.e(WORDS["cant_build"].format(why="")), cards["do_next"])
+        json.dumps(d)
+        return row
+
+    def assert_unavailable(self, problem: str, line: str):
+        row = self.parked()
+        self.assertEqual(row.get("reason_problem"), problem)
+        self.assertEqual(row["reason"], line)
+        self.assertIn(line[:self.WAIT["reason_chars"]], row["item"])
+        (self.review / self.WHY).unlink() if (self.review / self.WHY).is_file() else (self.review / self.WHY).rmdir()
+        w(self.review, self.WHY, "PARKED gate failed twice\n")  # fixed: the warning clears
+        row = self.parked()
+        self.assertEqual(row["reason"], "gate failed twice")
+        self.assertNotIn("reason_problem", row)
+
+    def test_healthy_reason(self):
+        row = self.parked()
+        self.assertEqual(row["reason"], "gate failed twice")
+        self.assertNotIn("reason_problem", row)
+
+    def test_empty_file(self):
+        w(self.review, self.WHY, "")
+        self.assert_unavailable("empty", self.GONE["empty"])
+
+    def test_only_a_stamp(self):
+        w(self.review, self.WHY, "PARKED \n  \n")
+        self.assert_unavailable("empty", self.GONE["empty"])
+
+    def test_reason_on_a_later_line_and_a_bom(self):
+        (self.review / self.WHY).write_bytes("﻿PARKED \n\nneeds a new key\n".encode("utf-8"))
+        self.assertEqual(self.parked()["reason"], "needs a new key")
+
+    def test_malformed_bytes(self):
+        (self.review / self.WHY).write_bytes(b"PARKED \xff\xfe broken \x80\n")
+        self.assert_unavailable("undecodable", self.GONE["undecodable"].format(encoding=self.WAIT["reason_encoding"]))
+
+    def test_unreadable(self):
+        (self.review / self.WHY).unlink()
+        (self.review / self.WHY).mkdir()  # a folder where the reason should be
+        row = self.parked()
+        self.assertEqual(row["reason_problem"], "unreadable")
+        self.assertTrue(row["reason"].startswith(self.GONE["unreadable"].split("{")[0]))
+        self.assert_unavailable("unreadable", row["reason"])
+
+    def test_access_denied(self):
+        real = Path.read_bytes
+
+        def deny(p):
+            if p.name.endswith(".why.txt"):
+                raise PermissionError(13, "denied")
+            return real(p)
+        with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=deny):
+            row = self.parked()
+        self.assertEqual(row["reason"], self.GONE["unreadable"].format(why="PermissionError"))
+
+    def test_gone_between_the_look_and_the_read(self):
+        real = Path.read_bytes
+
+        def vanish(p):
+            if p.name.endswith(".why.txt"):  # exists() said yes; it went before the read
+                raise FileNotFoundError(2, "gone")
+            return real(p)
+        with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=vanish):
+            row = self.parked()
+        self.assertEqual((row["reason"], row["reason_problem"]), (self.GONE["gone"], "gone"))
+        w(self.review, self.WHY, "PARKED gate failed twice\n")
+        self.assertNotIn("reason_problem", self.parked())
+
+    def test_waiting_list_that_raises_costs_only_do_next_its_needs(self):
+        with mock.patch.object(board.snapshot, "waiting_items", side_effect=RuntimeError("bug")):
+            d = self.live.collect()
+        cards = {c["key"]: c["html"] for c in d["board"]["cards"]}
+        line = board.e(WORDS["cant_needs"].format(why="RuntimeError"))
+        self.assertIn(line, cards["do_next"])
+        self.assertNotIn(board.e(WORDS["cant_build"].format(why="RuntimeError")), cards["do_next"])
+        for k, html in cards.items():
+            if k != "do_next":
+                self.assertNotIn(line, html, k)
+        self.assertIn("Kestrel box build", cards["projects"])
+        d = self.live.collect()  # the bug gone: the line goes too
+        self.assertNotIn(line, {c["key"]: c["html"] for c in d["board"]["cards"]}["do_next"])
 
 
 if __name__ == "__main__":
