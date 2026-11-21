@@ -94,6 +94,10 @@ button.theme.gm:disabled{opacity:.6;cursor:progress}
 .card-today li,.card-projects li,.card-markets li,.card-funds li{display:flex;align-items:baseline;gap:var(--sp-3);min-height:var(--row-h);padding:var(--sp-2) 0;font-size:var(--fs-md)}
 .card-today li b,.card-projects li b,.card-markets li b,.card-funds li b{width:var(--col-time);flex:none;color:var(--sub);font-weight:var(--fw-mid);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card-today li .t,.card-markets li .t{margin-right:auto}
+/* the Today card: every source's rows; a row's source and status may shrink, its time never */
+.card-today a.t{color:inherit;text-decoration:none}.card-today a.t:hover{text-decoration:underline}
+.card-today li .why{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-today>.why{margin-bottom:var(--sp-1)}
 .card-projects li .why{margin-left:auto;color:var(--sub)}
 .card-funds li b{width:auto;min-width:var(--col-time);max-width:40%}.card-funds li.watch b{color:var(--accent-text,var(--accent))}
 .card-funds h4.date,.card-markets h4.date{margin-top:var(--sp-3);font-weight:var(--fw-mid)}

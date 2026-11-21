@@ -355,6 +355,38 @@
         "no_reason": "its reason could not be read ({why})"
       }
     },
+    "_today": "board.today_cfg() lays config.json's \"live\" -> \"board\" -> \"today\" over this one, dict by dict; see _today there.",
+    "today": {
+      "sources": ["orchestra", "loop", "do_next"],
+      "order": ["running", "failed", "unknown", "due", "done"],
+      "day_start_hour": 0,
+      "max": 8, "title_chars": 70, "due_days": 0,
+      "time_format": "%H:%M", "day_format": "%a", "due_format": "%d %b",
+      "class": {"running": "", "done": "ok", "failed": "bad", "unknown": "warn", "due": "warn"},
+      "orchestra": {"results": {"PASS": "done", "PARTIAL": "done"}, "result_default": "failed"},
+      "loop": {"end_event": "ended", "results": {"done": "done", "NOT done": "failed"}, "result_default": "unknown",
+               "cut": {"fallback": "failed", "sleep": "failed", "limit": "failed"}, "cut_default": "unknown",
+               "state_status": {"exited": "failed"}, "state_default": "unknown"},
+      "words": {
+        "orchestra": "Orchestra", "loop": "Claude Code loops", "do_next": "Do next",
+        "loop_source": "{name} loop",
+        "row": "{source} · {what}",
+        "running": "running", "no_result": "ended",
+        "result": {"done": "item done", "NOT done": "item not done"}, "result_other": "ended · {result}",
+        "cut": {"fallback": "usage limit on {model}", "sleep": "usage limit", "limit": "usage limit",
+                "session": "cut short", "started": "loop restarted", "waiting": "loop restarted"},
+        "cut_other": "cut short ({event})",
+        "tries": " · {n} tries",
+        "no_item": "(no item)",
+        "due_today": "due today", "due_in": "due {date} · {days} day(s) left",
+        "earlier": " · began {day}",
+        "count": {"running": "{n} running", "done": "{n} done", "failed": "{n} not done", "unknown": "{n} unknown",
+                  "due": "{n} due"},
+        "count_join": " · ",
+        "more": "+ {n} more",
+        "cant_source": "{name} could not be read ({why})"
+      }
+    },
     "_loop": "atrium/loop.py lays config.json's \"live\" -> \"board\" -> \"loop\" over this one, dict by dict, so a config copy older than the Loop card still serves; see _loop there. No project is listed here and the buttons are off: both are config.json's.",
     "loop": {
       "projects": [],

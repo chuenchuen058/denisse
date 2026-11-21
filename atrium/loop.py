@@ -337,6 +337,22 @@ def read_state(lines: list[str], now: dt.datetime, c: dict, heard: dt.datetime |
     return out
 
 
+def sessions(evs: list[dict], c: dict) -> list[dict]:
+    """The sessions in events()' list, oldest first: {n, model, item, at, end, end_at, next}: end
+    is the event of the line after the session's own (its end line, or what cut it short: a usage
+    limit, a new loop start...), with next that line's groups and end_at its time; None / None / {}
+    for a session on the log's last line (still running, or its loop gone: status() says which)."""
+    out = []
+    for i, ev in enumerate(evs):
+        if ev["event"] != c["session_event"]:
+            continue
+        nxt = evs[i + 1] if i + 1 < len(evs) else None
+        out.append({"n": ev.get("n") or "", "model": ev.get("model") or "", "item": ev.get("item") or "",
+                    "at": ev["at"], "end": nxt["event"] if nxt else None, "end_at": nxt["at"] if nxt else None,
+                    "next": nxt or {}})
+    return out
+
+
 def actions(lines: list[str], c: dict, repo: Path | None = None) -> list[tuple[str, str]]:
     """The last max_actions tool calls in a session log's lines, oldest first: (tool, what)."""
     pat = re.compile(c["action_pattern"])
@@ -406,7 +422,8 @@ def status(p: dict, c: dict, now: dt.datetime, fresh: bool = False) -> dict:
     list) and what its folder adds: log (is there one), stop (the STOP file is in place),
     session / heard / actions (the newest session log), pending (a Start launched from the hub
     whose loop has not shown in the process list yet: the state is then starting_state and
-    Start is not offered, whatever an older log says)."""
+    Start is not offered, whatever an older log says), events (the log's known lines, for the
+    Today card's sessions)."""
     d = _dir(p, c)
     log = d / c["log_file"]
     newest = _newest_session(d, c)
@@ -428,7 +445,7 @@ def status(p: dict, c: dict, now: dt.datetime, fresh: bool = False) -> dict:
     word = c["words"]["reason"].get("log_partial", "")
     partial = [board.tail_problem(got, log.name, c["log_lines"], word)]
     st.update(log=log.is_file(), stop=(d / c["stop_file"]).exists(), session="", heard=None, actions=[],
-              pending=launched)
+              pending=launched, events=events(got.lines if got else [], c))
     if newest:
         said = _tail(newest[0], c["session_tail_lines"])
         partial.append(board.tail_problem(said, newest[0].name, c["session_tail_lines"], word))

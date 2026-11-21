@@ -460,7 +460,8 @@ def pick(ranked: list[dict], facts: list[dict], now: dt.datetime, state: dict, c
         if g is None:
             continue
         seen.add(f["id"])
-        out.append(dict(g, id=f["id"], source=f["label"], link=link(f), line=f["line"]))
+        # due: the fact's deadline (a date, or None), for the live page's Today card
+        out.append(dict(g, id=f["id"], source=f["label"], link=link(f), line=f["line"], due=f["deadline"]))
         if len(out) >= c["count"]:
             break
     return out
