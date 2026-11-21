@@ -228,6 +228,16 @@ h3+.proj{border-top:0}
 .loop .lg .t{min-width:var(--col-time)}
 .lsaid{font-size:var(--fs-sm);color:var(--sub);padding-top:var(--sp-2)}.lsaid:empty{display:none}
 @media (max-width:560px){.loop .ph{grid-template-columns:1fr max-content}}
+/* Needs a look (board._needs_look): one row per thing that needs him, its dot, its kind, what, and why on the line under */
+.needs{margin-top:var(--sp-3)}
+.needs li{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--sp-2);padding:var(--sp-2) 0;border-top:1px solid var(--line);font-size:var(--fs-md)}
+.w .needs li[data-task]{margin-inline:calc(-1*var(--sp-2));padding-inline:var(--sp-2)}
+.needs li>b{flex:none;font-size:var(--fs-xs);font-weight:var(--fw-mid);color:var(--sub)}
+.needs li .t{flex:1 1 0;color:inherit}
+.needs a.t{text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.needs li .why{flex:1 0 100%;padding-left:calc(var(--dot) + var(--sp-2));overflow-wrap:anywhere}
+.needs li .lsaid{flex:1 0 100%;padding-left:calc(var(--dot) + var(--sp-2))}
+.needs li.more{color:var(--sub);font-size:var(--fs-xs)}
 /* the filter: one highlight slides under the chosen segment (a clip that moves: no width is animated) */
 .tools{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);flex-wrap:wrap;margin-bottom:var(--sp-3)}
 .seg{position:relative;display:inline-flex;padding:var(--sp-1);border-radius:var(--rad-ctl);background:var(--hover);border:1px solid var(--card-border,var(--line))}

@@ -329,6 +329,32 @@
         "none": "No projects listed (config: live.board.roadmaps.projects)"
       }
     },
+    "_needs": "board.needs_cfg() lays config.json's \"live\" -> \"board\" -> \"needs\" over this one, dict by dict; see _needs there.",
+    "needs": {
+      "order": ["loop_exited", "stuck_run", "loop_limit", "loop_stuck", "parked", "draft"],
+      "loop_states": {"exited": "loop_exited", "limit": "loop_limit", "stuck": "loop_stuck"},
+      "task_statuses": {"parked": "parked", "draft": "draft"},
+      "restart_kinds": ["loop_exited", "loop_limit", "loop_stuck"],
+      "alert_kinds": ["loop_exited", "stuck_run", "loop_limit", "loop_stuck", "parked"],
+      "class": {"loop_exited": "bad", "stuck_run": "bad", "loop_limit": "warn", "loop_stuck": "warn",
+                "parked": "warn", "draft": "idle"},
+      "max": 6, "title_chars": 70, "reason_chars": 140,
+      "words": {
+        "kind": {"loop_exited": "Loop exited", "stuck_run": "Stuck", "loop_limit": "Usage limit",
+                 "loop_stuck": "Loop stopped", "parked": "Parked", "draft": "Draft"},
+        "count": {"loop_exited": "{n} loop exited", "stuck_run": "{n} stuck", "loop_limit": "{n} at the usage limit",
+                  "loop_stuck": "{n} loop stopped", "parked": "{n} parked", "draft": "{n} draft(s) to approve"},
+        "count_join": " · ",
+        "stuck": "{lane} · running {dur}, over its {limit} timeout",
+        "draft_reason": "waiting for your approval",
+        "dur_min": "{m} min", "dur_h": "{h} h {m} min",
+        "more": "+ {n} more",
+        "restart": "Restart",
+        "confirm_restart": "Restart the Claude Code loop for {name}?\n\nIt opens a console window and carries on through the roadmap.",
+        "cant_loop": "{name}: its loop state could not be read ({why})",
+        "no_reason": "its reason could not be read ({why})"
+      }
+    },
     "_loop": "atrium/loop.py lays config.json's \"live\" -> \"board\" -> \"loop\" over this one, dict by dict, so a config copy older than the Loop card still serves; see _loop there. No project is listed here and the buttons are off: both are config.json's.",
     "loop": {
       "projects": [],
@@ -337,6 +363,7 @@
                   "stop_text": "Stop asked for from the Atrium hub at {time}\n", "stop_time": "%Y-%m-%d %H:%M:%S",
                   "page_words": ["failed", "busy"]},
       "dir": ".claude-loop", "log_file": "loop.log", "stop_file": "STOP", "session_glob": "session-*.log",
+      "anchor": "loop-{key}",
       "log_lines": 400, "session_tail_lines": 300, "max_actions": 5, "action_chars": 110, "item_chars": 90,
       "time_today": "%H:%M", "time_other": "%d %b %H:%M",
       "line_pattern": "^(?P<stamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}) (?P<rest>.*)$",

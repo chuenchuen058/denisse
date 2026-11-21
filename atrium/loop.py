@@ -513,7 +513,8 @@ def row(p: dict, c: dict, now: dt.datetime) -> str:
         shown = ((["start"] if p.get("start") and st["startable"] else [])
                  + (["stop"] if st["state"] in c["stop_states"] and not st["stop"] else []))
         btns = f'<span class="lbtn">{"".join(_button(a, p, w) for a in shown)}</span>'
-    return (f'<div class="proj loop" data-loop="{e(p["key"])}"><div class="ph">{name}{head}{btns}</div>{lines}'
+    anchor = f' id="{e(c["anchor"].format(key=p["key"]))}"' if c.get("anchor") else ""  # the Needs a look card links here
+    return (f'<div class="proj loop"{anchor} data-loop="{e(p["key"])}"><div class="ph">{name}{head}{btns}</div>{lines}'
             f'<div class="lsaid" data-loop-said="{e(p["key"])}" role="status"></div></div>')
 
 

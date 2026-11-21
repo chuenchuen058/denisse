@@ -21,6 +21,8 @@ from atrium.test_live import SHIPPED, LiveBase, task, w
 HERE = Path(__file__).resolve().parent
 MOCK = HERE / "design" / "mission-board-reference.html"
 BOARD = SHIPPED["live"]["board"]
+_NW = BOARD["needs"]["words"]
+NEEDS_SUB = _NW["count_join"].join([_NW["count"]["parked"].format(n=1), _NW["count"]["draft"].format(n=1)])
 BARE_COUNT = re.compile(r"^[0-9]+( of [0-9]+)?$")
 
 
@@ -230,8 +232,9 @@ class BoardFixtureTest(BoardBase):
         self.assertIn(BOARD["counts"]["labels"]["merged_of"].format(runs=2, tasks_done=1, merged=1, passed=1, tasks=2,
                                                                      tasks_today=5), section(page, "merged"))
         look = section(page, "needs_look")
-        self.assertIn('<div class="big">1</div>', look)
-        self.assertIn(words["needs_sub"].format(parked=1, drafts=1), look)
+        self.assertIn('<div class="big">2</div>', look)  # one row each: the parked task and the draft
+        self.assertIn(html.escape(NEEDS_SUB), look)
+        self.assertIn('<li data-task="t-parked"', look)
         self.assertIn(" alert", look)
         nxt = section(page, "up_next")
         self.assertLess(nxt.index("Otter holt census"), nxt.index("Lynx den audit"))  # urgent first
@@ -396,8 +399,9 @@ class CrossCheckTest(BoardBase):
         w(self.review, f"archive/{self.now.date().isoformat()}/t-pass.review.md", "# review\n")
         page = self.page()
         look = section(page, "needs_look")
-        self.assertIn('<div class="big">1</div>', look)
-        self.assertIn(BOARD["words"]["needs_sub"].format(parked=1, drafts=1), look)
+        self.assertIn('<div class="big">2</div>', look)  # the parked task once, and the draft
+        self.assertIn(html.escape(NEEDS_SUB), look)
+        self.assertEqual(look.count('data-task="t-parked"'), 1)
         ids = [t["id"] for t in self.snap.tables(["tasks"])["tasks"]]
         self.assertEqual(sorted(i for i in ids if i.startswith("t-p")), ["t-parked", "t-partial", "t-pass"])
 
