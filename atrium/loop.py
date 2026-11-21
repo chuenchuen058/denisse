@@ -520,11 +520,14 @@ def row(p: dict, c: dict, now: dt.datetime) -> str:
         if st["stop"]:
             lines += f'<div class="none cant">{e(w["stop_pending"] if st["live"] else w["stop_left"])}</div>'
         if st["session"]:
-            lines += f'<div class="mh">{e(w["actions"].format(file=st["session"], time=stamp(st["heard"])))}</div>'
-            lines += ("".join(f'<div class="lg"><span class="t">{e(tool)}</span>'
-                              f'<span class="x">{e(board._cut(arg, c["action_chars"]))}</span></div>'
-                              for tool, arg in st["actions"])
-                      or f'<div class="none">{e(w["no_actions"])}</div>')
+            said = w["actions"].format(file=st["session"], time=stamp(st["heard"]))
+            acts =("".join(f'<div class="lg"><span class="t">{e(tool)}</span>'
+                            f'<span class="x">{e(board._cut(arg, c["action_chars"]))}</span></div>'
+                            for tool, arg in st["actions"])
+                    or f'<div class="none">{e(w["no_actions"])}</div>')
+            # the action log folds away in the compact view (board.fold); the state and buttons stay
+            lines += (board.fold(f'loop-actions:{p["key"]}', said, acts) if board.folds("loop_actions")
+                      else f'<div class="mh">{e(said)}</div>{acts}')
     btns = ""
     if buttons(c):
         shown = ((["start"] if p.get("start") and st["startable"] else [])

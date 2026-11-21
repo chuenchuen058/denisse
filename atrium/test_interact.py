@@ -199,7 +199,7 @@ class PageAssetsTest(unittest.TestCase):
 
     def test_motion_is_optional_and_the_drawer_is_on_the_page(self):
         self.assertIn("prefers-reduced-motion: reduce", self.js)
-        self.assertIn("@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}", self.css)
+        self.assertIn("@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}", self.css)
         self.assertIn('id="drawer"', self.index)
         self.assertIn('id="scrim"', self.index)
 

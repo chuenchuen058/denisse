@@ -1063,6 +1063,16 @@
         "legend": [{"class": "", "text": "ok or running"}, {"class": "warn", "text": "waiting"},
                    {"class": "bad", "text": "needs a look"}, {"class": "idle", "text": "idle"}]
       },
+      "_compact": "Compact phone view (Codex review, 20 Nov 2026). widths: the page's breakpoints in CSS px (were fixed 900px and 560px media queries in style.css): app.js puts on <html data-width> every name whose width the window is at or under, and style.css lays the page out by those names (narrow: two columns; phone: one column, rows that wrap instead of running off the screen). compact_at: the width name that turns the compact mode on (<html data-compact>): the cards in first come first, in that order (needs-you items, project progress, loop controls), and every fold is shut until it is opened. folds: an action log or a finished list the board renders as a disclosure (<details>): activity = the Live activity card's list (its line words.activity, shown only in compact), loop_actions = each Loop row's last actions, lists = the Projects lists of these statuses. On a wider window a fold is always open and cannot be shut, as the page was. storage_key: where the page keeps what the reader opened (lane cards, project rows, folds), so a redraw or a reload keeps it. vars: sent to the page as CSS variables --cx-<name>: tap = the least height of a control a finger presses in compact. Same keys in atrium/config_defaults.json \"live\" -> \"compact\", laid under these.",
+      "compact": {
+        "widths": {"narrow": 900, "phone": 560},
+        "compact_at": "phone",
+        "first": ["needs_look", "roadmaps", "loop"],
+        "folds": {"activity": true, "loop_actions": true, "lists": ["done"]},
+        "storage_key": "atrium-opened",
+        "vars": {"tap": "44px"},
+        "words": {"activity": "The last {n} events"}
+      },
       "_interactive": "What makes the page interactive (Chuen, 15 Nov 2026: 'a little interactive'). atrium/interact.py renders the HTML and atrium/live_page/app.js acts on the selectors, keys and words below; nothing is written anywhere, and under prefers-reduced-motion nothing animates.",
       "interactive": {
         "_about": "vars: sent to the page as CSS variables --ix-<name> (how long each movement takes, how far a hovered card lifts, the drawer's width, how long a tooltip waits). expand: which cards open in place when clicked (a CSS selector) and what the opened lane card lists. drawer: which rows open the side drawer (any element carrying a task id), the read-only path atrium/live.py serves it on, where a task's files are under .review ({id} = the task id; first match wins, newest first), which report fields are shown and in what order not_task = name endings in those folders that are a task's report or review, never a task; (hide = read as a field so its lines are not glued to the one above, but not shown; skip_values = a field that only says this is left out). filter: the segmented control over 'What to work on' (groups = tree group keys; [] = all) and the quick filter (rows = what it hides when the text is not in them). count: numbers inside these elements run to their new value. tips: a tooltip for each element matching selector. keys: one key each (KeyboardEvent.key).",

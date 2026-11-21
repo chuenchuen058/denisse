@@ -284,6 +284,16 @@
       "legend": [{"class": "", "text": "ok or running"}, {"class": "warn", "text": "waiting"},
                  {"class": "bad", "text": "needs a look"}, {"class": "idle", "text": "idle"}]
     },
+    "_compact": "board.compact_cfg() lays config.json's \"live\" -> \"board\" -> \"compact\" over this one (widths, folds, vars and words key by key); see _compact there. Edit config.json, not this file.",
+    "compact": {
+      "widths": {"narrow": 900, "phone": 560},
+      "compact_at": "phone",
+      "first": ["needs_look", "roadmaps", "loop"],
+      "folds": {"activity": true, "loop_actions": true, "lists": ["done"]},
+      "storage_key": "atrium-opened",
+      "vars": {"tap": "44px"},
+      "words": {"activity": "The last {n} events"}
+    },
     "_roadmaps": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"roadmaps\" over this one, key by key (words and git too), so a config copy older than the Projects card still serves; see _roadmaps there. No project is listed here: they are config.json's.",
     "roadmaps": {
       "projects": [],

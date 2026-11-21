@@ -155,9 +155,53 @@ h3+.reset{border-top:0}
 .lk{display:inline-flex;align-items:center;gap:var(--sp-2)}
 .foot{margin-top:var(--sp-2);color:var(--sub);font-size:var(--fs-xs);text-align:center}
 [hidden]{display:none!important}
-@media (max-width:900px){.grid,.rings{grid-template-columns:1fr 1fr}.span4{grid-column:span 2}.local,.cells{grid-template-columns:1fr 1fr}.top{align-items:flex-start;flex-direction:column}.right{justify-content:flex-start}}
-@media (max-width:560px){body{padding:var(--sp-4)}.grid,.rings{grid-template-columns:1fr}.span2,.span4{grid-column:span 1}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* The widths: no breakpoint is written here. app.js puts on <html data-width> every name of the
+   config's "compact" -> "widths" the window is at or under (narrow, phone), and data-compact while
+   the compact mode is on; the rules below lay the page out by those names. */
+[data-width~=narrow] .grid,[data-width~=narrow] .rings{grid-template-columns:1fr 1fr}
+[data-width~=narrow] .span4{grid-column:span 2}
+[data-width~=narrow] .local,[data-width~=narrow] .cells{grid-template-columns:1fr 1fr}
+[data-width~=narrow] .top{align-items:flex-start;flex-direction:column}
+[data-width~=narrow] .right{justify-content:flex-start}
+[data-width~=narrow] .do-next{grid-template-columns:1fr}
+[data-width~=phone] body{padding:var(--sp-4)}
+[data-width~=phone] .grid,[data-width~=phone] .rings{grid-template-columns:minmax(0,1fr)}
+[data-width~=phone] .span2,[data-width~=phone] .span4{grid-column:span 1}
+[data-width~=phone] .tall{grid-row:auto}
+[data-width~=phone] .local,[data-width~=phone] .cells{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* a long project name wraps, a row's parts go onto lines of their own instead of off the screen */
+[data-width~=phone] .ph{grid-template-columns:minmax(0,1fr) max-content}
+[data-width~=phone] .ph .bar{grid-column:1/-1;grid-row:2}
+[data-width~=phone] .pn{white-space:normal;overflow-wrap:anywhere}
+[data-width~=phone] .loop .ph{grid-template-columns:minmax(0,1fr) max-content}
+[data-width~=phone] .loop .lstate{grid-column:1/-1;grid-row:2;flex-wrap:wrap}
+[data-width~=phone] .loop .lbtn{grid-column:1/-1}
+[data-width~=phone] .pl{flex-wrap:wrap}
+[data-width~=phone] .pl .x{flex:1 1 0}
+[data-width~=phone] .pl .why{flex:1 1 100%;padding-left:calc(var(--col-name) + var(--sp-3));overflow-wrap:anywhere}
+/* a reset's message gets the row's whole width under its name and bar */
+[data-width~=phone] .reset,[data-width~=phone] .reset.wide,[data-width~=phone] .card-limits .reset{grid-template-columns:minmax(0,var(--col-name)) minmax(0,1fr)}
+[data-width~=phone] .reset .cd{grid-column:1/-1;text-align:left;overflow-wrap:anywhere}
+[data-width~=phone] .card-funds li b{max-width:50%}
+/* the filter: its segments wrap onto a second line (the highlight follows, app.js sift) */
+[data-width~=phone] .tools{flex-direction:column;align-items:stretch}
+[data-width~=phone] .seg{display:flex;flex-wrap:wrap}
+[data-width~=phone] .qb,[data-width~=phone] .q{width:100%}
+/* a finger, not a pointer: every control at least --cx-tap high; no tooltip a touch cannot reach */
+[data-compact] .seg button,[data-compact] .lbtn button,[data-compact] .do-next button,[data-compact] .drawer .x,
+[data-compact] .drawer .run,[data-compact] button.theme,[data-compact] .q,[data-compact] .fold>summary{min-height:var(--cx-tap)}
+[data-compact] .why-these summary{display:flex;align-items:center;min-height:var(--cx-tap)}
+[data-compact] [data-tip]::after{display:none}
+/* folds (board.fold): an action log or a finished list; open and fixed on a wide window, shut in compact until opened */
+.fold>summary{list-style:none;cursor:default;display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2)}
+.fold>summary::-webkit-details-marker{display:none}
+.fold.bare>summary{display:none}
+[data-compact] .fold>summary{cursor:pointer;border-radius:var(--rad-row)}
+[data-compact] .fold.bare>summary{display:flex;color:var(--sub)}
+[data-compact] .fold>summary:hover{color:var(--text)}
+[data-compact] .fold>summary::after{content:"";flex:none;width:6px;height:6px;margin:0 4px 3px;border-right:1.5px solid;border-bottom:1.5px solid;opacity:.6;transform:rotate(45deg);transition:transform var(--ix-expand) var(--ease)}
+[data-compact] .fold[open]>summary::after{transform:rotate(225deg);margin-bottom:-3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* Do next (atrium/suggest.py) */
 .card-do_next{position:relative}
 .sg-mode{position:absolute;top:var(--sp-5);right:var(--sp-5);font-size:var(--fs-xs);line-height:var(--sp-5);color:var(--sub)}
@@ -179,7 +223,6 @@ h3+.reset{border-top:0}
 .why-these summary{cursor:pointer;width:max-content;border-radius:var(--rad-key)}
 .why-these summary:hover{color:var(--text)}
 .why-these ul{padding-left:var(--sp-5);margin-top:var(--sp-2);list-style:disc}
-@media (max-width:900px){.do-next{grid-template-columns:1fr}}
 /* Interactions (atrium/interact.py, app.js). Every duration and size arrives as --ix-* or from
    "look", and every colour (accent, edge, hover, scrim, panel) from the theme. Only transform,
    opacity, colour and a clip are animated, on one curve, and only while something is hovered or
@@ -224,14 +267,12 @@ h3+.proj{border-top:0}
 .pl .x{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
 .pl .why{flex:none}
 .proj.open .pl .x{white-space:normal;overflow-wrap:anywhere}
-@media (max-width:560px){.ph{grid-template-columns:1fr max-content max-content}.ph .bar{grid-column:1/-1;grid-row:2}}
 /* Claude Code loop (atrium/loop.py): a row per project; the dot is the state's (green building, amber waiting, red bad, grey idle) */
 .sd.warn{background:var(--warn)}
 .lstate{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-sm);font-weight:var(--fw-mid);min-width:0}
 .lbtn{display:flex;gap:var(--sp-2)}
 .loop .lg .t{min-width:var(--col-time)}
 .lsaid{font-size:var(--fs-sm);color:var(--sub);padding-top:var(--sp-2)}.lsaid:empty{display:none}
-@media (max-width:560px){.loop .ph{grid-template-columns:1fr max-content}}
 /* Needs a look (board._needs_look): one row per thing that needs him, its dot, its kind, what, and why on the line under */
 .needs{margin-top:var(--sp-3)}
 .needs li{display:flex;flex-wrap:wrap;align-items:center;column-gap:var(--sp-2);padding:var(--sp-2) 0;border-top:1px solid var(--line);font-size:var(--fs-md)}

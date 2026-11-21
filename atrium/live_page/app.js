@@ -10,8 +10,9 @@ const root = document.documentElement;
 let D = null, got = 0, es = null, still = true, online = false;  // still: next placement jumps, no glide
 const ONCE = new URLSearchParams(location.search).has("once");  // one fetch, no stream (screenshots)
 const calm = matchMedia("(prefers-reduced-motion: reduce)");  // then nothing animates (the CSS agrees)
-const opened = new Set();  // lane cards the reader opened, by card key: kept across updates
+const opened = new Set();  // lane cards, project rows and folds the reader opened: kept across updates and reloads
 let seg = null, query = "", shown = null, back = null;  // the filter's segment and text; the drawer's task
+let compact = false, kept = false;  // the compact (phone) view is on; what was opened has been read back
 
 function nowH() { return D ? D.now_h + (Date.now() - got) / 3600000 : 0; }
 const fill = (s, f) => s.replace(/\{(\w+)\}/g, (m, k) => k in f ? f[k] : m);
@@ -199,6 +200,7 @@ function draw() {
     for (const [name, v] of Object.entries(b.ix.vars)) root.style.setProperty(`--ix-${name}`, v);
     // every size the stylesheet uses (type, spacing, corners, motion): the config's "look"
     for (const [name, v] of Object.entries((b.look && b.look.vars) || {})) root.style.setProperty(`--${name}`, v);
+    for (const [name, v] of Object.entries((b.compact && b.compact.vars) || {})) root.style.setProperty(`--cx-${name}`, v);
   });
   guard(() => { $("top").innerHTML = b.header; });
   guard(rings, b.rings);
@@ -223,10 +225,51 @@ function stamp() {
   if (f.unwatched) el.classList.add("warn");
 }
 
+// -- the width: which of the config's widths the window is at or under -----------------------
+// <html data-width> holds every name of "compact" -> "widths" (CSS px) the window fits in; the
+// stylesheet lays the page out by those names (it writes no breakpoint of its own). At the
+// compact_at width the compact view is on: the config's first cards come first, in its order,
+// and every fold (an action log, a finished list) is shut until the reader opens it.
+const widthAt = {};  // "(max-width: Npx)" -> its MediaQueryList, asked once
+function fit() {
+  const c = D.board.compact || {}, names = [];
+  for (const [name, px] of Object.entries(c.widths || {})) {
+    const q = `(max-width: ${Number(px)}px)`;
+    if ((widthAt[q] = widthAt[q] || matchMedia(q)).matches) names.push(name);
+  }
+  root.dataset.width = names.join(" ");
+  compact = !!c.compact_at && names.includes(c.compact_at);
+  root.toggleAttribute("data-compact", compact);
+  const first = c.first || [], grid = $("grid");
+  for (const el of grid ? grid.children : []) {
+    const i = first.indexOf(el.dataset.key);  // before every other card, the "first" card class too
+    if (compact && i >= 0) el.style.order = String(i - first.length - 1); else el.style.removeProperty("order");
+  }
+  for (const d of document.querySelectorAll("details[data-fold]")) {
+    d.open = !compact || opened.has(foldKey(d));
+    const s = d.querySelector(":scope > summary");
+    if (s) s.tabIndex = compact ? 0 : -1;  // on a wide window the fold is a heading, not a control
+  }
+}
+const foldKey = d => "fold:" + d.dataset.fold;
+// What the reader opened outlives a reload (the page reloads itself when its files change).
+function keep() {
+  const k = D.board.compact && D.board.compact.storage_key;
+  if (k) try { localStorage.setItem(k, JSON.stringify([...opened])); } catch (e) {}
+}
+function readKept() {
+  const k = D.board.compact && D.board.compact.storage_key;
+  kept = true;
+  if (!k) return;
+  try { for (const key of JSON.parse(localStorage.getItem(k) || "[]")) if (typeof key === "string") opened.add(key); } catch (e) {}
+}
+
 // -- what answers the reader -------------------------------------------------------------
 // After every redraw: the opened cards stay open, the tooltips, the filter and its text are put back.
 function dress(typing) {
   const ix = D.board.ix;
+  if (!kept) readKept();
+  guard(fit);
   // cards that open (by their key) and rows inside a card that open (by their data-open)
   for (const el of document.querySelectorAll([ix.expand, ix.expand_rows].filter(Boolean).join(","))) {
     const on = opened.has(openKey(el));
@@ -249,6 +292,7 @@ function toggle(card) {
   card.classList.toggle("open", opened.has(key));
   card.classList.toggle("opening", opened.has(key));  // what it holds fades in on this click only, not on every redraw
   card.setAttribute("aria-expanded", opened.has(key));
+  keep();
 }
 // The filter: one highlight slides under the chosen segment (a clip that moves; no width is
 // animated); the other groups and, with text in the quick filter, the rows without it are hidden.
@@ -263,8 +307,11 @@ function sift(glide) {
   const groups = JSON.parse(on.dataset.groups), pill = bar.querySelector(".slide"), card = bar.closest(".w");
   for (const b of all) { b.classList.toggle("on", b === on); b.setAttribute("aria-pressed", b === on); }
   pill.classList.toggle("still", !glide);
+  // all four sides: on a phone the segments wrap onto a second line and the highlight follows
   const before = on.offsetLeft - pill.offsetLeft, after = pill.offsetWidth - before - on.offsetWidth;
-  pill.style.clipPath = `inset(0 ${Math.max(0, after)}px 0 ${Math.max(0, before)}px round ${getComputedStyle(on).borderRadius})`;
+  const above = on.offsetTop - pill.offsetTop, below = pill.offsetHeight - above - on.offsetHeight;
+  const px = n => `${Math.max(0, n)}px`;
+  pill.style.clipPath = `inset(${px(above)} ${px(after)} ${px(below)} ${px(before)} round ${getComputedStyle(on).borderRadius})`;
   let left = 0;
   for (const g of card.querySelectorAll("[data-group]")) {
     const off = groups.length > 0 && !groups.includes(g.dataset.group);
@@ -420,7 +467,8 @@ document.addEventListener("visibilitychange", () => {
 });
 addEventListener("online", () => { if (!es) { drop(); wait = 0; connect(); } });
 // A new width moves the rows: put the cursors back where they belong, without a glide.
-addEventListener("resize", () => { if (D) { still = true; place(); still = false; sift(false); } });
+// It may also cross one of the config's widths: the layout, the card order and the folds follow.
+addEventListener("resize", () => { if (D) { guard(fit); still = true; place(); still = false; sift(false); } });
 // The clock and the lane timers tick; only while the tab is visible.
 function tick() {
   if (!document.hidden) for (const step of [clock, timers, stamp, watch]) guard(step);
@@ -442,6 +490,13 @@ document.addEventListener("click", e => {
     seg = s.dataset.seg;
     try { localStorage.setItem(ix.filter.storage_key, seg); } catch (err) {}
     return sift(true);
+  }
+  const sum = t.closest("details[data-fold] > summary");
+  if (sum) {  // a fold: shut and opened only in the compact view, and remembered; elsewhere it stays open
+    if (!compact) { e.preventDefault(); return; }
+    const d = sum.parentElement;
+    if (d.open) opened.delete(foldKey(d)); else opened.add(foldKey(d));
+    return keep();
   }
   if (t.closest("button, a, input, summary") || String(getSelection())) return;  // its own job, or text being selected
   const hot = t.closest("li[data-run]");

@@ -1022,7 +1022,13 @@ def _activity(x: dict) -> str:
             break
         if len(items) >= c["max"]:
             break
-    return f'<ul id="feed">{"".join(items)}</ul>' if items else _none(x["words"])
+    if not items:
+        return _none(x["words"])
+    feed = f'<ul id="feed">{"".join(items)}</ul>'
+    if not folds("activity"):
+        return feed
+    # the action log folds away in the compact view; its line says how many events it holds
+    return fold("activity", compact_cfg()["words"]["activity"].format(n=len(items)), feed, "bare")
 
 
 def today_cfg() -> dict:
@@ -1276,6 +1282,37 @@ def look_cfg() -> dict:
     return out
 
 
+def compact_cfg() -> dict:
+    """ "live" -> "board" -> "compact": the page's breakpoints, the compact (phone) mode's card
+    order, which logs and lists fold, and its sizes. config.json's keys laid over
+    atrium/config_defaults.json (widths, folds, vars and words key by key)."""
+    try:
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["compact"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    over = _b().get("compact") or {}
+    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
+    for k in ("widths", "folds", "vars", "words"):
+        out[k] = {n: v for n, v in {**(base.get(k) or {}), **(over.get(k) or {})}.items() if not n.startswith("_")}
+    return out
+
+
+def fold(key: str, summary: str, body: str, cls: str = "") -> str:
+    """A disclosure the compact view shuts (app.js, by data-fold; on a wider window it stays open
+    and cannot be shut). Rendered open, so the page without its script still shows everything.
+    cls "bare": the summary line is shown only in compact (the card's heading says it otherwise)."""
+    return (f'<details class="fold{" " + e(cls) if cls else ""}" data-fold="{e(key)}" open>'
+            f'<summary class="mh">{e(summary)}</summary>{body}</details>')
+
+
+def folds(name: str):
+    """compact.folds[name], or None when the config has no such fold (a broken block folds nothing)."""
+    try:
+        return compact_cfg()["folds"].get(name)
+    except Exception:  # noqa: BLE001 -- the page without folds is the page as it was
+        return None
+
+
 def legend(look: dict) -> str:
     """The footer's key to the status dots: one dot (the cards' own .sd) and its word each."""
     return "".join(f'<span class="lk"><i class="sd {e(l.get("class", ""))}"></i>{e(l.get("text", ""))}</span>'
@@ -1374,6 +1411,7 @@ def project_row(p: dict, c: dict, x: dict) -> str:
     if act["mode"] in ("idle", "unknown"):  # the loop's state, and why no item is claimed
         now += _project_line(w["loop"], act["label"], act["why"], (c.get("activity_class") or {}).get(act["mode"], ""))
     blocks = []
+    folded = folds("lists") or []  # the lists (by status) that fold away in the compact view
     for l in c["lists"]:
         rows = [r for i, r in enumerate(items) if r["status"] == l["status"] and i != shown]
         if not rows:
@@ -1382,10 +1420,14 @@ def project_row(p: dict, c: dict, x: dict) -> str:
             rows.reverse()
         listed = rows[:l["max"]]  # (was `shown`, which then no longer held the row's item for a later list)
         more = len(rows) - len(listed)
-        blocks.append(f'<div class="mh">{e(w["list_head"].format(label=l["label"], n=len(rows)))}</div>'
-                      + "".join(f'<div class="lg"><span class="x">{e(_cut(r["title"], c["item_chars"]))}</span></div>'
-                                for r in listed)
-                      + (f'<div class="none">{e(w["more"].format(n=more))}</div>' if more > 0 else ""))
+        head = w["list_head"].format(label=l["label"], n=len(rows))
+        body = ("".join(f'<div class="lg"><span class="x">{e(_cut(r["title"], c["item_chars"]))}</span></div>'
+                        for r in listed)
+                + (f'<div class="none">{e(w["more"].format(n=more))}</div>' if more > 0 else ""))
+        if l["status"] in folded:
+            blocks.append(fold(f'roadmap:{p.get("key") or p["name"]}:{l["status"]}', head, body))
+        else:
+            blocks.append(f'<div class="mh">{e(head)}</div>' + body)
     opens = f' data-open="{e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
     return (f'<div class="proj"{opens}{style}><div class="ph">{name}'
             f'<div class="bar"><i style="width:{pct}%"></i></div>'
@@ -1630,7 +1672,12 @@ def build(x: dict) -> dict:
         look = look_cfg()
     except Exception:  # noqa: BLE001 -- a broken look block costs the page its sizes, never its data
         look = {}
-    return {"title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
+    try:
+        cx = compact_cfg()
+        compact = {k: cx[k] for k in ("widths", "compact_at", "first", "storage_key", "vars")}
+    except Exception:  # noqa: BLE001 -- a broken compact block: the page has one layout, never no data
+        compact = {}
+    return {"compact": compact,"title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
             "rings": guard(_rings, x), "cards": cards,
             "look": {"vars": look.get("vars") or {}, "bars": look.get("bars", "")}, "legend": guard(legend, look),
             "theme": theme, "theme_storage_key": b["theme_storage_key"], "clock": b["clock"],

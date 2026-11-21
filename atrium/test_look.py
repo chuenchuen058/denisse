@@ -59,7 +59,7 @@ class ConfigTest(unittest.TestCase):
         asked = set(re.findall(r"var\(--([a-z][\w-]*)", css))
         optional = {"bg-image", "blur", "ok-text", "warn-text", "bad-text"}  # the stylesheet has a fallback for each
         own = {"c", "gm", "gm-text", "i-empty", "i-alert"}  # set inline per agent, by the switch, or drawn in the file
-        themed = {k for k in asked if k not in LOOK["vars"] and not k.startswith(("ix-", "cur-"))} - own - optional
+        themed = {k for k in asked if k not in LOOK["vars"] and not k.startswith(("ix-", "cur-", "cx-"))} - own - optional
         self.assertEqual(set(BOARD["theme_cycle"]), set(BOARD["theme"]))
         for name, t in BOARD["theme"].items():
             self.assertFalse(themed - set(t), (name, sorted(themed - set(t))))
@@ -116,7 +116,8 @@ class PageFilesTest(unittest.TestCase):
                                      "border-color", "box-shadow", "clip-path", "stroke-dasharray"), value)
         self.assertNotIn("transition:all", self.rules)
         self.assertIsNone(re.search(r"style\.(width|height|left|top)\s*=", self.js))  # nor resized from the script
-        self.assertIn("@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}", self.css)
+        # the tooltips and chevrons are ::after boxes, which * alone does not reach (compact view pass, 21 Nov 2026)
+        self.assertIn("@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}", self.css)
         grow = self.js.split("function grow(")[1].split("\n}\n")[0]
         self.assertIn("calm.matches", grow)  # the bars' fill is skipped under reduced motion
         self.assertIn("D.board.look.bars", self.js)  # which bars: the config's
