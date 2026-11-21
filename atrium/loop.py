@@ -18,7 +18,12 @@ laptop is claimed.
 Two buttons, off unless the config turns them on, through live.py's POST guard and the page's
 per-run token (as atrium/run_claude.py): Start opens the config's command line in a new console
 window, Stop writes the STOP file the loop looks for before each session. Nothing here ever
-kills a process. Every word, path, pattern, limit and argv: atrium/config.json "live" ->
+kills a process. Presses for one repo (by its canonical path, whatever key names it) are taken
+one at a time (Codex review, 20 Nov 2026), and a Start that launched is remembered as pending
+until the process list shows the loop (or its command exits, or buttons.pending_s runs out):
+until then the card reads starting_state and a second Start is refused, however slow the new
+loop is to write its first line. A STOP file Start had to clear is put back when the launch
+fails, so a Stop asked for is not lost to a start that never happened. Every word, path, pattern, limit and argv: atrium/config.json "live" ->
 "board" -> "loop" (defaults: atrium/config_defaults.json "live" -> "loop").
 """
 from __future__ import annotations
@@ -151,6 +156,10 @@ def _from_command(pc: dict) -> list[dict] | None:
 SOURCES = {"psutil": _from_psutil, "command": _from_command}
 _SEEN = {"at": None, "procs": None}
 _SEEN_LOCK = threading.Lock()
+# the buttons: one lock per canonical repo, and each Start launched whose loop has not shown yet
+_LOCKS: dict[str, threading.Lock] = {}
+_PENDING: dict[str, dict] = {}  # repo -> {at (the page's clock), t (time.time()), proc (Popen's), pid}
+_BUTTON_LOCK = threading.Lock()  # guards the two dicts themselves
 
 
 def _scan(pc: dict) -> list[dict] | None:
@@ -358,10 +367,46 @@ def _newest_session(d: Path, c: dict) -> tuple[Path, dt.datetime] | None:
     return (best[0], dt.datetime.fromtimestamp(best[1])) if best else None
 
 
+def repo_key(p: dict) -> str:
+    """The canonical repo a project's buttons lock and its pending Start are kept under: two keys
+    naming one repo share both."""
+    path = board._path(p["repo"])
+    return _canon(path) or os.path.normcase(str(path))
+
+
+def _exited(rec: dict) -> bool:
+    """The command a pending Start launched has ended (a Popen without poll() is taken as running)."""
+    poll = getattr(rec["proc"], "poll", None)
+    try:
+        return poll is not None and poll() is not None
+    except OSError:
+        return False
+
+
+def pending(p: dict, c: dict, seen: dict | None = None) -> dict | None:
+    """The Start launched for this project's repo whose loop has not shown yet, or None. It is
+    settled (and forgotten) once the process list shows the loop (seen: liveness()'s answer),
+    once the launched command has exited, or after buttons.pending_s seconds; after that the log
+    and the process list say where the loop is, as they always do."""
+    key = repo_key(p)
+    with _BUTTON_LOCK:
+        rec = _PENDING.get(key)
+        if not rec:
+            return None
+        b = c.get("buttons") or {}
+        if ((seen or {}).get("proc") == ALIVE or _exited(rec)
+                or time.time() - rec["t"] > b.get("pending_s", 0)):
+            _PENDING.pop(key, None)
+            return None
+        return rec
+
+
 def status(p: dict, c: dict, now: dt.datetime, fresh: bool = False) -> dict:
     """read_state() for one project, with its process looked up (fresh: now, not from the kept
     list) and what its folder adds: log (is there one), stop (the STOP file is in place),
-    session / heard / actions (the newest session log)."""
+    session / heard / actions (the newest session log), pending (a Start launched from the hub
+    whose loop has not shown in the process list yet: the state is then starting_state and
+    Start is not offered, whatever an older log says)."""
     d = _dir(p, c)
     log = d / c["log_file"]
     newest = _newest_session(d, c)
@@ -369,9 +414,18 @@ def status(p: dict, c: dict, now: dt.datetime, fresh: bool = False) -> dict:
         written = log.stat().st_mtime
     except OSError:
         written = None
+    launched = pending(p, c)  # a list older than the launch cannot show the new loop: read it again once
+    if launched:
+        written = max(written or 0, launched["t"])
     proc = liveness(p, c, processes(c, fresh=fresh, newer_than=written))
     st = read_state(snapshot.tail_lines(log, c["log_lines"]), now, c, newest[1] if newest else None, proc)
-    st.update(log=log.is_file(), stop=(d / c["stop_file"]).exists(), session="", heard=None, actions=[])
+    launched = pending(p, c, proc)
+    if launched:
+        when = board._when(launched["at"], now, c["time_today"], c["time_other"])
+        st.update(state=c["starting_state"], why=c["words"]["reason"]["launching"].format(time=when, pid=launched["pid"] or ""),
+                  note="", live=True, startable=False)
+    st.update(log=log.is_file(), stop=(d / c["stop_file"]).exists(), session="", heard=None, actions=[],
+              pending=launched)
     if newest:
         st.update(session=newest[0].name, heard=newest[1],
                   actions=actions(snapshot.tail_lines(newest[0], c["session_tail_lines"]), c,
@@ -466,31 +520,48 @@ def card(x: dict) -> str:
 def _start(p: dict, c: dict, b: dict, now: dt.datetime, popen) -> dict:
     w, name = c["words"], p["name"]
     st = status(p, c, now, fresh=True)  # the processes as they are now, not as last listed
+    if st["pending"]:  # this hub launched one a moment ago and it has not shown yet
+        when = board._when(st["pending"]["at"], now, c["time_today"], c["time_other"])
+        return {"ok": False, "said": w["launching"].format(name=name, time=when)}
     if not st["startable"]:  # running, or its process could not be checked: a second loop is not risked
         sure = st["proc"] != UNKNOWN
         return {"ok": False, "said": w["running" if sure else "not_verified"].format(name=name)}
     repo = board._path(p["repo"])
     stop = repo / c["dir"] / c["stop_file"]
-    cleared = False
-    if stop.exists():  # the loop would read it and stop at once
-        if not b.get("clear_stop_on_start"):
-            return {"ok": False, "said": w["stop_in_place"].format(name=name, path=str(stop))}
-        stop.unlink()
-        cleared = True
+    if stop.exists() and not b.get("clear_stop_on_start"):  # the loop would read it and stop at once
+        return {"ok": False, "said": w["stop_in_place"].format(name=name, path=str(stop))}
+    # everything that can be checked before the STOP file is touched: a Stop asked for stays asked for
     argv = [str(a).replace("{repo}", str(repo)) for a in p["start"]["argv"]]
     exe = shutil.which(argv[0])
     if not exe:
         raise FileNotFoundError(f"{argv[0]} is not on PATH")
     cwd = board._path(p["start"].get("cwd") or p["repo"])
+    if not cwd.is_dir():
+        raise FileNotFoundError(f"no folder at {cwd}")
+    kept = None  # the STOP file's bytes, while Start has it out of the way
+    if stop.exists():
+        kept = stop.read_bytes()
+        stop.unlink()
+
+    def put_back():
+        if kept is not None and not stop.exists():  # a Stop written meanwhile is newer: it stands
+            stop.write_bytes(kept)
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0) if b.get("new_console", True) else 0
-    proc = popen([exe, *argv[1:]], cwd=str(cwd), creationflags=flags)
+    try:
+        proc = popen([exe, *argv[1:]], cwd=str(cwd), creationflags=flags)
+    except BaseException:
+        put_back()
+        raise
     try:  # a command that dies at once (a wrong path) must not be reported as started
         code = proc.wait(timeout=b["check_s"])
     except subprocess.TimeoutExpired:
         code = None
     if code is not None:
-        return {"ok": False, "said": w["exited"].format(name=name, code=code)}
-    return {"ok": True, "said": w["started_cleared" if cleared else "started"].format(name=name)}
+        put_back()
+        return {"ok": False, "said": w["exited_kept" if kept is not None else "exited"].format(name=name, code=code)}
+    with _BUTTON_LOCK:  # until the process list shows it, this is the loop for this repo
+        _PENDING[repo_key(p)] = {"at": now, "t": time.time(), "proc": proc, "pid": getattr(proc, "pid", None)}
+    return {"ok": True, "said": w["started_cleared" if kept is not None else "started"].format(name=name)}
 
 
 def _stop(p: dict, c: dict, b: dict, now: dt.datetime) -> dict:
@@ -525,7 +596,15 @@ def act(body: dict, popen=subprocess.Popen, now: dt.datetime | None = None) -> d
         raise ValueError(f"no start command for {body.get('key')!r}")
     if action not in ("start", "stop"):
         raise ValueError(f"unknown action {action!r}")
+    key = repo_key(p)
+    with _BUTTON_LOCK:
+        lock = _LOCKS.setdefault(key, threading.Lock())
+    # one press at a time per repo: a second Start waits for the first and then finds it pending
+    if not lock.acquire(timeout=b["lock_wait_s"]):
+        return {"ok": False, "said": c["words"]["busy_server"].format(name=p["name"])}
     try:
         return _start(p, c, b, now, popen) if action == "start" else _stop(p, c, b, now)
     except OSError as exc:  # no such command, a file that cannot be written: said, not taken for a bad token
         raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
+    finally:
+        lock.release()

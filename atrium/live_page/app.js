@@ -473,27 +473,38 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if
 // The Loop card's Start / Stop (atrium/loop.py): one POST with the page's token; the server starts
 // the config's command in a new console window or writes the loop's STOP file, and answers with
 // what it did. That line stays under the row (across redraws) for as long as the config says.
+// While a press is out, every button of that row stays disabled, through any redraw, until the
+// answer and the redraw after it are in (the server takes one press per repo at a time too).
 const loopSaid = {};  // a row's key -> {text, at}
+const loopBusy = {};  // a row's key -> {label, at}: a press not answered yet
 function said() {
   const l = D && D.loop;
   for (const el of document.querySelectorAll("[data-loop-said]")) {
-    const s = loopSaid[el.dataset.loopSaid];
-    el.textContent = l && s && Date.now() - s.at < l.said_s * 1000 ? s.text : "";
+    const key = el.dataset.loopSaid, s = loopSaid[key], busy = loopBusy[key];
+    el.textContent = !l ? "" : s && (!busy || s.at >= busy.at) && Date.now() - s.at < l.said_s * 1000 ? s.text
+                   : busy ? fill(l.words.busy, {action: busy.label}) : "";
+  }
+  for (const b of document.querySelectorAll("button[data-loop-act]")) {
+    const busy = !!loopBusy[b.dataset.loopKey];
+    b.disabled = busy;
+    b.setAttribute("aria-busy", String(busy));
   }
 }
 document.addEventListener("click", e => {
   const b = e.target.closest("button[data-loop-act]"), l = D && D.loop;
   if (!b || !l) return;
   const key = b.dataset.loopKey;
+  if (loopBusy[key]) return;  // one press per row at a time
   if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
   const say = text => { loopSaid[key] = {text, at: Date.now()}; said(); };
-  b.disabled = true;
+  loopBusy[key] = {label: b.textContent, at: Date.now()};
+  said();
   fetch(l.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
                                          body: JSON.stringify({token: l.token, action: b.dataset.loopAct, key})})
     .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
     .then(j => { say(j.said); return fetchData(); })
     .catch(err => say(fill(l.words.failed, {why: err.message})))
-    .finally(() => { b.disabled = false; });
+    .finally(() => { delete loopBusy[key]; said(); });
 });
 // The suggestion card's two buttons: the page's one write (atrium/suggest.py); the update that
 // follows (its state file is watched) redraws the card without the item.

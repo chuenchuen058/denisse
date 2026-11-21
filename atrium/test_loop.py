@@ -13,7 +13,10 @@ import datetime as dt
 import html
 import http.client
 import json
+import shutil
 import subprocess
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -439,13 +442,16 @@ class Base(BoardBase):
         self.dir = self.repo / C["dir"]
         self.repo.mkdir()
         self.procs = [loop_proc(self.repo)]  # the process list: this repo's loop is running (None: no list)
-        self.asked = []
+        self.asked, self.newer = [], []
         seen = mock.patch.object(loop, "processes", side_effect=self._processes)  # never the real processes
         seen.start()
         self.addCleanup(seen.stop)
+        loop._PENDING.clear()  # a Start one test launched is not pending in the next
+        self.addCleanup(loop._PENDING.clear)
 
     def _processes(self, c, fresh=False, newer_than=None):
         self.asked.append(fresh)
+        self.newer.append(newer_than)
         return self.procs
 
     def loops(self, *entries, **over):
@@ -624,16 +630,19 @@ class WatchTest(Base):
 class Proc:
     """What Popen gives back: still running after the check (code None) or already exited."""
 
-    def __init__(self, code=None):
-        self.code = code
+    def __init__(self, code=None, pid=5151):
+        self.code, self.pid = code, pid
 
     def wait(self, timeout=None):
         if self.code is None:
             raise subprocess.TimeoutExpired("loop", timeout)
         return self.code
 
+    def poll(self):
+        return self.code
 
-class ButtonsTest(Base):
+
+class ButtonBase(Base):
     def setUp(self):
         super().setUp()
         self.started = []
@@ -654,6 +663,8 @@ class ButtonsTest(Base):
         self.log(BUILDING + ["2026-06-15 11:50:00 STOP file found; stopping"])
         self.procs = []  # and its process is gone
 
+
+class ButtonsTest(ButtonBase):
     def test_buttons_are_off_unless_the_config_turns_them_on(self):
         self.stopped()
         self.loops(self.demo())
@@ -876,6 +887,214 @@ class ButtonsTest(Base):
         self.assertNotIn("argv", json.dumps(sent["loop"]))  # the page never sees the command line
         self.buttons(False)
         self.assertIsNone(json.loads(self.live.payload(data, 1))["loop"])
+
+
+class SerializeTest(ButtonBase):
+    """"Serialize loop controls" (Codex review, 20 Nov 2026): one press per repo at a time, a Start
+    pending until its loop shows, a STOP file put back when the launch fails."""
+
+    def setUp(self):
+        super().setUp()
+        self.buttons(True)
+        self.stopped()
+        self.loops(self.demo())
+        self.gate, self.inside = threading.Event(), threading.Event()
+        self.held = False  # popen waits on the gate (a slow launch) while True
+
+    def popen(self, argv, **kw):
+        if self.held:
+            self.inside.set()
+            self.assertTrue(self.gate.wait(10))
+        return super().popen(argv, **kw)
+
+    def press(self, action):
+        """act() on a thread: (the thread, a dict its answer lands in)."""
+        out = {}
+        t = threading.Thread(target=lambda: out.update(self.act(action)), daemon=True)
+        t.start()
+        return t, out
+
+    def test_two_starts_at_once_launch_one_loop(self):
+        self.held = True
+        a, first = self.press("start")
+        self.assertTrue(self.inside.wait(10))  # the first is launching
+        b, second = self.press("start")
+        b.join(0.3)
+        self.assertTrue(b.is_alive())  # the second waits its turn
+        self.gate.set()
+        a.join(10), b.join(10)
+        self.assertEqual(len(self.started), 1)
+        self.assertTrue(first["ok"])
+        self.assertEqual(second, {"ok": False, "said": WORDS["launching"].format(name="Demo project", time="12:00")})
+
+    def test_a_stop_during_a_start_waits_for_it_and_then_stands(self):
+        w(self.dir, C["stop_file"], "old stop\n")
+        self.held = True
+        a, started = self.press("start")
+        self.assertTrue(self.inside.wait(10))
+        b, stopped = self.press("stop")
+        b.join(0.3)
+        self.assertTrue(b.is_alive())
+        self.assertFalse((self.dir / C["stop_file"]).exists())  # Start has the old one out of the way
+        self.gate.set()
+        a.join(10), b.join(10)
+        self.assertEqual(started["said"], WORDS["started_cleared"].format(name="Demo project"))
+        self.assertEqual(stopped["said"], WORDS["stopped"].format(name="Demo project"))
+        self.assertTrue((self.dir / C["stop_file"]).exists())  # the new loop reads it and stops
+        card = self.card()
+        self.assertIn(WORDS["state"][C["starting_state"]], card)
+        self.assertIn(html.escape(WORDS["stop_pending"]), card)
+        self.assertNotIn('data-loop-act="start"', card)
+
+    def test_a_start_whose_loop_has_not_shown_yet_is_pending(self):
+        self.assertTrue(self.act("start")["ok"])
+        card = self.card()  # the process list does not show it yet and the log still ends with the stop line
+        self.assertIn(f'<span class="sd {C["state_class"]["starting"]}"></span>{WORDS["state"]["starting"]}</span>', card)
+        self.assertIn(html.escape(WORDS["reason"]["launching"].format(time="12:00", pid=5151)), card)
+        self.assertNotIn(WORDS["state"]["stopped"], card)
+        self.assertNotIn('data-loop-act="start"', card)
+        self.assertIn('data-loop-act="stop"', card)
+        again = self.act("start")
+        self.assertEqual(again, {"ok": False, "said": WORDS["launching"].format(name="Demo project", time="12:00")})
+        self.assertEqual(len(self.started), 1)
+        self.procs = [loop_proc(self.repo, pid=5151, created=NOW)]  # now it shows: ownership established
+        card = self.card()
+        self.assertIn(html.escape(WORDS["reason"]["newer"].format(pid=5151)), card)
+        self.assertEqual(loop._PENDING, {})
+        self.assertFalse(self.act("start")["ok"])  # and the process, not the record, holds Start back
+
+    def test_a_pending_start_reads_the_process_list_again_once(self):
+        self.assertTrue(self.act("start")["ok"])
+        rec = next(iter(loop._PENDING.values()))
+        loop.status(self.demo(), loop.cfg(), NOW)
+        self.assertGreaterEqual(self.newer[-1], rec["t"])  # a list kept from before the launch is read again
+
+    def test_a_pending_start_ends_when_its_command_exits_or_its_time_runs_out(self):
+        self.assertTrue(self.act("start")["ok"])
+        rec = next(iter(loop._PENDING.values()))
+        rec["proc"].code = 1  # it ran a moment, then exited
+        card = self.card()
+        self.assertIn(WORDS["state"]["stopped"], card)
+        self.assertIn('data-loop-act="start"', card)
+        self.assertEqual(loop._PENDING, {})
+        self.assertTrue(self.act("start")["ok"])
+        next(iter(loop._PENDING.values()))["t"] -= C["buttons"]["pending_s"] + 1
+        self.assertIn('data-loop-act="start"', self.card())
+        self.assertEqual(loop._PENDING, {})
+
+    def test_a_launch_that_fails_puts_the_stop_file_back(self):
+        stop = self.dir / C["stop_file"]
+        w(self.dir, C["stop_file"], "stop asked for at 11:59\n")
+        self.exit_code = 2
+        out = self.act("start")
+        self.assertEqual(out, {"ok": False, "said": WORDS["exited_kept"].format(name="Demo project", code=2)})
+        self.assertEqual(stop.read_text(encoding="utf-8"), "stop asked for at 11:59\n")
+        self.assertEqual(loop._PENDING, {})
+        self.exit_code = None
+        self.popen = mock.Mock(side_effect=OSError("cannot launch"))
+        with self.assertRaises(RuntimeError):
+            self.act("start")
+        self.assertEqual(stop.read_text(encoding="utf-8"), "stop asked for at 11:59\n")
+
+    def test_the_command_and_its_folder_are_checked_before_the_stop_file_is_touched(self):
+        stop = self.dir / C["stop_file"]
+        w(self.dir, C["stop_file"], "stop\n")
+        with mock.patch.object(loop.shutil, "which", return_value=None), self.assertRaises(RuntimeError):
+            self.act("start")
+        self.assertTrue(stop.exists())
+        self.loops(self.demo(start={"argv": ["python", "tools/fable_loop.py"], "cwd": str(self.tmp / "gone")}))
+        with self.assertRaises(RuntimeError) as err:
+            self.act("start")
+        self.assertIn("gone", str(err.exception))
+        self.assertTrue(stop.exists())
+        self.assertEqual(self.started, [])
+
+    def test_two_keys_for_one_repo_share_one_lock(self):
+        self.loops(self.demo(), self.demo(key="again", name="Same repo", repo=str(self.repo) + "/."))
+        c = loop.cfg()
+        self.assertEqual(loop.repo_key(c["projects"][0]), loop.repo_key(c["projects"][1]))
+        self.assertTrue(self.act("start")["ok"])
+        self.assertFalse(self.act("start", key="again")["ok"])  # the first one's Start is pending for both
+        self.assertEqual(len(self.started), 1)
+
+    def test_a_press_that_waits_too_long_says_so(self):
+        self.edit(lambda live: live["board"]["loop"]["buttons"].update(lock_wait_s=0.05))
+        key = loop.repo_key(self.demo())
+        lock = loop._LOCKS.setdefault(key, threading.Lock())
+        with lock:
+            out = self.act("stop")
+        self.assertEqual(out, {"ok": False, "said": WORDS["busy_server"].format(name="Demo project")})
+        self.assertFalse((self.dir / C["stop_file"]).exists())
+
+
+NODE = shutil.which("node")
+# app.js run under node with just enough of a page for the Loop card's buttons: a row's two
+# buttons and its said line, a fetch the test answers when it likes, and a redraw while it waits.
+HARNESS = r"""
+const fs = require("fs"), vm = require("vm");
+const listeners = {}, rows = [];
+let answer = null, posts = 0;
+const el = (ds, text) => ({dataset: ds, textContent: text, disabled: false, attrs: {},
+  setAttribute(k, v) { this.attrs[k] = v; }, closest(sel) { return sel === "button[data-loop-act]" && this.dataset.loopAct ? this : null; }});
+function redraw() {  // the board's HTML replaced: new, enabled buttons, then draw()'s said()
+  rows.length = 0;
+  rows.push(el({loopAct: "start", loopKey: "demo"}, "Start"), el({loopAct: "stop", loopKey: "demo"}, "Stop"));
+  rows.said = el({loopSaid: "demo"}, "");
+  ctx.said();
+}
+const document = {hidden: true, documentElement: {style: {setProperty() {}, removeProperty() {}}, dataset: {}},
+  addEventListener(t, f) { (listeners[t] = listeners[t] || []).push(f); },
+  getElementById() { return null; },
+  querySelectorAll(sel) { return sel === "[data-loop-said]" ? [rows.said] : sel === "button[data-loop-act]" ? rows : []; }};
+const ctx = vm.createContext({document, location: {search: ""}, URLSearchParams, console, setTimeout, clearTimeout,
+  matchMedia: () => ({matches: false, addEventListener() {}}), addEventListener() {}, confirm: () => true,
+  localStorage: {getItem() { return null; }, setItem() {}}, Date, JSON, Promise, String, Object, Math,
+  fetch(url, opt) {
+    if (opt && opt.method === "POST") { posts++; return new Promise(res => { answer = res; }); }
+    return Promise.resolve({ok: false, text: () => Promise.resolve("no data in this test")});
+  }});
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
+vm.runInContext("D = {loop: {http_path: '/loop', token: 't', said_s: 90, words: JSON.parse(" +
+  JSON.stringify(process.argv[3]) + ")}}", ctx);
+ctx.said = vm.runInContext("said", ctx);
+const click = b => listeners.click.filter(f => String(f).includes("data-loop-act")).forEach(f => f({target: b}));  // the Loop card's handler
+const state = () => ({disabled: rows.map(b => b.disabled), busy: rows.map(b => b.attrs["aria-busy"]), said: rows.said.textContent});
+(async () => {
+  const out = {};
+  redraw();
+  click(rows[0]);
+  out.pressed = state();
+  click(rows[0]); click(rows[1]);  // more presses while it is out
+  redraw();  // an update arrives while the request is out
+  out.redrawn = state();
+  out.posts = posts;
+  answer({ok: true, json: () => Promise.resolve({ok: true, said: "Started it"})});
+  for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0));
+  out.answered = state();
+  redraw();
+  out.after = state();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipUnless(NODE, "node is not on PATH")
+class PageButtonsTest(unittest.TestCase):
+    def test_a_pressed_rows_buttons_stay_disabled_across_a_redraw_until_the_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "harness.js"
+            script.write_text(HARNESS, encoding="utf-8")
+            run = subprocess.run([NODE, str(script), str(PAGE / "app.js"),
+                                  json.dumps({k: WORDS[k] for k in C["buttons"]["page_words"]})],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        out = json.loads(run.stdout.strip().splitlines()[-1])
+        busy = WORDS["busy"].format(action=WORDS["start"])
+        for when in ("pressed", "redrawn"):
+            self.assertEqual(out[when], {"disabled": [True, True], "busy": ["true", "true"], "said": busy}, when)
+        self.assertEqual(out["posts"], 1)  # one press out at a time
+        for when in ("answered", "after"):
+            self.assertEqual(out[when], {"disabled": [False, False], "busy": ["false", "false"], "said": "Started it"}, when)
 
 
 class RouteTest(Base):
