@@ -358,6 +358,116 @@ class ParkedReasonTest(BoardBase):
         self.assertNotIn(line, {c["key"]: c["html"] for c in d["board"]["cards"]}["do_next"])
 
 
+class WatchRaceTest(BoardBase):
+    """A watched folder that vanishes between the glob and its listing, or denies access, costs
+    only its own entries in the change check: /data still answers (cold: built anyway; warm: the
+    last good board), the other watches still see changes, the stamp names the folder and turns
+    amber, and the next poll lists it again (Codex review, 20 Nov 2026)."""
+    FRESH = SHIPPED_LIVE["fresh"]
+
+    def setUp(self):
+        super().setUp()
+        fixture(self.review, self.vault, self.now)
+        self.broken = {}  # folder name -> the error its listing raises
+
+    def flaky(self):
+        """Path.iterdir and the .review glob, failing for the folders in self.broken, only in
+        live.fingerprint (the race is between its glob and its listing; collect reads on its own)."""
+        real_iter, real_glob, live = Path.iterdir, Path.glob, self.live
+
+        def from_fingerprint() -> bool:
+            import sys
+            f = sys._getframe(1)
+            while f:
+                if f.f_code.co_name in ("fingerprint", "listing") and f.f_globals.get("__name__") == live.__name__:
+                    return True
+                f = f.f_back
+            return False
+
+        def iterdir(p):
+            if p.name in self.broken and from_fingerprint():
+                raise self.broken[p.name]
+            return real_iter(p)
+
+        def glob(p, pat, *a, **k):
+            if pat in self.broken and from_fingerprint():
+                raise self.broken[pat]
+            return real_glob(p, pat, *a, **k)
+        return mock.patch.multiple(Path, iterdir=iterdir, glob=glob)
+
+    def test_cold_build_with_a_folder_denied(self):
+        self.broken = {"queue": PermissionError(13, "Access is denied")}
+        hub = self.live.Hub()
+        with self.flaky():
+            v, d = hub.get()
+        self.assertEqual(v, 1)
+        self.assertIn("board", d)
+        self.assertEqual(hub.stamp()["unwatched"], self.FRESH["words"]["unwatched"].format(what="queue"))
+
+    def test_cold_build_is_served_while_a_folder_is_gone(self):
+        self.broken = {"archive": FileNotFoundError(2, "gone")}
+        srv = self.serve()
+        with self.flaky():
+            code, _, body = self.get(srv, "/data")
+        self.assertEqual(code, 200)
+        self.assertIn("archive", json.loads(body)["fresh"]["unwatched"])
+
+    def test_warm_board_survives_and_the_folder_comes_back(self):
+        hub = self.live.Hub()
+        v, good = hub.get()
+        self.assertEqual(hub.stamp()["unwatched"], "")
+        self.broken = {"queue": FileNotFoundError(2, "gone")}
+        with self.flaky(), mock.patch.object(self.live, "collect", side_effect=RuntimeError("mid-race")):
+            self.assertEqual(hub.get(), (v, good))  # the last good board, not a raise
+            self.assertIn("queue", hub.stamp()["unwatched"])
+        with self.flaky():  # the other watches still see a change, and the build lands
+            fp = hub.fp
+            w(self.review, "runner.log", "changed\n")
+            hub.get()
+            self.assertNotEqual(hub.fp, fp)
+            self.assertIn("queue", hub.stamp()["unwatched"])
+        built = hub.built
+        hub.get()  # listed again: counted as a change, rebuilt, and the stamp clears
+        self.assertEqual(hub.built, built + 1)
+        self.assertEqual(hub.stamp()["unwatched"], "")
+
+    def test_a_denied_glob_and_a_vanished_subfolder(self):
+        day = str(self.now.date())
+        w(self.review, f"archive/{day}/t.md", "x")
+        self.broken = {"state.json": PermissionError(13, "denied"), day: FileNotFoundError(2, "gone")}
+        miss = []
+        with self.flaky():
+            fp = self.live.fingerprint(miss)
+        self.assertEqual(miss, ["state.json", f"archive/{day}"])
+        self.assertIn(str(self.review / "runner.log"), [s[0] for s in fp])  # the unaffected watches
+
+    def test_more_than_the_cap_are_counted(self):
+        f = self.FRESH
+        cap = f["unwatched_max"]
+        names = [f"f{i}" for i in range(cap + 2)]
+        what = f["unwatched_more"].format(what=f["unwatched_join"].join(names[:cap]), n=2)
+        self.assertEqual(self.live.unwatched_text(names), f["words"]["unwatched"].format(what=what))
+        self.assertEqual(self.live.unwatched_text([]), "")
+
+    def test_a_fingerprint_that_raises_keeps_the_board(self):
+        hub = self.live.Hub()
+        v, good = hub.get()
+        with mock.patch.object(self.live, "fingerprint", side_effect=RuntimeError("bug")):
+            self.assertEqual(hub.get(), (v, good))
+        with mock.patch.object(self.live, "fingerprint", side_effect=RuntimeError("bug")):
+            v2, d = self.live.Hub().get()  # cold: built anyway
+        self.assertIn("board", d)
+
+    def test_the_settings_are_config_with_defaults(self):
+        defaults = json.loads((Path(board.__file__).parent / "config_defaults.json").read_text(encoding="utf-8"))
+        df = defaults["live"]["fresh"]
+        for k in ("unwatched_max", "unwatched_join", "unwatched_more"):
+            self.assertEqual(self.FRESH[k], df[k])
+        self.assertEqual(self.FRESH["words"]["unwatched"], df["words"]["unwatched"])
+        js = (Path(board.__file__).parent / SHIPPED_LIVE["page_dir"] / "app.js").read_text(encoding="utf-8")
+        self.assertIn("f.unwatched", js)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

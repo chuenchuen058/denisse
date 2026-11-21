@@ -329,10 +329,15 @@
       "amber_in_game_mode": false,
       "time_format": "%H:%M",
       "stamp_chars": 12,
+      "_unwatched": "A watched .review folder the last poll could not list (gone, access denied): the stamp names up to unwatched_max of them and turns amber, until a poll lists them again.",
+      "unwatched_max": 3,
+      "unwatched_join": ", ",
+      "unwatched_more": "{what} and {n} more",
       "page": ["retry_ms", "retry_grow", "retry_max_ms", "silent_s", "reload_on_new_page", "amber_after_s", "amber_in_game_mode", "words"],
       "words": {
         "updated": "last updated {time}",
-        "old": "last updated {time} · {min} min ago"
+        "old": "last updated {time} · {min} min ago",
+        "unwatched": " · not watching {what}"
       }
     },
     "page_dir": "live_page",

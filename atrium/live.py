@@ -388,10 +388,36 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
 
 
 # -- noticing a change -----------------------------------------------------------
-def fingerprint() -> tuple:
-    """Size and mtime of every watched file (a folder: its entries and theirs). Stat only."""
+def _rel(p: Path, root: Path) -> str:
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def unwatched_text(names: list) -> str:
+    """The stamp's tail for folders the last poll could not list: '' when there are none.
+    The words, the separator and how many are named are config ("live" -> "fresh")."""
+    if not names:
+        return ""
+    f = _fresh()
+    cap = max(1, int(f["unwatched_max"]))
+    what = f["unwatched_join"].join(names[:cap])
+    if len(names) > cap:
+        what = f["unwatched_more"].format(what=what, n=len(names) - cap)
+    return f["words"]["unwatched"].format(what=what)
+
+
+def fingerprint(unwatched: list | None = None) -> tuple:
+    """Size and mtime of every watched file (a folder: its entries and theirs). Stat only.
+    A folder that cannot be listed (gone between the glob and the listing, access denied, now a
+    file) costs only its own entries: it is counted as unavailable, so its coming back is a change
+    and the next poll lists it again, and its name (relative to .review, or the glob) goes on
+    unwatched when one is given (Hub.stamp shows it). Before 21 Nov 2026 the listing raised out
+    of Hub.get, and /data answered 503 with a good board cached."""
     w = _c()["watch"]
     seen = []
+    r = _review()
 
     def stat(p: Path):
         try:
@@ -400,15 +426,24 @@ def fingerprint() -> tuple:
         except OSError:
             pass
 
-    r = _review()
+    def listing(p: Path, name) -> list:
+        try:
+            return sorted(p.iterdir() if name is None else r.glob(name))
+        except OSError as exc:
+            what = name if name is not None else _rel(p, r)
+            seen.append((str(p) if name is None else name, "unavailable", type(exc).__name__))
+            if unwatched is not None and what not in unwatched:
+                unwatched.append(what)
+            return []
+
     for pat in w["review"]:
-        for p in sorted(r.glob(pat)):
+        for p in listing(r, pat):
             stat(p)
             if p.is_dir():
-                for q in sorted(p.iterdir()):
+                for q in listing(p, None):
                     stat(q)
                     if q.is_dir():
-                        for x in sorted(q.iterdir()):
+                        for x in listing(q, None):
                             stat(x)
     for rel in w["vault"]:
         stat(context.VAULT / rel)
@@ -439,16 +474,19 @@ class Hub:
         self.day = None  # the date self.data was built on
         self.boot = uuid.uuid4().hex  # this server's run: a page that sees another one starts afresh
         self.built_at = None  # the wall clock of the last build that worked (self.at: the same, monotonic)
+        self.unwatched = []  # watched folders the last poll could not list (fingerprint)
 
     def stamp(self) -> dict:
         """What the page's 'last updated' line needs: this run, the page files' stamp, when the data
         was last built (as text) and how many seconds ago. A build that keeps failing, or game mode,
-        leaves the time where it was: that is the point of showing it."""
+        leaves the time where it was: that is the point of showing it. unwatched: the line's tail
+        naming folders the last poll could not list ('' when every watch was read)."""
         f = _fresh()
         at = self.built_at
         return {"boot": self.boot, "page": page_stamp(),
                 "built": at.strftime(f["time_format"]) if at else "",
-                "age_s": max(0, round(time.monotonic() - self.at)) if at else None}
+                "age_s": max(0, round(time.monotonic() - self.at)) if at else None,
+                "unwatched": _safe(unwatched_text, "", list(self.unwatched))}
 
     def get(self) -> tuple[int, dict]:
         """(version, data). A build that fails keeps the last good copy (tried again next poll);
@@ -461,7 +499,12 @@ class Hub:
             today = dt.date.today()
             if not (gm.get("on") and self.data is not None and self.day == today):
                 # a token scan or a worktree re-read that landed in the background: rebuild
-                fp = (fingerprint(), usage_ledger.generation(), cursors.generation())
+                miss = []
+                try:  # a watch that cannot be read costs the change check, never the cached board
+                    fp = (fingerprint(miss), usage_ledger.generation(), cursors.generation())
+                except Exception:  # noqa: BLE001 -- unknown: rebuild on the clock, as if unchanged
+                    fp = self.fp
+                self.unwatched = miss
                 if (self.data is None or fp != self.fp or self.day != today
                         or time.monotonic() - self.at >= _c()["refresh_s"]):
                     try:

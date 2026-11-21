@@ -217,8 +217,10 @@ function stamp() {
   if (!f.built) { el.textContent = ""; el.classList.remove("warn"); return; }
   const age = (f.age_s || 0) + (Date.now() - got) / 1000;
   const old = age > f.amber_after_s && (f.amber_in_game_mode || !(D.gamemode && D.gamemode.on));
-  el.textContent = D.board.clock.join + fill(old ? f.words.old : f.words.updated, {time: f.built, min: Math.floor(age / 60)});
+  el.textContent = D.board.clock.join + fill(old ? f.words.old : f.words.updated, {time: f.built, min: Math.floor(age / 60)})
+    + (f.unwatched || "");  // folders the server could not list on its last poll (live.fingerprint)
   el.classList.toggle("warn", old);
+  if (f.unwatched) el.classList.add("warn");
 }
 
 // -- what answers the reader -------------------------------------------------------------
