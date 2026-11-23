@@ -26,7 +26,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import board, conf, context, cursors, loop, snapshot, usage_ledger
+from . import backend, board, conf, context, cursors, loop, snapshot, usage_ledger
 
 HERE = Path(__file__).resolve().parent
 
@@ -394,7 +394,8 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
     return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None),
-                     loop=_safe(loop.page_cfg, None), fresh=fresh, **_clock()))
+                     loop=_safe(loop.page_cfg, None), backend=_safe(backend.page_cfg, None),
+                     fresh=fresh, **_clock()))
 
 
 # -- noticing a change -----------------------------------------------------------
@@ -485,18 +486,22 @@ class Hub:
         self.boot = uuid.uuid4().hex  # this server's run: a page that sees another one starts afresh
         self.built_at = None  # the wall clock of the last build that worked (self.at: the same, monotonic)
         self.unwatched = []  # watched folders the last poll could not list (fingerprint)
+        # the Python this run imported, to tell when the disk has newer (atrium/backend.py)
+        self.code = _safe(backend.Identity, None, _safe(page_stamp, ""))
 
     def stamp(self) -> dict:
         """What the page's 'last updated' line needs: this run, the page files' stamp, when the data
         was last built (as text) and how many seconds ago. A build that keeps failing, or game mode,
         leaves the time where it was: that is the point of showing it. unwatched: the line's tail
-        naming folders the last poll could not list ('' when every watch was read)."""
+        naming folders the last poll could not list ('' when every watch was read). code: whether
+        the hub's own Python changed on disk since this run imported it (backend.view)."""
         f = _fresh()
         at = self.built_at
         return {"boot": self.boot, "page": page_stamp(),
                 "built": at.strftime(f["time_format"]) if at else "",
                 "age_s": max(0, round(time.monotonic() - self.at)) if at else None,
-                "unwatched": _safe(unwatched_text, "", list(self.unwatched))}
+                "unwatched": _safe(unwatched_text, "", list(self.unwatched)),
+                "code": _safe(backend.view, {"stale": False}, self.code) if self.code else {"stale": False}}
 
     def get(self) -> tuple[int, dict]:
         """(version, data). A build that fails keeps the last good copy (tried again next poll);
@@ -597,7 +602,10 @@ class Handler(BaseHTTPRequestHandler):
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
         lb = _safe(loop.buttons, None)
-        if rc and path == rc["http_path"]:
+        hb = (_safe(backend.cfg, {}).get("restart") or {})
+        if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
+            act = lambda body: backend.request(body, self.server, self.server.inflight - 1)  # noqa: E731
+        elif rc and path == rc["http_path"]:
             act = run_claude.launch  # also checks the page's per-run token
         elif lb and path == lb["http_path"]:
             act = loop.act  # the token too; starts the config's command or writes a STOP file
@@ -617,6 +625,8 @@ class Handler(BaseHTTPRequestHandler):
         if (host not in c["loopback"] or (origin and origin != own)
                 or not (self.headers.get("Content-Type") or "").startswith("application/json")):
             return self._send(403, b"forbidden", "text/plain; charset=utf-8")
+        with self.server.counting:  # writes in flight: a restart waits for the others
+            self.server.inflight += 1
         try:
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
@@ -627,6 +637,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, str(e).encode("utf-8"), "text/plain; charset=utf-8")
         except Exception as e:  # noqa: BLE001 -- a switch that failed half way says why, not a dropped socket
             return self._send(500, f"{type(e).__name__}: {e}".encode("utf-8"), "text/plain; charset=utf-8")
+        finally:
+            with self.server.counting:
+                self.server.inflight -= 1
         self._send(200, wire(out).encode("utf-8"), "application/json; charset=utf-8")
 
     def _events(self):
@@ -682,6 +695,8 @@ class LiveServer(ThreadingHTTPServer):
 
     def __init__(self, *a, **k):
         self.stopping = threading.Event()
+        self.relaunch = None  # set by a Restart hub press: the command line to start once closed
+        self.inflight, self.counting = 0, threading.Lock()  # POSTs being handled
         super().__init__(*a, **k)
 
     def server_close(self):
@@ -724,6 +739,18 @@ def url(port: int | None = None) -> str:
     return f"http://{c['host']}:{c['port'] if port is None else port}/"
 
 
+def run(srv: "LiveServer", popen=None) -> bool:
+    """Serve until stopped, close (every stream ends, the port is free), then start the hub again
+    when Restart hub asked for it (atrium/backend.py). True: a new hub was started."""
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return backend.relaunch(srv, **({"popen": popen} if popen else {}))
+
+
 def serve(port: int | None = None, open_browser: bool = False, browser: str | None = None) -> int:
     srv = make_server(port=port)
     # a page build waits on neither the catch-up through the session logs nor git in the worktrees
@@ -740,10 +767,10 @@ def serve(port: int | None = None, open_browser: bool = False, browser: str | No
             webbrowser.get("atrium-browser").open(where)
         else:
             webbrowser.open(where)
-    try:
-        srv.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        srv.server_close()
-    return 0
+    while True:
+        try:
+            run(srv)
+            return 0
+        except OSError as exc:  # the new hub could not be started: this one serves on, and says so
+            print(f"restart failed: {exc}", file=sys.stderr, flush=True)
+            srv = make_server(host=srv.server_address[0], port=srv.server_address[1])

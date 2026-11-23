@@ -247,7 +247,7 @@ function draw() {
   guard(cards);
   guard(dress, typing);
   guard(refocus, was);  // after dress: a redrawn row is focusable again only once dress has said so
-  for (const step of [favicon, clock, timers, place, stamp]) guard(step);
+  for (const step of [favicon, clock, timers, place, stamp, outdated]) guard(step);
   guard(live, online);
 }
 
@@ -263,6 +263,41 @@ function stamp() {
   el.classList.toggle("warn", old);
   if (f.unwatched) el.classList.add("warn");
 }
+
+// -- the hub's own code changed on disk since this server started (atrium/backend.py) ----------
+// A line under the header says so, with a button that restarts it. While it shows, this tab keeps the page
+// files it runs (see take): new app.js against the old server's /data is what went wrong.
+let loaded = null, restarting = false, hubSaid = "";  // the page files this tab runs; a Restart pressed
+function outdated() {
+  const el = $("backend"), f = D && D.fresh, c = f && f.code, r = D && D.backend;
+  if (!el) return;
+  const on = !!(c && c.stale);
+  if (el.hidden === on) el.hidden = !on;
+  if (!on) return;
+  let text = el.querySelector("[data-text]"), b = el.querySelector("button"), said = el.querySelector("[data-said]");
+  if (!text) { text = document.createElement("span"); text.dataset.text = ""; el.append(text); }
+  const words = loaded && c.page && loaded !== c.page ? c.newer : c.text;
+  if (text.textContent !== words) text.textContent = words;
+  if (r && !b) {
+    b = document.createElement("button");
+    b.type = "button"; b.className = "theme"; b.dataset.hubRestart = "";
+    el.append(b);
+  } else if (!r && b) { b.remove(); b = null; }
+  if (b) { if (b.textContent !== r.words.button) b.textContent = r.words.button; b.disabled = restarting; }
+  if (!said) { said = document.createElement("span"); said.dataset.said = ""; el.append(said); }
+  if (said.textContent !== hubSaid) said.textContent = hubSaid;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-hub-restart]"), r = D && D.backend;
+  if (!b || !r || restarting || !confirm(r.words.confirm)) return;
+  restarting = true; hubSaid = r.words.restarting; outdated();
+  fetch(r.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: r.token})})
+    .then(res => res.ok ? res.json() : res.text().then(t => { throw new Error(t || res.status); }))
+    .then(j => { hubSaid = j.said; if (!j.ok) restarting = false; })  // ok: the stream drops and comes back by itself
+    .catch(err => { hubSaid = fill(r.words.failed, {why: err.message}); restarting = false; })
+    .finally(() => guard(outdated));
+});
 
 // -- the width: which of the config's widths the window is at or under -----------------------
 // <html data-width> holds every name of "compact" -> "widths" (CSS px) the window fits in; the
@@ -522,12 +557,17 @@ function live(on) {
 }
 
 // A full copy of the data. Another server run (it restarted) counts as new even when its version
-// number happens to match; page files that changed under this tab mean it reloads itself.
+// number happens to match; page files other than the ones this tab runs mean it reloads itself,
+// but not while the server's own code is stale: its /data is the old version's, and so is this
+// tab's app.js, which is the pair that works (atrium/backend.py). The restarted hub reloads it.
 function take(d) {
   const first = !D, was = D && D.fresh, f = d.fresh;
-  if (was && f && !ONCE && f.reload_on_new_page && f.page !== was.page) return location.reload();
+  if (f && loaded === null) loaded = f.page;
+  const stale = !!(f && f.code && f.code.stale);
+  if (f && !ONCE && f.reload_on_new_page && f.page !== loaded && !stale) return location.reload();
+  if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; got = Date.now(); guard(stamp); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }
   still = false;
   live(true);
   if (first) tick();
@@ -542,6 +582,7 @@ function beat(s) {
   Object.assign(f, s);
   got = Date.now();
   stamp();
+  guard(outdated);  // the hub's code went stale between updates: the beat says so
   live(true);
 }
 function fetchData() {

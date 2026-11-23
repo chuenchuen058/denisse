@@ -265,6 +265,36 @@
         "unwatched": " · not watching {what}"
       }
     },
+    "backend": {
+      "roots": ["atrium", "orchestra"],
+      "skip": ["test_*.py"],
+      "check_s": 5,
+      "files_max": 3,
+      "files_join": ", ",
+      "files_more": "{what} and {n} more",
+      "time_format": "%H:%M",
+      "restart": {
+        "on": true,
+        "http_path": "/hub/restart",
+        "delay_s": 0.5,
+        "drop_args": ["--open"],
+        "creationflags": ["CREATE_NEW_PROCESS_GROUP"],
+        "page_words": ["button", "confirm", "restarting", "failed"]
+      },
+      "words": {
+        "stale": "The hub's code changed at {changed} ({files}); it is still running what it loaded at {started}. Restart the hub to load it.",
+        "stale_newer_page": "The hub's code changed at {changed} ({files}) and this page is newer than the hub running it, so parts may be missing. Restart the hub to load it.",
+        "when_unknown": "an unknown time",
+        "button": "Restart hub",
+        "confirm": "Restart the Atrium hub? Only this page's server restarts: coding loops, Orchestra and game mode keep running, and the page reconnects by itself.",
+        "restarting": "Restarting the hub…",
+        "failed": "Could not restart the hub: {why}",
+        "busy": "Not now: a loop Start or Stop, or another button, is still being handled. Try again in a moment.",
+        "already": "The hub is already restarting.",
+        "no_command": "Can't tell how this hub was started, so it can't restart itself. Restart it by hand.",
+        "off": "Restart hub is off in atrium/config.json"
+      }
+    },
     "_look": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
     "look": {
       "vars": {

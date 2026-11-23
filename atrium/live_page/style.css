@@ -33,6 +33,8 @@ button.theme.gm.on{background:var(--gm);color:var(--gm-text);border-color:var(--
 button.theme.gm:disabled{opacity:.6;cursor:progress}
 .top:has(.gm-line){flex-wrap:wrap}
 .top .gm-line{flex-basis:100%;order:3;font-size:var(--fs-sm);font-weight:var(--fw-mid);color:var(--sub)}
+.backend:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);margin:0 0 var(--sp-4);font-size:var(--fs-sm);font-weight:var(--fw-mid);color:var(--warn-text,var(--warn))}
+.backend [data-said]:empty{display:none}.backend [data-said]{color:var(--sub);font-weight:var(--fw)}
 /* cards: one padding, one gap, one corner */
 .grid,.rings{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--sp-4)}
 .rings{margin-bottom:var(--sp-4)}

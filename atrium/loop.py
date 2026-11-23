@@ -399,6 +399,16 @@ def _exited(rec: dict) -> bool:
         return False
 
 
+def controls_busy() -> bool:
+    """A Start or Stop being handled now, or a Start this hub launched whose loop has not shown
+    yet (within buttons.pending_s): what a hub restart would forget (atrium/backend.py waits)."""
+    b = cfg().get("buttons") or {}
+    with _BUTTON_LOCK:
+        if any(lock.locked() for lock in _LOCKS.values()):
+            return True
+        return any(not _exited(r) and time.time() - r["t"] <= b.get("pending_s", 0) for r in _PENDING.values())
+
+
 def pending(p: dict, c: dict, seen: dict | None = None) -> dict | None:
     """The Start launched for this project's repo whose loop has not shown yet, or None. It is
     settled (and forgotten) once the process list shows the loop (seen: liveness()'s answer),

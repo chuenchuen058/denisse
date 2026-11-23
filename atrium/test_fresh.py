@@ -123,7 +123,7 @@ class StreamTest(Base):
         at = lines.index("event: stamp\n")
         self.assertEqual(lines[at - 1], ": keepalive\n")
         beat = json.loads(lines[at + 1][len("data: "):])
-        self.assertEqual(sorted(beat), ["age_s", "boot", "built", "day", "now_h", "page", "unwatched"])
+        self.assertEqual(sorted(beat), ["age_s", "boot", "built", "code", "day", "now_h", "page", "unwatched"])
         self.assertEqual(beat["built"], self.now.strftime(FRESH["time_format"]))
         self.assertEqual(beat["day"], self.now.date().isoformat())
         first = json.loads(next(l for l in lines if l.startswith("data: "))[len("data: "):])
@@ -179,7 +179,7 @@ class PageTest(Base):
     def test_the_page_reconnects_by_itself(self):
         for needle in ("function again()", "f.retry_grow", "f.retry_ms", "f.retry_max_ms", "f.silent_s",
                        "mine.onerror = () => { if (es === mine) again(); }", 'addEventListener("stamp"',
-                       "f.boot !== was.boot", "f.reload_on_new_page && f.page !== was.page", "location.reload()",
+                       "f.boot !== was.boot", "f.reload_on_new_page && f.page !== loaded", "location.reload()",
                        'addEventListener("online"'):
             self.assertIn(needle, self.js, needle)
 
