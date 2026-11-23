@@ -37,7 +37,19 @@ def page_cfg() -> dict:
             "path": i["drawer"]["path"], "words": {k: i["drawer"]["words"][k] for k in i["drawer"]["page_words"]},
             "filter": {**{k: i["filter"][k] for k in ("storage_key", "default", "rows")},
                        "skip": i["filter"].get("skip", ""), "words": i["filter"].get("words") or {}},
-            "count": i["count"], "tips": i["tips"], "keys": i["keys"]}
+            "count": i["count"], "tips": i["tips"], "keys": i["keys"],
+            "keyboard": {k: v for k, v in (i.get("keyboard") or {}).items() if k != "button"}}
+
+
+def help_button() -> str:
+    """The header's Keys button: opens the keyboard help in the drawer (app.js). None in a
+    config without interactive.keyboard.button."""
+    i = _i()
+    b, key = (i.get("keyboard") or {}).get("button"), i["keys"].get("help", "")
+    if not b:
+        return ""
+    return (f'<button class="theme" id="keyhelp" type="button" title="{e(b.get("title", ""))}"'
+            + (f' aria-keyshortcuts="{e(key)}"' if key else "") + f'>{e(b["label"])}</button>')
 
 
 # -- a lane card, opened ------------------------------------------------------------

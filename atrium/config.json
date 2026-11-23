@@ -1164,7 +1164,30 @@
           {"selector": "[data-key=\"tokens\"] .cells > div:nth-child(3)", "text": "The same count since the first of this month."},
           {"selector": "[data-key=\"tokens\"] .cells > div:nth-child(4)", "text": "The same count since the all-time start date; the records may begin later."}
         ],
-        "keys": {"theme": "t", "filter": "/", "close": "Escape"}
+        "keys": {"theme": "t", "filter": "/", "close": "Escape", "help": "?"},
+        "_keyboard": "Keyboard-only use (Codex review, 20 Nov 2026; ROADMAP 'Complete keyboard navigation'). rows: what Tab reaches and an activate key opens like a click, on top of the cards and rows that open in place (expand): a task row opens its drawer, a hot.md bullet asks first then runs, as with the mouse. native: elements that are focusable and pressable by themselves (left as they are). editable: where typing goes, so no page shortcut fires there (Escape in the filter still clears it). activate: the KeyboardEvent.key values that press a focused row or card. cycle: the key that moves focus (kept inside the open drawer). focusable: what Tab cycles through inside the drawer while it is open (the rest of the page is inert then, and focus goes back where it was on close). scopes: the parts of the page a live update redraws; the focused element in one is found again after the redraw by the ids it carries (the first attributes it has of ids, with their values), else by its place, and focused again. button: the header's Keys button (also keys.help) that opens help in the drawer: rows, each one key of keys by name (gamemode = game mode's own key, activate = the activate keys) or literal keys, and what it does. key_names: how a key is written on its keycap. words: the drawer's accessible names, the help's heading, the joiner between keys.",
+        "keyboard": {
+          "rows": "[data-task], li[data-run]",
+          "native": "a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable=\"false\"])",
+          "editable": "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])",
+          "activate": ["Enter", " "],
+          "cycle": "Tab",
+          "focusable": "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex=\"-1\"])",
+          "scopes": "#grid > [data-key], #top, #legend",
+          "ids": ["id", "data-task", "data-open", "data-seg", "data-loop-act", "data-loop-key", "data-suggest", "data-id", "data-run-task", "data-text", "data-fold", "data-today", "data-key"],
+          "button": {"label": "Keys", "title": "Keyboard shortcuts"},
+          "key_names": {" ": "Space", "Escape": "Esc", "Enter": "Enter", "Tab": "Tab", "Shift+Tab": "Shift+Tab"},
+          "words": {"title": "Keyboard shortcuts", "drawer": "Task details", "or": " / "},
+          "help": [
+            {"keys": ["Tab", "Shift+Tab"], "text": "Move to the next or previous row, card or button"},
+            {"key": "activate", "text": "Open the focused task row or card; a bullet asks before it runs"},
+            {"key": "close", "text": "Close the drawer; in the filter, clear it"},
+            {"key": "filter", "text": "Jump to the filter"},
+            {"key": "theme", "text": "Switch the theme"},
+            {"key": "gamemode", "text": "Turn game mode on or off"},
+            {"key": "help", "text": "Show these keys"}
+          ]
+        }
       },
       "words": {
         "verdict_ok": "Agents OK",

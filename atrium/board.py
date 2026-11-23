@@ -371,7 +371,8 @@ def _header(x: dict, runs: list[dict]) -> tuple[dict, str]:
             f'<h1 data-section="title">{e(b["title"])}</h1></div>'
             f'<div class="right"><div class="pill" data-section="pill"><span class="dot {level}" id="dot"></span>'
             f'<span>{e(pill)}</span><span id="state"></span></div>'
-            f'<button class="theme" id="theme" type="button">{e(lw["theme"])}</button></div>')
+            f'<button class="theme" id="theme" type="button">{e(lw["theme"])}</button>'
+            f'{interact.help_button()}</div>')
     return {"level": level, "text": text, "pill": pill}, head
 
 

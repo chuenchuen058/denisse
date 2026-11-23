@@ -186,9 +186,46 @@ function cards() {
   for (const el of fresh) guard(grow, el, []);  // a card new to the page: its bars fill once, from empty
 }
 
+// -- focus that outlives a redraw ----------------------------------------------------------
+// A live update replaces a card's (or the header's) HTML, and the focused element with it. Before
+// the redraw: which of the config's scopes holds it, the config's ids it carries, and its place
+// in that scope; after: the element with the same ids (none found = it is gone), or without ids
+// the one in the same place, is focused again. Also how the drawer finds its way back on close.
+const KB = () => (D && D.board.ix.keyboard) || {};
+function spot(a) {
+  const kb = KB();
+  if (!a || a === document.body || !a.closest || !kb.scopes) return {el: a};
+  const scope = a.closest(kb.scopes);
+  if (!scope) return {el: a};
+  const ids = {}, path = [];
+  for (const n of kb.ids || []) if (a.hasAttribute(n)) ids[n] = a.getAttribute(n);
+  for (let n = a; n !== scope; n = n.parentElement) path.unshift([...n.parentElement.children].indexOf(n));
+  return {el: a, scope, ids, path, tag: a.tagName};
+}
+function found(s) {
+  if (!s || !s.el) return null;
+  if (s.el.isConnected) return s.el;
+  if (!s.scope || !s.scope.isConnected) return null;
+  const names = Object.keys(s.ids);
+  if (names.length) {
+    for (const el of s.scope.getElementsByTagName(s.tag)) if (names.every(n => el.getAttribute(n) === s.ids[n])) return el;
+    return null;
+  }
+  let n = s.scope;
+  for (const i of s.path) n = n && n.children[i];
+  return n && n.tagName === s.tag ? n : null;
+}
+function refocus(s) {
+  const a = document.activeElement;
+  if (!s || !s.scope || (a && a !== document.body && a.isConnected)) return;  // focus is still somewhere: leave it
+  const el = found(s);
+  if (el) el.focus({preventScroll: true});
+}
+
 function draw() {
   if (!D) return;
   const b = D.board, k = b.cursor_cfg;
+  const was = spot(document.activeElement);
   const q = document.activeElement && document.activeElement.id === "q" ? document.activeElement : null;
   const typing = q && [q.selectionStart, q.selectionEnd];  // where the caret was: an update does not move it
   document.title = b.title;
@@ -203,12 +240,13 @@ function draw() {
     for (const [name, v] of Object.entries((b.look && b.look.vars) || {})) root.style.setProperty(`--${name}`, v);
     for (const [name, v] of Object.entries((b.compact && b.compact.vars) || {})) root.style.setProperty(`--cx-${name}`, v);
   });
-  guard(() => { $("top").innerHTML = b.header; });
+  guard(() => { const t = $("top"); if (t.shownHtml !== b.header) { t.innerHTML = b.header; t.shownHtml = b.header; } });
   guard(rings, b.rings);
   guard(() => { const l = $("legend"); if (l && l.shownHtml !== b.legend) { l.innerHTML = b.legend || ""; l.shownHtml = b.legend; } });
   guard(() => { $("foot").textContent = D.words.foot; });
   guard(cards);
   guard(dress, typing);
+  guard(refocus, was);  // after dress: a redrawn row is focusable again only once dress has said so
   for (const step of [favicon, clock, timers, place, stamp]) guard(step);
   guard(live, online);
 }
@@ -278,6 +316,14 @@ function dress(typing) {
     el.tabIndex = 0;
     el.setAttribute("role", "button");
     el.setAttribute("aria-expanded", on);
+  }
+  // rows that answer a click (a task row opens its drawer, a hot.md bullet runs) answer Tab and
+  // the activate keys too; a link or a button among them already does
+  const kb = ix.keyboard || {};
+  if (kb.rows) for (const el of document.querySelectorAll(kb.rows)) {
+    if ((kb.native && el.matches(kb.native)) || (el.dataset.run !== undefined && !D.run)) continue;
+    el.tabIndex = 0;
+    if (!el.hasAttribute("role")) el.setAttribute("role", "button");
   }
   for (const t of ix.tips) for (const el of document.querySelectorAll(t.selector)) el.dataset.tip = t.text;
   if (seg === null) { try { seg = localStorage.getItem(ix.filter.storage_key); } catch (e) {} seg = seg || ix.filter.default; }
@@ -351,23 +397,68 @@ function segments(bar, f, glide) {
 // run button), and taken for a group it lost its text filtering and was hidden by its own segment.
 const treeGroups = card => card.querySelectorAll("ul[data-group]");
 // The drawer: one task's run, report and reviewer, read on demand from the page's own server.
+// While it is open it is a dialog: the rest of the page is inert (the veil stays clickable), Tab
+// goes round inside it (trap), and closing puts focus back where it was, or on the same row redrawn.
+const HELP = Symbol("help");  // what the drawer holds while it shows the keyboard help, not a task
+function closer() {
+  const x = document.createElement("button");
+  x.type = "button"; x.className = "x"; x.dataset.close = ""; x.textContent = D.board.ix.words.close;
+  return x;
+}
+function drawer(what, label, kids) {
+  const d = $("drawer");
+  if (!d.classList.contains("on")) back = spot(document.activeElement);
+  shown = what;
+  d.replaceChildren(...kids);
+  d.classList.add("on"); $("scrim").classList.add("on");
+  d.setAttribute("aria-hidden", "false");
+  d.setAttribute("role", "dialog");
+  d.setAttribute("aria-modal", "true");
+  if (label) d.setAttribute("aria-label", label); else d.removeAttribute("aria-label");
+  for (const el of document.body.children) if (el !== d && el.id !== "scrim") el.inert = true;
+  kids[0].focus();
+}
+function trap(e) {
+  const d = $("drawer"), sel = KB().focusable;
+  const all = sel ? [...d.querySelectorAll(sel)].filter(el => el.getClientRects().length) : [];
+  if (!all.length) return e.preventDefault();
+  const i = all.indexOf(document.activeElement);
+  if (e.shiftKey ? i <= 0 : (i < 0 || i === all.length - 1)) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0].focus(); }
+}
+// The keyboard help: every key the config's help lists, as keycaps, and what it does.
+function help() {
+  const kb = KB(), keys = D.board.ix.keys, names = kb.key_names || {}, w = kb.words || {};
+  const h = document.createElement("h2"), dl = document.createElement("dl");
+  h.textContent = w.title || "";
+  for (const row of kb.help || []) {
+    const ks = row.keys || (row.key === "activate" ? kb.activate || []
+             : row.key === "gamemode" ? (D.gamemode && D.gamemode.key ? [D.gamemode.key] : [])
+             : keys[row.key] ? [keys[row.key]] : []);
+    if (!ks.length) continue;
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    ks.forEach((k, i) => {
+      if (i) dt.append(w.or || "");
+      const c = document.createElement("kbd");
+      c.textContent = names[k] || k;
+      dt.append(c);
+    });
+    dd.textContent = row.text;
+    dl.append(dt, dd);
+  }
+  drawer(HELP, w.title, [closer(), h, dl]);
+}
 function show(id) {
-  const d = $("drawer"), w = D.board.ix.words, x = document.createElement("button"), body = document.createElement("div");
-  if (!d.classList.contains("on")) back = document.activeElement;
-  shown = id;
-  x.type = "button"; x.className = "x"; x.dataset.close = ""; x.textContent = w.close;
+  const w = D.board.ix.words, kids = [closer()], body = document.createElement("div");
   body.className = "body none"; body.textContent = w.loading;
-  d.replaceChildren(x, body);
   const leaf = document.querySelector(`li[data-task="${CSS.escape(id)}"]`);
   if (D.run && leaf) {  // run this task as a prompt (atrium/run_claude.py)
     const r = document.createElement("button");
     r.type = "button"; r.className = "run"; r.textContent = D.run.words.button;
     r.dataset.runTask = id; r.dataset.status = leaf.dataset.status || "";
-    d.insertBefore(r, body);
+    kids.push(r);
   }
-  d.classList.add("on"); $("scrim").classList.add("on");
-  d.setAttribute("aria-hidden", "false");
-  x.focus();
+  kids.push(body);
+  drawer(id, (KB().words || {}).drawer, kids);
   fetch(D.board.ix.path.replace(/^\//, "") + "?id=" + encodeURIComponent(id)).then(r => r.json())
     .then(j => { if (shown === id) { body.className = "body"; body.innerHTML = j.html; } })
     .catch(() => { if (shown === id) body.textContent = w.failed; });
@@ -388,7 +479,10 @@ function shut() {
   shown = null;
   $("drawer").classList.remove("on"); $("scrim").classList.remove("on");
   $("drawer").setAttribute("aria-hidden", "true");
-  if (back && back.isConnected) back.focus();
+  for (const el of document.body.children) el.inert = false;
+  const to = found(back);
+  back = null;
+  if (to) to.focus();
 }
 function nextTheme() {
   const cycle = D.board.theme_cycle || Object.keys(D.board.theme);
@@ -504,11 +598,13 @@ function tick() {
   setTimeout(tick, D.board.clock.tick_ms);
 }
 // The board is redrawn with every update, so every click is caught here: the theme button, the
-// drawer's close and the veil behind it, a filter segment, a task row, a card that opens.
-document.addEventListener("click", e => {
-  if (!D) return;
-  const t = e.target, ix = D.board.ix;
+// drawer's close and the veil behind it, a filter segment, a task row, a card that opens. An
+// activate key on a focused row or card comes here too (e = null), confirmations and all.
+document.addEventListener("click", e => { if (D) act(e.target, e); });
+function act(t, e) {
+  const ix = D.board.ix;
   if (t.closest("#theme")) return nextTheme();
+  if (t.closest("#keyhelp")) return help();
   if (t.closest("#gamemode")) return gameMode();
   if (t.closest("[data-close]") || t.id === "scrim") return shut();
   const rb = t.closest("button[data-run-task]");
@@ -522,12 +618,12 @@ document.addEventListener("click", e => {
   }
   const sum = t.closest("details[data-fold] > summary");
   if (sum) {  // a fold: shut and opened only in the compact view, and remembered; elsewhere it stays open
-    if (!compact) { e.preventDefault(); return; }
+    if (!compact) { if (e) e.preventDefault(); return; }
     const d = sum.parentElement;
     if (d.open) opened.delete(foldKey(d)); else opened.add(foldKey(d));
     return keep();
   }
-  if (t.closest("button, a, input, summary") || String(getSelection())) return;  // its own job, or text being selected
+  if (t.closest("button, a, input, summary") || (e && String(getSelection()))) return;  // its own job, or text being selected
   const hot = t.closest("li[data-run]");
   if (hot && D.run) {  // an open hot.md bullet: ask, then run it as a prompt
     if (!confirm(fill(D.run.words.confirm, {text: hot.dataset.text}))) return;
@@ -537,23 +633,32 @@ document.addEventListener("click", e => {
   if (row) return show(row.dataset.task);
   const card = (ix.expand_rows && t.closest(ix.expand_rows)) || t.closest(ix.expand);  // a row that opens, else its card
   if (card) toggle(card);
-});
+}
 document.addEventListener("input", e => { if (D && e.target.id === "q") { query = e.target.value; sift(false); } });
-// Keys (which ones: the config): the theme, game mode, the quick filter, closing the drawer; Enter or
-// Space on a focused card opens it like a click.
+// Keys (which ones: the config): the theme, game mode, the quick filter, the help, closing the
+// drawer; Tab goes round inside the open drawer; an activate key on a focused row or card presses
+// it like a click. Nothing fires while typing in an editable field (Escape still clears the filter).
+const editable = t => { const s = KB().editable; return !!(t && t.closest && (t.isContentEditable || (s && t.closest(s)))); };
+function pressable(t) {
+  const ix = D.board.ix, kb = KB(), sel = [kb.rows, ix.expand, ix.expand_rows].filter(Boolean).join(",");
+  return !!(sel && t && t.matches && t.matches(sel) && !(kb.native && t.matches(kb.native)));
+}
 document.addEventListener("keydown", e => {
-  if (!D || e.ctrlKey || e.metaKey || e.altKey) return;
-  const k = D.board.ix.keys, t = e.target, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+  if (!D) return;
+  const k = D.board.ix.keys, kb = KB(), t = e.target, plain = !(e.ctrlKey || e.metaKey || e.altKey);
+  if (shown !== null && kb.cycle && e.key === kb.cycle && plain) return trap(e);
+  if (!plain) return;
   if (e.key === k.close) {
     if (shown !== null) shut();
     else if (t.id === "q") { query = t.value = ""; t.blur(); sift(false); }
     return;
   }
-  if (typing) return;
+  if (editable(t)) return;
+  if ((kb.activate || []).includes(e.key) && pressable(t)) { e.preventDefault(); return act(t, null); }
   if (e.key === k.theme) nextTheme();
   else if (D.gamemode && e.key === D.gamemode.key) gameMode();
-  else if (e.key === k.filter && $("q")) { e.preventDefault(); $("q").focus(); $("q").select(); }
-  else if ((e.key === "Enter" || e.key === " ") && (t.matches(D.board.ix.expand) || (D.board.ix.expand_rows && t.matches(D.board.ix.expand_rows)))) { e.preventDefault(); toggle(t); }
+  else if (k.help && e.key === k.help) { e.preventDefault(); if (shown === HELP) shut(); else help(); }
+  else if (e.key === k.filter && $("q") && shown === null) { e.preventDefault(); $("q").focus(); $("q").select(); }
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (D) theme(); });
 // The Loop card's Start / Stop (atrium/loop.py): one POST with the page's token; the server starts
