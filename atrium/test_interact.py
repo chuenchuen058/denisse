@@ -204,5 +204,144 @@ class PageAssetsTest(unittest.TestCase):
         self.assertIn('id="scrim"', self.index)
 
 
+class SearchHtmlTest(InteractBase):
+    """The quick filter reaches Projects rows and loop summaries; its words come from the config."""
+
+    def test_the_bar_has_a_place_for_the_count_and_the_page_gets_the_words(self):
+        tr = section(self.page(), "tree")
+        self.assertIn('data-matches role="status"', tr)
+        f = self.live.collect()["board"]["ix"]["filter"]
+        self.assertEqual(f["skip"], IX["filter"]["skip"])
+        self.assertEqual(f["words"], IX["filter"]["words"])
+        for card in ("roadmaps", "loop"):
+            self.assertIn(f'[data-key="{card}"]', f["rows"])
+
+    def test_a_config_without_the_new_keys_still_works(self):
+        def change(c):
+            for k in ("skip", "words"):
+                c["board"]["interactive"]["filter"].pop(k)
+        self.edit(change)
+        f = self.live.collect()["board"]["ix"]["filter"]
+        self.assertEqual((f["skip"], f["words"]), ("", {}))
+
+
+from atrium.test_compact import BrowserBase, LONG, LONG_WORD, tearDownModule as _close_browser  # noqa: E402
+
+WIDE = 1400  # above every compact width: the folds are open, every row can show
+STATE = """() => {
+  const f = D.board.ix.filter, seen = el => el.getClientRects().length > 0;
+  const rows = [...document.querySelectorAll(f.rows)];
+  const n = document.querySelector('[data-matches]'), none = document.querySelector('[data-key=tree] [data-none]');
+  return {projects: [...document.querySelectorAll('[data-key=roadmaps] .proj')].filter(seen).map(r => r.dataset.open),
+          loops: [...document.querySelectorAll('[data-key=loop] .proj')].filter(seen).map(r => r.dataset.loop),
+          tree: rows.filter(r => r.closest('.tree') && seen(r)).length,
+          shown: rows.filter(seen).length, seen: rows.filter(seen).map(r => r.outerHTML.slice(0, 160)), off: rows.filter(r => r.hasAttribute('data-off')).length, all: rows.length,
+          count: n.hidden ? null : n.textContent, none: none.hidden ? null : none.textContent,
+          q: document.getElementById('q').value};
+}"""
+
+
+def tearDownModule():
+    _close_browser()
+
+
+class SearchBrowserTest(BrowserBase):
+    """The real page in the installed Edge: what the quick filter shows, counts and keeps."""
+
+    W = IX["filter"]["words"]
+
+    def go(self):
+        page = self.open(WIDE)
+        self.before = page.evaluate(STATE)
+        return page
+
+    def test_a_project_and_a_loop_are_found_by_name(self):
+        page = self.go()
+        self.assertEqual(self.before["off"], 0)
+        self.assertEqual(sorted(self.before["projects"]), ["roadmap:long", "roadmap:word"])
+        page.fill("#q", LONG_WORD[:12].lower())  # case does not matter
+        s = page.evaluate(STATE)
+        self.assertEqual(s["projects"], ["roadmap:word"])
+        self.assertEqual(s["loops"], ["other"])
+        self.assertEqual(s["tree"], 0)
+        self.assertEqual(s["shown"], 2)
+        self.assertEqual(s["count"], self.W["count"].format(n=2, total=self.before["all"]))
+        self.assertEqual(s["none"], self.W["none"].format(q=LONG_WORD[:12].lower()))  # the tree says it found none
+        page.fill("#q", LONG.split()[-1])  # both of the long-named rows, nothing else
+        s = page.evaluate(STATE)
+        self.assertEqual((s["projects"], s["loops"]), (["roadmap:long"], ["demo"]))
+
+    def test_hidden_parts_of_a_row_are_not_searched(self):
+        page = self.go()
+        page.fill("#q", "Finished item 1")  # only in each project's opened (hidden) done list
+        s = page.evaluate(STATE)
+        self.assertEqual(s["projects"], [])
+        self.assertIsNotNone(s["count"])
+
+    def test_nothing_matches_and_clearing_brings_every_row_back(self):
+        page = self.go()
+        page.fill("#q", "zq-nothing-has-this")
+        s = page.evaluate(STATE)
+        self.assertEqual(s["shown"], 0, s["seen"])
+        self.assertEqual(s["count"], self.W["none"].format(q="zq-nothing-has-this"))
+        self.assertEqual(s["none"], self.W["none"].format(q="zq-nothing-has-this"))
+        page.focus("#q")
+        page.keyboard.press(IX["keys"]["close"])  # Escape empties the box
+        s = page.evaluate(STATE)
+        self.assertEqual((s["q"], s["off"], s["count"], s["none"]), ("", 0, None, None))
+        self.assertEqual(s["shown"], self.before["shown"])
+        page.fill("#q", "zq")
+        page.fill("#q", "")  # emptied by hand: the same
+        self.assertEqual(page.evaluate(STATE)["off"], 0)
+
+    def test_the_segment_and_the_text_together(self):
+        page = self.go()
+        word = page.evaluate("""() => { const r = document.querySelector('.tree [data-group=orchestra] li:not(:has(li))');
+                                         return r.textContent.trim().split(/\\s+/).find(w => w.length > 4); }""")
+        page.fill("#q", word)
+        all_seg = page.evaluate(STATE)
+        self.assertGreater(all_seg["tree"], 0)
+        page.click('[data-seg="you"]')
+        s = page.evaluate(STATE)
+        self.assertEqual(s["tree"], 0)  # its group is not in this segment
+        self.assertEqual(s["none"], self.W["none"].format(q=word))
+        self.assertEqual(s["count"], self.W["count"].format(n=s["shown"], total=s["all"] - self.hidden_by_segment(page))
+                         if s["shown"] else self.W["none"].format(q=word))
+        page.click('[data-seg="orchestra"]')
+        s = page.evaluate(STATE)
+        self.assertGreater(s["tree"], 0)
+        self.assertIsNone(s["none"])
+        page.fill("#q", "")
+        page.click('[data-seg="you"]')  # no text: a segment with groups left says nothing
+        self.assertIsNone(page.evaluate(STATE)["none"])
+        # a hot.md bullet (it carries data-group for Run in Claude) shows in its own segment, and
+        # the text hides it under All (it was once taken for a group and so escaped both)
+        hot = "li[data-run]"
+        self.assertTrue(page.is_visible(hot))
+        page.click('[data-seg="all"]')
+        page.fill("#q", "zq-nothing-has-this")
+        self.assertFalse(page.is_visible(hot))
+
+    @staticmethod
+    def hidden_by_segment(page):
+        return page.evaluate("""() => [...document.querySelectorAll(D.board.ix.filter.rows)]
+          .filter(r => r.parentElement && r.parentElement.closest('[data-off]')).length""")
+
+    def test_an_update_keeps_the_text_the_caret_and_the_filtering(self):
+        page = self.go()
+        page.click("#q")
+        page.keyboard.type(LONG_WORD[:10])
+        page.keyboard.press("ArrowLeft")
+        page.keyboard.press("ArrowLeft")  # the caret in the middle of the text
+        page.evaluate("""() => { for (const c of D.board.cards) if (['tree', 'roadmaps', 'loop'].includes(c.key)) c.html += ' ';
+                                 draw(); }""")
+        s = page.evaluate(STATE)
+        self.assertEqual(s["q"], LONG_WORD[:10])
+        self.assertEqual((s["projects"], s["loops"]), (["roadmap:word"], ["other"]))
+        self.assertEqual(page.evaluate("[document.activeElement.id, document.activeElement.selectionStart]"), ["q", 8])
+        page.keyboard.type("X")  # typing carries on where it was
+        self.assertEqual(page.input_value("#q"), LONG_WORD[:8] + "X" + LONG_WORD[8:10])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

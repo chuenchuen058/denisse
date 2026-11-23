@@ -292,6 +292,7 @@ h3+.proj{border-top:0}
 .seg .slide{position:absolute;inset:var(--sp-1);background:var(--accent,var(--sub));clip-path:inset(0 100% 0 0 round var(--rad-tag));transition:clip-path var(--ix-pill) var(--ease)}
 .seg .slide.still{transition:none}
 .qb{position:relative;display:inline-flex;align-items:center;max-width:100%}
+.qn{margin-left:auto;color:var(--sub);font-size:var(--fs-xs);overflow-wrap:anywhere}
 .q{width:var(--q-w);max-width:100%;min-height:var(--ctl-h);padding:0 var(--sp-8) 0 var(--sp-3);background:var(--hover);border:1px solid var(--card-border,var(--line));border-radius:var(--rad-ctl);color:var(--text);font-size:var(--fs-sm);transition:border-color var(--ix-hover) var(--ease)}
 .q::placeholder{color:var(--sub)}
 .q:hover,.q:focus{border-color:var(--edge,var(--sub))}

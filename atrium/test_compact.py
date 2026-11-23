@@ -133,6 +133,7 @@ def tearDownModule():
         _PW["browser"].close()
     if _PW["pw"] is not None:
         _PW["pw"].stop()
+    _PW["browser"] = _PW["pw"] = None  # another module's browser checks (test_interact) start a fresh one
 
 
 # What a check measures on the page, in one call: the widths, card order, folds, overflow, touch sizes.

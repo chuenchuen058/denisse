@@ -189,7 +189,8 @@ function cards() {
 function draw() {
   if (!D) return;
   const b = D.board, k = b.cursor_cfg;
-  const typing = document.activeElement && document.activeElement.id === "q";
+  const q = document.activeElement && document.activeElement.id === "q" ? document.activeElement : null;
+  const typing = q && [q.selectionStart, q.selectionEnd];  // where the caret was: an update does not move it
   document.title = b.title;
   guard(theme);
   guard(() => {
@@ -281,7 +282,13 @@ function dress(typing) {
   for (const t of ix.tips) for (const el of document.querySelectorAll(t.selector)) el.dataset.tip = t.text;
   if (seg === null) { try { seg = localStorage.getItem(ix.filter.storage_key); } catch (e) {} seg = seg || ix.filter.default; }
   const q = $("q");
-  if (q) { q.value = query; if (typing) q.focus(); }
+  if (q) {
+    if (q.value !== query) q.value = query;
+    if (typing && document.activeElement !== q) {
+      q.focus();
+      try { if (typing[0] !== null) q.setSelectionRange(typing[0], typing[1]); } catch (e) {}
+    }
+  }
   sift(false);
   said();
 }
@@ -295,12 +302,38 @@ function toggle(card) {
   keep();
 }
 // The filter: one highlight slides under the chosen segment (a clip that moves; no width is
-// animated); the other groups and, with text in the quick filter, the rows without it are hidden.
+// animated); the other groups and, with text in the quick filter, the rows without it are hidden:
+// task rows, roadmap rows and loop summaries alike (the config's rows), each read without the
+// parts the config skips. Beside the box: how many rows match, or that none does.
+function rowText(r, skip) {
+  if (!skip || !r.querySelector(skip)) return r.textContent;
+  const copy = r.cloneNode(true);
+  for (const el of copy.querySelectorAll(skip)) el.remove();
+  return copy.textContent;
+}
 function sift(glide) {
-  const bar = document.querySelector("[data-filter]"), f = D.board.ix.filter;
-  const text = query.trim().toLowerCase();
-  for (const r of document.querySelectorAll(f.rows)) r.toggleAttribute("data-off", !!text && !r.textContent.toLowerCase().includes(text));
-  if (!bar) return;
+  const bar = document.querySelector("[data-filter]"), f = D.board.ix.filter, words = f.words || {};
+  const text = query.trim().toLowerCase(), rows = [...document.querySelectorAll(f.rows)];
+  for (const r of rows) r.toggleAttribute("data-off", !!text && !rowText(r, f.skip).toLowerCase().includes(text));
+  if (bar) guard(segments, bar, f, glide);
+  // after the segment: a row its group hides is neither a match nor one of the total
+  const open = rows.filter(r => !(r.parentElement && r.parentElement.closest("[data-off]")));
+  const hits = open.filter(r => !r.hasAttribute("data-off"));
+  const n = bar && bar.parentElement.querySelector("[data-matches]");
+  if (n) {
+    n.hidden = !text;
+    n.textContent = !text ? "" : fill(hits.length ? (words.count || "") : (words.none || ""),
+                                      {n: hits.length, total: open.length, q: query.trim()});
+  }
+  const card = bar && bar.closest(".w"), none = card && card.querySelector("[data-none]");
+  if (!none) return;
+  if (none.emptyText === undefined) none.emptyText = none.textContent;  // the segment's own words
+  const groupsLeft = [...treeGroups(card)].some(g => !g.hasAttribute("data-off"));
+  const treeHits = hits.some(r => card.contains(r));
+  none.textContent = groupsLeft && words.none ? fill(words.none, {q: query.trim()}) : none.emptyText;
+  none.hidden = groupsLeft && (!text || treeHits);
+}
+function segments(bar, f, glide) {
   const all = [...bar.querySelectorAll("[data-seg]")];
   const on = all.find(b => b.dataset.seg === seg) || all.find(b => b.dataset.seg === f.default) || all[0];
   if (!on) return;
@@ -312,15 +345,11 @@ function sift(glide) {
   const above = on.offsetTop - pill.offsetTop, below = pill.offsetHeight - above - on.offsetHeight;
   const px = n => `${Math.max(0, n)}px`;
   pill.style.clipPath = `inset(${px(above)} ${px(after)} ${px(below)} ${px(before)} round ${getComputedStyle(on).borderRadius})`;
-  let left = 0;
-  for (const g of card.querySelectorAll("[data-group]")) {
-    const off = groups.length > 0 && !groups.includes(g.dataset.group);
-    g.toggleAttribute("data-off", off);
-    left += !off;
-  }
-  const none = card.querySelector("[data-none]");
-  if (none) none.hidden = left > 0;
+  for (const g of treeGroups(card)) g.toggleAttribute("data-off", groups.length > 0 && !groups.includes(g.dataset.group));
 }
+// The tree's groups only: a hot.md bullet carries its group's title in data-group too (for its
+// run button), and taken for a group it lost its text filtering and was hidden by its own segment.
+const treeGroups = card => card.querySelectorAll("ul[data-group]");
 // The drawer: one task's run, report and reviewer, read on demand from the page's own server.
 function show(id) {
   const d = $("drawer"), w = D.board.ix.words, x = document.createElement("button"), body = document.createElement("div");

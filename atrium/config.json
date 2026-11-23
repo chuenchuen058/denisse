@@ -1146,9 +1146,12 @@
             {"key": "reels", "label": "Reels", "groups": ["reels"]},
             {"key": "roblox", "label": "Roblox", "groups": ["roblox"]}
           ],
-          "rows": ".tree li:not(:has(li)), [data-key=\"up_next\"] li, [data-key=\"credits\"] li, [data-key=\"today\"] li, [data-key=\"activity\"] li",
+          "rows": ".tree li:not(:has(li)), [data-key=\"up_next\"] li, [data-key=\"credits\"] li, [data-key=\"today\"] li, [data-key=\"activity\"] li, [data-key=\"roadmaps\"] .proj, [data-key=\"loop\"] .proj",
+          "_search": "21 Nov 2026 (ROADMAP 'Search projects and loops'): rows also takes each Projects row and each loop's summary. skip: the parts of a row whose text is not searched (its buttons, the line a Start/Stop left, a project's opened lists, a loop's folded action log), so a row is found by what it shows. words: count is shown beside the box while there is text ({n} rows match, of {total} the chosen segment leaves); none replaces it when nothing matches ({q} = the text) and is also what 'What to work on' says when the text leaves none of its rows.",
+          "skip": "button, .lsaid, .more, details.fold",
+          "words": {"count": "{n} of {total} match", "none": "Nothing matches \"{q}\""},
           "_quick": "19 Nov 2026: the placeholder is the one word; the key that jumps to the box (keys.filter) is shown beside it as a keycap.",
-          "quick": {"placeholder": "Filter", "label": "Filter tasks by text"}
+          "quick": {"placeholder": "Filter", "label": "Filter tasks, projects and loops by text"}
         },
         "count": {"selector": ".rg .v, .big", "ms": 500},
         "tips": [

@@ -35,7 +35,8 @@ def page_cfg() -> dict:
     return {"vars": i["vars"], "expand": i["expand"]["cards"], "expand_rows": i["expand"].get("rows", ""),
             "rows": i["drawer"]["rows"],
             "path": i["drawer"]["path"], "words": {k: i["drawer"]["words"][k] for k in i["drawer"]["page_words"]},
-            "filter": {k: i["filter"][k] for k in ("storage_key", "default", "rows")},
+            "filter": {**{k: i["filter"][k] for k in ("storage_key", "default", "rows")},
+                       "skip": i["filter"].get("skip", ""), "words": i["filter"].get("words") or {}},
             "count": i["count"], "tips": i["tips"], "keys": i["keys"]}
 
 
@@ -93,13 +94,15 @@ def filter_bar() -> str:
     segs = "".join(f'<button type="button" data-seg="{e(s["key"])}" data-groups="{e(json.dumps(s["groups"]))}">'
                    f'{e(s["label"])}</button>' for s in f["segments"])
     return (f'<div class="tools"><div class="seg" data-filter><i class="slide"></i>{segs}</div>'
+            '<span class="qn" data-matches role="status" aria-live="polite" hidden></span>'  # app.js: how many match
             f'<label class="qb"><input class="q" id="q" type="search" autocomplete="off" '
             f'placeholder="{e(f["quick"]["placeholder"])}" aria-label="{e(f["quick"]["label"])}">'
             + (f'<kbd aria-hidden="true">{e(key)}</kbd>' if key else "") + '</label></div>')
 
 
 def filter_empty(words: dict) -> str:
-    """Shown by app.js when the chosen segment has no group on the page."""
+    """Shown by app.js when the chosen segment has no group on the page (these words), or when the
+    quick filter's text leaves none of the tree's rows (the filter's own "none" words, set by app.js)."""
     return f'<div class="none" data-none hidden>{e(words["empty"])}</div>'
 
 
