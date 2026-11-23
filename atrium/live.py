@@ -353,7 +353,17 @@ def dress(data: dict, gm: dict) -> dict:
     b = dict(data["board"], header=board.dress_header(data["board"]["header"], gm, data["board"].get("running_n", 0)))
     if gm.get("on"):  # the board is not rebuilt while it is on: its idle lines say why nothing runs
         reason = board.gamemode_reason(gm)
-        b["cards"] = [dict(card, html=board.idle_swap(card["html"], reason)) for card in b["cards"]]
+        # and each card's source line says its times are from before the freeze (atrium/freshness.py)
+        from . import freshness
+        since = board._dt(gm.get("since"))
+        frz = lambda h: _safe(freshness.freeze, h, h, since)  # noqa: E731 -- a bad line stays as built
+
+        def frozen(card):
+            out = dict(card, html=frz(board.idle_swap(card["html"], reason)))
+            if "rows" in card:  # the cursors card: app.js redraws only these
+                out["rows"] = frz(card["rows"])
+            return out
+        b["cards"] = [frozen(card) for card in b["cards"]]
     page = {k: c[k] for k in ("http_path", "key", "confirm_one", "confirm_many", "busy", "failed")}
     return dict(data, board=b, gamemode=dict(page, on=bool(gm.get("on"))))
 

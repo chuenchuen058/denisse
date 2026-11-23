@@ -291,6 +291,9 @@ function fit() {
   }
 }
 const foldKey = d => "fold:" + d.dataset.fold;
+// a card's source line: rendered shut; one the reader opened is opened again after every redraw
+const srcKey = d => "src:" + d.dataset.src + ":" + (d.closest("[data-key]") || {dataset: {}}).dataset.key;
+function sources() { for (const d of document.querySelectorAll("details[data-src]")) d.open = opened.has(srcKey(d)); }
 // What the reader opened outlives a reload (the page reloads itself when its files change).
 function keep() {
   const k = D.board.compact && D.board.compact.storage_key;
@@ -309,6 +312,7 @@ function dress(typing) {
   const ix = D.board.ix;
   if (!kept) readKept();
   guard(fit);
+  guard(sources);
   // cards that open (by their key) and rows inside a card that open (by their data-open)
   for (const el of document.querySelectorAll([ix.expand, ix.expand_rows].filter(Boolean).join(","))) {
     const on = opened.has(openKey(el));
@@ -615,6 +619,12 @@ function act(t, e) {
     seg = s.dataset.seg;
     try { localStorage.setItem(ix.filter.storage_key, seg); } catch (err) {}
     return sift(true);
+  }
+  const src = t.closest("details[data-src] > summary");
+  if (src) {  // a card's source line (atrium/freshness.py): opens and shuts anywhere, remembered
+    const d = src.parentElement;
+    if (d.open) opened.delete(srcKey(d)); else opened.add(srcKey(d));
+    return keep();
   }
   const sum = t.closest("details[data-fold] > summary");
   if (sum) {  // a fold: shut and opened only in the compact view, and remembered; elsewhere it stays open

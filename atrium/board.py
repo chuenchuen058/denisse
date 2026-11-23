@@ -1641,6 +1641,19 @@ def build(x: dict) -> dict:
                 raise err
             return suggest.card(x["do_next"])
         plain["do_next"] = _do_next
+    # each card's own sources and their age, apart from the header's build time (atrium/freshness.py)
+    from . import freshness
+    try:
+        fc = freshness.cfg()
+        seen = freshness.gather(x, b, fc)
+    except Exception:  # noqa: BLE001 -- no source lines: the cards themselves still render
+        fc, seen = {}, {}
+
+    def src(cid):
+        try:
+            return freshness.card_line(cid, seen, x["now"], fc, b.get("source_why") or {}) if seen else ""
+        except Exception:  # noqa: BLE001 -- that card without its line
+            return ""
     cards = []
     for card in b["cards"]:
         cid, cls = card["id"], card.get("class", "")
@@ -1648,13 +1661,15 @@ def build(x: dict) -> dict:
         h3 = f"<h3>{e(heading)}</h3>"
         note = problems.get(cid, [])
         if cid == "lanes":
+            foot = src(cid)
             for a in x["agents"]:
                 busy = any(r["lane"] == a["lane"] for r in runs)
                 cards.append({"key": f'lane:{a["lane"]}', "section": "lane",
                               "cls": f'agent {cls}{"" if busy else " idle"}'.strip(),
-                              "style": f'--c:{a["colour"]}', "html": _with_note(guard(_lane_card, a, x, runs), note)})
+                              "style": f'--c:{a["colour"]}', "html": _with_note(guard(_lane_card, a, x, runs), note) + foot})
         elif cid == "cursors":
-            rows = _note(note) + guard(_cursor_rows, x)
+            # app.js redraws only the rows of this card (its pointer layer stays): the line goes in them
+            rows = _note(note) + guard(_cursor_rows, x) + src(cid)
             cards.append({"key": cid, "section": cid, "cls": f"ws {cls}".strip(), "style": "", "heading": heading,
                           "rows": rows,
                           "html": f'{h3}<div class="where"><div class="rows">{rows}</div>'
@@ -1664,10 +1679,10 @@ def build(x: dict) -> dict:
             if isinstance(body, tuple):
                 body, on = body
             cards.append({"key": cid, "section": cid, "cls": f'{cls}{" alert" if on else ""}'.strip(), "style": "",
-                          "html": h3 + _note(note) + body})
+                          "html": h3 + _note(note) + body + src(cid)})
         elif cid in plain:
             cards.append({"key": cid, "section": cid, "cls": f"card-{cid} {cls}".strip(), "style": "",
-                          "html": h3 + _note(note) + guard(plain[cid], x)})
+                          "html": h3 + _note(note) + guard(plain[cid], x) + src(cid)})
     theme = b["theme"]
     try:
         look = look_cfg()

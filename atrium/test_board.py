@@ -62,6 +62,12 @@ def strings(node) -> set[str]:
     return set()
 
 
+def unsourced(card: str) -> str:
+    """A card's HTML without its source line (atrium/freshness.py): times and counts of its
+    sources, not figures of its own."""
+    return re.sub(r'<details class="src[^"]*".*?</details>', "", card, flags=re.S)
+
+
 def section(page: str, key: str) -> str:
     """One card's HTML, by its data-key."""
     m = re.search(rf'<div class="w [^"]*" data-key="{re.escape(key)}".*?(?=<div class="w |</div></body>)', page, re.S)
@@ -480,7 +486,7 @@ class BoardEmptyTest(BoardBase):
         words, lw = BOARD["words"], SHIPPED["live"]["words"]
         for key in ("tree", "up_next", "tokens", "activity", "projects"):
             self.assertIn(f'<div class="none">{words["empty"]}</div>', section(page, key), key)
-            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", section(page, key)), key)
+            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(section(page, key))), key)
         # the cards about today's runs and the markets say why they are empty, still with no figure
         never = BOARD["idle"]["words"]["never"]
         for key in ("credits", "today", "lane:claude"):
@@ -489,7 +495,7 @@ class BoardEmptyTest(BoardBase):
         self.assertIn(html.escape(BOARD["markets"]["none_missing"].format(file=SHIPPED["live"]["markets_file"])),
                       section(page, "markets"))
         for key in ("credits", "today", "markets"):
-            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", section(page, key)), key)
+            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(section(page, key))), key)
         self.assertIn(lw["nobody_working"], section(page, "cursors"))
         self.assertEqual(seen.sections.count("lane"), len(SHIPPED["live"]["agents"]))
         self.assertIn(f'>{words["state_free"]}', section(page, "lane:claude"))
@@ -503,7 +509,7 @@ class BoardEmptyTest(BoardBase):
         self.assertIn(lo["ollama_down"], loc)
         self.assertIn(lo["no_consults"], loc)
         self.assertEqual(loc.count(f'<div class="s">{words["empty"]}</div>'), 3)  # GPU, evals, digest
-        self.assertIsNone(re.search(r">[^<]*\d[^<]*<", loc))
+        self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(loc)))
         self.assertEqual(section(page, "limits").count(words["limit_none"]), len(SHIPPED["live"]["agents"]))
         self.assertIn('<div class="big">0</div>', section(page, "merged"))  # a count of nothing is 0
         self.assertIn(words["needs_none"], section(page, "needs_look"))

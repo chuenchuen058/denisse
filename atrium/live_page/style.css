@@ -201,6 +201,19 @@ h3+.reset{border-top:0}
 [data-compact] .fold>summary:hover{color:var(--text)}
 [data-compact] .fold>summary::after{content:"";flex:none;width:6px;height:6px;margin:0 4px 3px;border-right:1.5px solid;border-bottom:1.5px solid;opacity:.6;transform:rotate(45deg);transition:transform var(--ix-expand) var(--ease)}
 [data-compact] .fold[open]>summary::after{transform:rotate(225deg);margin-bottom:-3px}
+/* a card's own sources and their age (atrium/freshness.py): one small grey line at its foot, shut
+   until clicked; amber when a source is older than its limit, red when one could not be read */
+.src{margin-top:var(--sp-3);padding-top:var(--sp-2);border-top:1px solid var(--line);font-size:var(--fs-xs);color:var(--sub)}
+.src>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:var(--sp-2);border-radius:var(--rad-row);overflow-wrap:anywhere}
+.src>summary::-webkit-details-marker{display:none}
+.src>summary:hover{color:var(--text)}
+.src>summary::after{content:"";flex:none;width:5px;height:5px;margin:0 4px 2px;border-right:1.5px solid;border-bottom:1.5px solid;opacity:.6;transform:rotate(45deg);transition:transform var(--ix-expand) var(--ease)}
+.src[open]>summary::after{transform:rotate(225deg);margin-bottom:-2px}
+.src.stale>summary{color:var(--warn-text,var(--warn))}.src.failed>summary{color:var(--bad-text,var(--bad))}
+.src-l{display:grid;gap:var(--sp-1);padding-top:var(--sp-2)}
+.src-r{display:flex;align-items:baseline;gap:var(--sp-2);overflow-wrap:anywhere}.src-r .sd{transform:translateY(-1px)}
+.src-b{color:var(--sub);opacity:.8}
+[data-compact] .src>summary{min-height:var(--cx-tap)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* Do next (atrium/suggest.py) */
 .card-do_next{position:relative}
