@@ -974,10 +974,135 @@ def _credits(x: dict) -> str:
 
 
 def _limits(x: dict) -> str:
+    try:
+        allow = allowance_rows(x)
+    except Exception as exc:  # noqa: BLE001 -- the lanes' own rows still show
+        a = allowance_cfg()
+        allow = f'<div class="none cant">{e(a["words"]["cant"].format(why=type(exc).__name__))}</div>'
+    if not x["agents"]:
+        return allow or _none(x["words"])
+    return _lane_limits(x) + allow
+
+
+def allowance_cfg() -> dict:
+    """ "live" -> "board" -> "allowance" over the defaults file's "live" -> "allowance", dict by
+    dict, so a config copy older than the allowance rows still serves (they are then off)."""
+    from . import loop  # atrium/loop.py imports this module
+    try:
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["allowance"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    return loop._over(base, _b().get("allowance") or {})
+
+
+def _span(secs: float, w: dict) -> str:
+    """A length of time in words (allowance words.dur_*): minutes, hours and minutes, days and hours."""
+    m = max(0, int(secs // 60))
+    if m < 60:
+        return w["dur_m"].format(m=m)
+    if m < 1440:
+        return w["dur_h"].format(h=m // 60, m=m % 60)
+    return w["dur_d"].format(d=m // 1440, h=(m % 1440) // 60)
+
+
+def _allow_text(f: dict, now: dt.datetime, a: dict) -> tuple[str, str]:
+    """(text, state class key) of one allowance window from usage_ledger.forecast()."""
+    w = a["words"]
+    f = dict(f, left=round(f["left"]))
+    base = w["left"].format(left=f["left"], reset=_until(f["reset"], now),
+                            **{"in": _span((f["reset"] - now).total_seconds(), w)})
+    st = f["state"]
+    if st == "reset":
+        return w["reset"].format(time=_until(f["reset"], now)), "ok"
+    if st == "stale":
+        return w["stale"].format(left=f["left"], ago=_span((now - f["at"]).total_seconds(), w),
+                                 reset=_until(f["reset"], now)), "warn"
+    if st == "out":
+        return w["out"].format(reset=_until(f["reset"], now),
+                               **{"in": _span((f["reset"] - now).total_seconds(), w)}), "bad"
+    if st == "runs_out":
+        tail = w["runs_out"].format(time=_until(f["out_at"], now), **{"in": _span((f["out_at"] - now).total_seconds(), w)})
+        return w["join"].join([base, tail]), "warn"
+    return w["join"].join([base, w[st]]), "ok"
+
+
+def allowance_rows(x: dict) -> str:
+    """The Limits card's allowance rows (Codex review, 23 Nov 2026): per configured group (one
+    provider allowance, the lanes and loops that draw on it) one row per window the provider
+    reports in its session logs (usage_ledger quota: % left, the reset and how long until it,
+    when it would run out at the recent rate), else one row saying the remaining allowance is
+    unknown and why; under it, who shares it and what the lanes' and loops' own reset records
+    say (a lane limited until, a loop asleep until the reset). "" when off or no group."""
+    a = allowance_cfg()
+    if not a.get("on") or not a.get("groups"):
+        return ""
+    from . import loop  # atrium/loop.py imports this module
+    w, now, cls = a["words"], x["now"], a["classes"]
+    quota = tokens.update(x["state"], now).get("quota") or {}
+    reporting = {s.get("agent") for s in _b()["tokens"]["sources"] if isinstance(s.get("quota"), dict)}
+    agents = {ag["lane"]: ag for ag in x.get("agents") or []}
+    lc = loop.cfg()
+    loops = {p.get("key"): p for p in lc.get("projects") or [] if isinstance(p, dict)}
+    out = []
+    for g in a["groups"]:
+        colour = g.get("colour") or next((agents[ln]["colour"] for ln in g.get("lanes") or [] if ln in agents),
+                                         a["colour"])
+        users, records = [], []
+        for lane in g.get("lanes") or []:
+            ag = agents.get(lane)
+            if not ag:
+                continue
+            users.append(w["user_lane"].format(label=ag["label"]))
+            until = _dt(ag.get("until"))
+            if until and until > now:
+                records.append((until, w["lane_limited"].format(who=ag["label"], time=_until(until, now))))
+            plan = ((x.get("usage") or {}).get(lane) or {}).get("allowance_left_pct")
+            if isinstance(plan, (int, float)) and not isinstance(plan, bool):
+                records.append((None, w["lane_plan"].format(who=ag["label"], left=round(plan))))
+        for key in g.get("loops") or []:
+            p = loops.get(key)
+            if not p:
+                continue
+            who = p.get("name") or key
+            users.append(w["user_loop"].format(name=who))
+            try:
+                st = loop.status(p, lc, now)
+            except Exception:  # noqa: BLE001 -- the Loop card says why; here it adds no record
+                continue
+            if st["state"] in a["sleep_states"] and st.get("until") and st["until"] > now:
+                records.append((st["until"], w["loop_sleeping"].format(who=who, time=_until(st["until"], now))))
+            elif st["state"] in a["limit_states"]:
+                records.append((None, w["loop_limit"].format(who=who)))
+        mine = [v for v in quota.values() if isinstance(v, dict) and v.get("agent") == g["agent"] and v.get("samples")]
+        windows = sorted((f for f in (tokens.forecast(v, now, a) for v in mine) if f), key=lambda f: f["minutes"])
+        for f in windows:
+            name = a["window_names"].get(str(f["minutes"])) or a["window_other"].format(h=round(f["minutes"] / 60))
+            text, k = _allow_text(f, now, a)
+            out.append(_allow_row(w["row_name"].format(label=g["label"], window=name), colour, f["left"], text, cls[k]))
+        if not windows:
+            held = min((u for u, _ in records if u), default=None)
+            if held:
+                text, k = w["unknown_held"].format(time=_until(held, now)), "bad"
+            else:
+                text, k = w["unknown"].format(why=w["no_samples" if g["agent"] in reporting else "no_quota"]), "ok"
+            out.append(_allow_row(g["label"], colour, 0, text, cls[k]))
+        note = ([w["shared"].format(users=w["users_join"].join(users))] if len(users) > 1 else []) + [t for _, t in records]
+        if note:
+            out.append(f'<div class="why note">{e(w["join"].join(note))}</div>')
+    if not out:
+        return ""
+    return f'<div class="why allow">{e(w["heading"])}</div>' + "".join(out)
+
+
+def _allow_row(name: str, colour: str, left: float, text: str, cls: str) -> str:
+    return (f'<div class="reset" style="--c:{e(colour)}"><b>{e(name)}</b>'
+            f'<div class="bar"><i style="width:{round(max(0, min(100, left)))}%"></i></div>'
+            f'<span class="{e(cls)}">{e(text)}</span></div>')
+
+
+def _lane_limits(x: dict) -> str:
     c, w, now = _b()["limits"], x["words"], x["now"]
     lanes = x["state"].get("lanes") if isinstance(x["state"].get("lanes"), dict) else {}
-    if not x["agents"]:
-        return _none(w)
     ran: dict = {}  # lane -> when its newest run ended
     for _, h, end in _runs(x["state"]):
         ran[h.get("lane")] = max(end, ran.get(h.get("lane"), end))

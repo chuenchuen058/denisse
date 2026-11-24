@@ -12,6 +12,9 @@ Sources (atrium/config.json "live" -> "board" -> "tokens" -> "sources", each wit
   .jsonl.zst (all of October 2026: 224M tokens the card had missed); a source's "compressed"
   suffixes (CODECS) are read too, streaming, under the plain log's key so a log compressed after
   it was read is not counted again. Without the module (zstandard) the card says how many weren't read.
+  The same events carry the allowance Codex reports (rate_limits: % used of the 5-hour and weekly
+  windows, their resets); a source's "quota" block keeps those samples in the ledger's "quota" and
+  forecast() turns one window into what the Limits card shows (% left, reset, when it runs out).
 
 Orchestra's own Claude runs are in state.json AND in Claude Code's logs. With prefer_logs on the
 claude_code source (15 Nov 2026: state.json recorded 0.61B where the worktree logs held ~0.9B) the
@@ -87,7 +90,7 @@ def _load(path: Path) -> dict:
     except (OSError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}
-    for k in ("logs", "orchestra", "files", "seen", "sessions", "unread"):
+    for k in ("logs", "orchestra", "files", "seen", "sessions", "unread", "quota"):
         data[k] = data.get(k) if isinstance(data.get(k), dict) else {}
     return data
 
@@ -278,6 +281,7 @@ def _read_codex(src: dict, data: dict, all_from: str, orch_sessions: set) -> Non
                 continue
             if _get(obj, f["type"]) != src["type_is"]:
                 continue
+            _quota_sample(obj, src, data)  # before the usage check: an event may carry only the quota
             total = _usage(_get(obj, f["usage"]), src["keys"], src.get("minus"))
             if not total:
                 continue
@@ -291,6 +295,123 @@ def _read_codex(src: dict, data: dict, all_from: str, orch_sessions: set) -> Non
 
 
 READERS = {"claude_code": _read_claude_code, "codex": _read_codex}
+
+
+# -- provider-reported allowance (Codex review, 23 Nov 2026) -------------------------------
+# A source with a "quota" block (Codex: payload.rate_limits on each token_count event) leaves
+# its samples in the ledger's "quota": "<agent>/<limit id>/<window>" -> {agent, limit, window,
+# at (newest observation, epoch s), samples [[epoch s, used %, window minutes, reset epoch s]]}.
+# Every Codex session reports the same allowance, so they all land in one entry per window.
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _quota_sample(obj, src: dict, data: dict) -> None:
+    q = src.get("quota")
+    if not isinstance(q, dict):
+        return
+    rl = _get(obj, q["path"])
+    when = snapshot._local_dt(_get(obj, src["fields"]["time"]))
+    if not isinstance(rl, dict) or not when:
+        return
+    try:
+        t = round(when.timestamp(), 3)
+    except (OverflowError, OSError, ValueError):
+        return
+    limit = rl.get(q["id"]) if isinstance(rl.get(q["id"]), str) and rl.get(q["id"]) else q["id_default"]
+    for name in q["windows"]:
+        w = rl.get(name)
+        if not isinstance(w, dict):
+            continue
+        used, mins, reset = w.get(q["used"]), w.get(q["minutes"]), w.get(q["resets"])
+        if not (_num(used) and _num(mins) and _num(reset)) or mins <= 0:
+            continue
+        key = f"{src['agent']}/{limit}/{name}"
+        entry = data["quota"].setdefault(key, {"agent": src["agent"], "limit": limit, "window": name})
+        entry.setdefault("samples", []).append([t, float(used), int(mins), int(reset)])
+
+
+def _tidy_quota(data: dict, c: dict, now: dt.datetime) -> None:
+    """Each entry's samples in time order, a reset written a few seconds apart (Codex: 1795501179
+    vs ...181 for one window) snapped to the earlier one, a repeat of the level before dropped
+    (the first time a level was seen is what the rate needs; "at" keeps the newest sighting),
+    nothing older than keep_h but the newest, at most keep samples; an entry not seen for
+    keep_h is dropped. Malformed entries (an older or hand-edited ledger) are dropped."""
+    quotas = {s["agent"]: s["quota"] for s in c["sources"] if isinstance(s.get("quota"), dict)}
+    try:
+        now_s = now.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return
+    out = {}
+    for key, entry in data["quota"].items():
+        q = quotas.get(entry.get("agent")) if isinstance(entry, dict) else None
+        raw = entry.get("samples") if q else None
+        if not isinstance(raw, list):
+            continue
+        rows = sorted((r for r in raw if isinstance(r, list) and len(r) == 4 and all(_num(v) for v in r)),
+                      key=lambda r: r[0])
+        if not rows:
+            continue
+        at = max([rows[-1][0]] + ([entry["at"]] if _num(entry.get("at")) else []))
+        if now_s - at > q["keep_h"] * 3600:
+            continue
+        kept: list = []
+        for t, used, mins, reset in rows:
+            prev = kept[-1] if kept else None
+            if prev and prev[2] == mins and abs(reset - prev[3]) <= q["reset_jitter_s"]:
+                reset = prev[3]
+                if used == prev[1]:
+                    continue
+            kept.append([t, used, int(mins), int(reset)])
+        old = now_s - q["keep_h"] * 3600
+        kept = [r for r in kept[:-1] if r[0] >= old] + kept[-1:]
+        out[key] = dict(entry, at=at, samples=kept[-int(q["keep"]):])
+    data["quota"] = out
+
+
+def _when_s(s: float) -> dt.datetime | None:
+    try:
+        return dt.datetime.fromtimestamp(s)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def forecast(entry: dict, now: dt.datetime, a: dict) -> dict | None:
+    """One allowance window from its ledger entry: {window, minutes, used, left (% left), reset,
+    at (newest sighting), state, out_at}. state: reset (the reset has passed since it was last
+    seen: a fresh window, not observed yet), stale (last seen more than a["stale_min"] ago: no
+    forecast), out (used up), few (fewer than a["min_samples"] samples of this window within
+    a["fit_h"] hours, or spanning under a["min_span_min"] minutes), steady (use not rising),
+    lasts (at this rate it lasts to the reset) or runs_out (out_at = when it would run out,
+    a least-squares line through the window's samples). None: nothing usable."""
+    rows = entry.get("samples") if isinstance(entry, dict) else None
+    if not rows:
+        return None
+    t, used, mins, reset_s = rows[-1]
+    reset, at = _when_s(reset_s), _when_s(entry.get("at") if _num(entry.get("at")) else t)
+    if reset is None or at is None:
+        return None
+    out = {"window": entry.get("window", ""), "minutes": mins, "used": used,
+           "left": max(0.0, min(100.0, 100.0 - used)), "reset": reset, "at": at, "out_at": None}
+    if reset <= now:
+        return dict(out, state="reset", left=100.0)
+    if (now - at).total_seconds() > a["stale_min"] * 60:
+        return dict(out, state="stale")
+    if used >= 100:
+        return dict(out, state="out")
+    since = at.timestamp() - a["fit_h"] * 3600
+    same = [r for r in rows if r[2] == mins and r[3] == reset_s and r[0] >= since]
+    if len(same) < a["min_samples"] or same[-1][0] - same[0][0] < a["min_span_min"] * 60:
+        return dict(out, state="few")
+    n = len(same)
+    mt, mu = sum(r[0] for r in same) / n, sum(r[1] for r in same) / n
+    var = sum((r[0] - mt) ** 2 for r in same)
+    slope = sum((r[0] - mt) * (r[1] - mu) for r in same) / var if var else 0.0  # % per second
+    if slope <= 0:
+        return dict(out, state="steady")
+    out_at = at + dt.timedelta(seconds=(100.0 - used) / slope)
+    return dict(out, state="lasts" if out_at >= reset else "runs_out", out_at=out_at)
 
 
 # ledger path -> (when its logs were last read, the ledger file's mtime then, the ledger in memory)
@@ -318,6 +439,7 @@ def _scan(c: dict, data: dict, all_from: str, sessions: set, now: dt.datetime) -
             READERS[src["kind"]](src, data, all_from, sessions)
     keep_from = (now.date() - dt.timedelta(days=c["seen_keep_days"])).isoformat()
     data["seen"] = {k: d for k, d in data["seen"].items() if d >= keep_from}
+    _tidy_quota(data, c, now)
 
 
 def _scan_later(key: str, c: dict, all_from: str, sessions: set, now: dt.datetime) -> None:
@@ -356,7 +478,8 @@ def _mtime(path: Path) -> float | None:
 
 def update(state: dict, now: dt.datetime, save: bool = False) -> dict:
     """Bring the ledger up to date and return {"days": {day: {agent: {key: n}}}} (logs plus
-    Orchestra) and "notes": what could not be read (compressed logs whose module is missing).
+    Orchestra), "notes": what could not be read (compressed logs whose module is missing) and
+    "quota": the provider-reported allowance samples (see _tidy_quota; forecast() reads one).
     Orchestra's runs are read every call; the logs at most every scan_s, from where the last
     read stopped. save=False (the live page, which never writes to .review) keeps the
     progress in memory only; save=True writes the ledger. Never raises on a bad log: a line that
@@ -402,7 +525,9 @@ def _update(state: dict, now: dt.datetime, save: bool) -> dict:
         for day, agents in part.items():
             for agent, t in agents.items():
                 _add(days, day, agent, t)
-    return {"days": days, "notes": [n for n in data["unread"].values() if isinstance(n, str)]}
+    return {"days": days, "notes": [n for n in data["unread"].values() if isinstance(n, str)],
+            # a copy: the Limits card reads it after the lock is let go
+            "quota": json.loads(json.dumps(data["quota"]))}
 
 
 def save() -> dict:

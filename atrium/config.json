@@ -764,7 +764,11 @@
            "fields": {"type": "payload.type", "usage": "payload.info.total_token_usage", "time": "timestamp"},
            "keys": {"in": "input_tokens", "out": "output_tokens", "cache_read": "cached_input_tokens",
                     "cache_write": "cache_write_input_tokens"},
-           "minus": {"in": ["cache_read"]}}
+           "minus": {"in": ["cache_read"]},
+           "_quota": "The allowance Codex reports on each token_count event (Codex review, 23 Nov 2026), kept in the ledger's quota for the Limits card (board allowance). path: the dotted path to the block; id: the field naming the allowance (sessions sharing it are one allowance; id_default when absent); windows: the blocks in it (primary = the 5-hour window, secondary = the weekly one), each with used (percent used), minutes (window length) and resets (epoch seconds). reset_jitter_s: resets this close are one window (Codex writes the same reset a second or two apart); keep: samples kept per window; keep_h: samples older than this are dropped (the newest is kept until it too is that old). A source without quota reports no allowance (Claude Code's logs carry none).",
+           "quota": {"path": "payload.rate_limits", "id": "limit_id", "id_default": "codex",
+                     "windows": ["primary", "secondary"], "used": "used_percent", "minutes": "window_minutes",
+                     "resets": "resets_at", "reset_jitter_s": 120, "keep": 200, "keep_h": 192}}
         ],
         "_ledger": "Running ledger in .review (git-ignored): day x agent totals and how far each log has been read, so a refresh reads only what was appended and totals outlive Claude Code pruning its logs (~30 days). Written by python -m atrium.usage_ledger and python -m atrium snapshot; the live page only reads it (it never writes to .review) and carries on from it in memory. scan_s: how often the board re-reads the logs. seen_keep_days: how long Claude Code message ids are remembered for dedupe (longer than its log retention).",
         "ledger": "tokens-ledger.json",
@@ -782,6 +786,15 @@
       "_limits": "How a reset time reads everywhere (lane cards, Limits & resets, the verdict, the quota line; atrium/board.py _until): today's as time_today; one under far_days days away as time_other (a weekday is enough); one further off as time_far with its date (18 Nov 2026: Copilot's monthly reset on 1 Dec read 'Tue 00:00', which looked like next Tuesday) and, on the Limits card, words.limit_far with the days left. A reset that has passed with no run of that lane since (state.json lanes.<lane>.limited_until behind the clock, no later run in the history) is flagged with words.limit_passed for passed_days days: nobody has tried the lane yet, so it is not known to be free.",
       "limits": {"time_today": "%H:%M", "time_other": "%a %H:%M", "time_far": "%d %b %H:%M", "far_days": 7,
                  "passed_days": 7},
+      "_allowance": "The Limits card's allowance rows (Codex review, 23 Nov 2026; atrium/board.py allowance_rows over config_defaults.json live.allowance). groups: one per provider allowance: agent = the tokens source agent whose quota samples it shows (usage_ledger; a source without quota reports none), label, lanes (agents above drawing on it; their limited_until is a reset record), loops (Loop card project keys; one asleep in sleep_states until a reset, or stopped in limit_states, is a record), colour (left out = its first lane's). Per window the provider reports: % left (the bar), the reset and the time to it, and when it would run out at the recent rate: a least-squares line through the samples of that window within fit_h hours, once there are min_samples spanning min_span_min minutes. Last seen more than stale_min minutes ago = words.stale, no forecast. No samples: words.unknown (or words.unknown_held while a record says it is used up). window_names: window minutes -> name, else window_other ({h} hours). classes: the value's class per state key (ok / warn / bad).",
+      "allowance": {
+        "on": true,
+        "groups": [
+          {"agent": "codex", "label": "Codex", "lanes": ["codex"], "loops": []},
+          {"agent": "claude", "label": "Claude", "lanes": ["claude"], "loops": ["roblox", "atrium"]}
+        ],
+        "stale_min": 90, "min_samples": 3, "min_span_min": 15, "fit_h": 5
+      },
       "_idle": "Why a card about today's runs is empty (Today, Credits per task, a lane's Finished today), instead of 'no data yet' (Chuen, 18 Nov 2026: they said that all day while game mode had Orchestra paused). atrium/board.py idle_reason, first that applies: game mode on (orchestra/gamemode.py's state) -> words.gamemode; the runner's control_file says paused -> words.paused; the runner's uptime_file last_tick older than tick_stale_min minutes -> words.not_ticking; on battery while orchestra/config.json's battery_key is false -> words.battery; else words.no_runs. {last} = words.last_run with the newest run's end, or words.never. A limited lane's own card says words.lane_limited unless Orchestra is paused. time_today / time_other: strftime for those times. While game mode is on the board is not rebuilt, so live.dress swaps the game mode reason into the idle lines of the board it already has.",
       "idle": {
         "control_file": "control.json",
@@ -1141,7 +1154,7 @@
           "loop": ["loops"],
           "today": ["state", "runner_log", "loops"],
           "activity": ["runner_log"],
-          "limits": ["state", "running"],
+          "limits": ["state", "running", "ledger", "loops"],
           "progress": ["state", "spend"],
           "local": ["local", "runner_log"],
           "tokens": ["state", "ledger"],

@@ -7,6 +7,7 @@ was deleted; Orchestra's own Claude runs count once, from their log when there i
 state.json; logs are read from where the last read stopped. No real logs, no network."""
 import copy
 import datetime as dt
+import html
 import json
 import os
 import shutil
@@ -291,6 +292,222 @@ class Card(TokensBase):
         self.assertIn("Copilot n/a", html)
         self.assertIn('<div class="big mid">6.5k</div>', html)  # all time
         self.assertIn('<div class="big mid">5.5k</div>', html)  # today
+
+
+def rl(when: dt.datetime, p_used, s_used, p_reset: dt.datetime, s_reset: dt.datetime, info=True, zulu=False,
+       limit="codex", p_mins=300, s_mins=10080, jitter=0):
+    """One Codex token_count event carrying its rate_limits (as the 24 Nov 2026 rollouts do);
+    info=False: the event with no token totals, only the allowance."""
+    stamp = (dt.datetime.fromtimestamp(when.timestamp(), dt.timezone.utc).isoformat().replace("+00:00", "Z")
+             if zulu else when.isoformat())
+    return json.dumps({"timestamp": stamp, "type": "event_msg", "payload": {
+        "type": "token_count",
+        "info": {"total_token_usage": {"input_tokens": 10, "cached_input_tokens": 0, "cache_write_input_tokens": 0,
+                                       "output_tokens": 1}} if info else None,
+        "rate_limits": {"limit_id": limit, "limit_name": None,
+                        "primary": {"used_percent": p_used, "window_minutes": p_mins,
+                                    "resets_at": int(p_reset.timestamp()) + jitter},
+                        "secondary": {"used_percent": s_used, "window_minutes": s_mins,
+                                      "resets_at": int(s_reset.timestamp())}}}})
+
+
+H = dt.timedelta(hours=1)
+M = dt.timedelta(minutes=1)
+
+
+class AllowanceBase(TokensBase):
+    def setUp(self):
+        super().setUp()
+        self.a = board.allowance_cfg()
+        self.q = next(s for s in SHIPPED["live"]["board"]["tokens"]["sources"] if s["kind"] == "codex")["quota"]
+        # the loops are mocked: the real ones read this laptop's processes and logs
+        p = mock.patch("atrium.loop.status", side_effect=lambda p, c, now, fresh=False: self.loops.get(p["key"], {"state": "stopped"}))
+        p.start()
+        self.addCleanup(p.stop)
+        self.loops = {}
+
+    def quota(self, *lines, rel="2026/11/13/rollout-a.jsonl", save=True):
+        if lines:
+            self.log(self.cx_root, rel, *lines)
+        return tokens.update({}, NOW, save=save)["quota"]
+
+    def window(self, quota, name="primary"):
+        return next(v for v in quota.values() if v["window"] == name)
+
+    def card(self, agents=None, usage=None, state=None):
+        x = {"words": SHIPPED["live"]["board"]["words"], "now": NOW, "state": state or {"tasks": {}},
+             "agents": agents if agents is not None else [
+                 {"lane": "claude", "label": "Claude", "colour": "var(--claude)"},
+                 {"lane": "codex", "label": "Codex", "colour": "var(--codex)"}],
+             "usage": usage or {}}
+        return html.unescape(board._limits(x))
+
+
+class AllowanceLedger(AllowanceBase):
+    """Codex's rate_limits kept in the ledger: one allowance however many sessions report it."""
+
+    def test_samples_are_kept_per_window_and_sessions_share_one_allowance(self):
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        self.log(self.cx_root, "2026/11/13/rollout-a.jsonl", rl(NOW - 40 * M, 10, 20, r5, rw))
+        # another session, the same allowance, one reset written 2 s later, an event with no totals
+        got = self.quota(rl(NOW - 20 * M, 14, 21, r5, rw, info=False, jitter=2), rel="2026/11/13/rollout-b.jsonl")
+        self.assertEqual(sorted(got), ["codex/codex/primary", "codex/codex/secondary"])
+        p = self.window(got)
+        self.assertEqual([s[1] for s in p["samples"]], [10.0, 14.0])
+        self.assertEqual({s[3] for s in p["samples"]}, {int(r5.timestamp())})  # snapped to one window
+        self.assertEqual(p["samples"][0][2], 300)
+
+    def test_a_repeated_level_keeps_its_first_sighting_and_the_newest_time(self):
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        got = self.quota(rl(NOW - 30 * M, 10, 20, r5, rw), rl(NOW - 20 * M, 10, 20, r5, rw),
+                         rl(NOW - 5 * M, 10, 20, r5, rw, zulu=True))
+        p = self.window(got)
+        self.assertEqual(len(p["samples"]), 1)
+        self.assertAlmostEqual(p["samples"][0][0], (NOW - 30 * M).timestamp(), places=0)
+        self.assertAlmostEqual(p["at"], (NOW - 5 * M).timestamp(), places=0)  # Z read as local time
+
+    def test_samples_survive_a_fresh_process_and_old_ones_are_dropped(self):
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        old = NOW - (self.q["keep_h"] + 1) * H
+        self.quota(rl(old, 1, 2, old + 2 * H, rw), rl(NOW - 10 * M, 30, 40, r5, rw))
+        tokens._mem.clear()
+        got = self.quota()
+        self.assertEqual([s[1] for s in self.window(got)["samples"]], [30.0])
+        self.assertEqual([s[1] for s in self.window(got, "secondary")["samples"]], [40.0])
+
+    def test_an_allowance_not_seen_for_keep_h_is_dropped(self):
+        long_ago = NOW - (self.q["keep_h"] + 1) * H
+        self.assertEqual(self.quota(rl(long_ago, 5, 5, long_ago + H, long_ago + 2 * H)), {})
+
+    def test_malformed_rate_limits_are_skipped(self):
+        bad = json.loads(rl(NOW - 5 * M, 5, 5, NOW + H, NOW + 2 * H))
+        bad["payload"]["rate_limits"]["primary"]["used_percent"] = "lots"
+        bad["payload"]["rate_limits"]["secondary"] = None
+        got = self.quota(json.dumps(bad))
+        self.assertEqual(got, {})
+        self.assertEqual(self.days()["2026-11-13"]["codex"]["out"], 1)  # its tokens still count
+
+    def test_a_source_without_quota_reports_none(self):
+        cfg = json.loads((self.tmp / "atrium.json").read_text(encoding="utf-8"))
+        for s in cfg["live"]["board"]["tokens"]["sources"]:
+            s.pop("quota", None)
+        (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")
+        self.assertEqual(self.quota(rl(NOW - 5 * M, 5, 5, NOW + H, NOW + 2 * H)), {})
+
+
+class AllowanceForecast(AllowanceBase):
+    """usage_ledger.forecast: remaining, the reset, and when it would run out."""
+
+    def entry(self, points, reset, mins=300, at=None):
+        rows = [[(NOW - ago).timestamp(), used, mins, int(reset.timestamp())] for ago, used in points]
+        return {"agent": "codex", "limit": "codex", "window": "primary", "samples": rows,
+                "at": (NOW - at).timestamp() if at is not None else rows[-1][0]}
+
+    def test_runs_out_before_the_reset_at_the_recent_rate(self):
+        # 10 % per 10 min, 40 % used now: 60 % left lasts 60 min, the reset is 3 h off
+        f = tokens.forecast(self.entry([(30 * M, 10), (20 * M, 20), (10 * M, 30), (0 * M, 40)], NOW + 3 * H), NOW, self.a)
+        self.assertEqual(f["state"], "runs_out")
+        self.assertEqual(f["left"], 60)
+        self.assertAlmostEqual((f["out_at"] - NOW).total_seconds(), 3600, delta=1)
+
+    def test_lasts_to_the_reset(self):
+        f = tokens.forecast(self.entry([(60 * M, 10), (30 * M, 11), (0 * M, 12)], NOW + H), NOW, self.a)
+        self.assertEqual(f["state"], "lasts")
+        self.assertGreater(f["out_at"], f["reset"])
+
+    def test_insufficient_samples_give_no_forecast(self):
+        two = self.entry([(30 * M, 10), (0 * M, 20)], NOW + 3 * H)
+        self.assertEqual(tokens.forecast(two, NOW, self.a)["state"], "few")
+        quick = self.entry([(2 * M, 10), (M, 11), (0 * M, 12)], NOW + 3 * H)  # under min_span_min
+        self.assertEqual(tokens.forecast(quick, NOW, self.a)["state"], "few")
+        self.assertIsNone(tokens.forecast({"samples": []}, NOW, self.a))
+
+    def test_only_the_current_window_counts_after_a_reset(self):
+        old, new = NOW - 30 * M, NOW + 4 * H
+        rows = self.entry([(90 * M, 50), (70 * M, 70), (50 * M, 90)], old)["samples"]
+        rows += self.entry([(20 * M, 1), (0 * M, 2)], new)["samples"]
+        f = tokens.forecast({"window": "primary", "samples": rows, "at": rows[-1][0]}, NOW, self.a)
+        self.assertEqual((f["state"], f["left"]), ("few", 98))  # the old window's climb is not this one's
+        self.assertEqual(f["reset"], dt.datetime.fromtimestamp(int(new.timestamp())))
+
+    def test_a_reset_passed_since_last_seen_is_a_fresh_window(self):
+        f = tokens.forecast(self.entry([(80 * M, 70), (70 * M, 95)], NOW - 10 * M), NOW, self.a)
+        self.assertEqual((f["state"], f["left"]), ("reset", 100))
+
+    def test_stale_observations_give_no_forecast(self):
+        ago = (self.a["stale_min"] + 5) * M
+        f = tokens.forecast(self.entry([(ago + 30 * M, 10), (ago + 15 * M, 20), (ago, 30)], NOW + 3 * H), NOW, self.a)
+        self.assertEqual((f["state"], f["left"]), ("stale", 70))
+
+    def test_used_up_and_not_rising(self):
+        out = tokens.forecast(self.entry([(0 * M, 100)], NOW + H), NOW, self.a)
+        self.assertEqual((out["state"], out["left"]), ("out", 0))
+        flat = self.entry([(40 * M, 20), (20 * M, 20), (0 * M, 20)], NOW + 3 * H)
+        self.assertEqual(tokens.forecast(flat, NOW, self.a)["state"], "steady")
+
+
+class AllowanceCard(AllowanceBase):
+    """The Limits card's allowance rows."""
+
+    def words(self):
+        return self.a["words"]
+
+    def test_codex_windows_show_left_reset_and_forecast(self):
+        r5, rw = NOW + 3 * H, NOW + 2 * 24 * H
+        self.quota(*(rl(NOW - (30 - 10 * i) * M, 10 * (i + 1), 20, r5, rw) for i in range(4)))
+        page, w = self.card(), self.words()
+        self.assertIn(w["heading"], page)
+        self.assertIn(w["row_name"].format(label="Codex", window="5 h"), page)
+        self.assertIn(w["row_name"].format(label="Codex", window="week"), page)
+        five = w["left"].format(left=60, reset=r5.strftime("%H:%M"), **{"in": "3 h 0 min"})
+        self.assertIn(five + w["join"] + w["runs_out"].format(time=(NOW + H).strftime("%H:%M"), **{"in": "1 h 0 min"}), page)
+        self.assertIn("width:60%", page)
+        self.assertIn(w["few"], page)  # the weekly window has one sample only
+        self.assertLess(page.index("5 h"), page.index("week"))
+        self.assertIn('class="cd warn"', page)
+
+    def test_missing_claude_allowance_is_unknown_not_zero(self):
+        page = self.card()
+        self.assertIn(self.words()["unknown"].format(why=self.words()["no_quota"]), page)
+        # Codex reports one but none is in its logs yet
+        self.assertIn(self.words()["unknown"].format(why=self.words()["no_samples"]), page)
+
+    def test_loops_sharing_the_claude_allowance_are_grouped_with_their_reset_records(self):
+        until = NOW + 2 * H
+        self.loops = {"roblox": {"state": "sleeping", "until": until}, "atrium": {"state": "limit", "until": None}}
+        page, w = self.card(), self.words()
+        names = [p["name"] for p in SHIPPED["live"]["board"]["loop"]["projects"]]
+        users = w["users_join"].join([w["user_lane"].format(label="Claude")] + [w["user_loop"].format(name=n) for n in names])
+        self.assertIn(w["shared"].format(users=users), page)
+        self.assertIn(w["loop_sleeping"].format(who=names[0], time=until.strftime("%H:%M")), page)
+        self.assertIn(w["loop_limit"].format(who=names[1]), page)
+        self.assertIn(w["unknown_held"].format(time=until.strftime("%H:%M")), page)  # used up until the record's reset
+
+    def test_lane_records_and_orchestras_estimate(self):
+        until = NOW + 5 * H
+        agents = [{"lane": "codex", "label": "Codex", "colour": "var(--codex)", "until": until.isoformat()}]
+        page, w = self.card(agents=agents, usage={"codex": {"allowance_left_pct": 41.6}}), self.words()
+        self.assertIn(w["lane_limited"].format(who="Codex", time=until.strftime("%H:%M")), page)
+        self.assertIn(w["lane_plan"].format(who="Codex", left=42), page)
+
+    def test_a_stale_observation_says_when_it_was_seen(self):
+        seen = NOW - (self.a["stale_min"] + 30) * M
+        self.quota(rl(seen, 25, 30, NOW + H, NOW + 3 * 24 * H))
+        page = self.card()
+        self.assertIn(self.words()["stale"].format(left=75, ago="2 h 0 min", reset=(NOW + H).strftime("%H:%M")), page)
+
+    def test_a_broken_allowance_keeps_the_lane_rows(self):
+        with mock.patch.object(tokens, "forecast", side_effect=RuntimeError("boom")):
+            self.quota(rl(NOW - 5 * M, 5, 5, NOW + H, NOW + 2 * H))
+            page = self.card()
+        self.assertIn(self.words()["cant"].format(why="RuntimeError"), page)
+        self.assertIn(SHIPPED["live"]["board"]["words"]["limit_none"], page)
+
+    def test_off_shows_no_allowance_rows(self):
+        cfg = json.loads((self.tmp / "atrium.json").read_text(encoding="utf-8"))
+        cfg["live"]["board"]["allowance"]["on"] = False
+        (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")
+        self.assertNotIn(self.words()["heading"], self.card())
 
 
 if __name__ == "__main__":

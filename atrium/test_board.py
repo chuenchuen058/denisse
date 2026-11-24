@@ -274,7 +274,8 @@ class BoardFixtureTest(BoardBase):
         self.assertIn("Claude · 7.2 Mil tokens · $3.21", cr)
         self.assertIn(BOARD["credits"]["row_no_tokens"].format(label="Copilot", spent=BOARD["credits"]["spent_unknown"]), cr)
         # 10 limits and resets, from the runner's lane record
-        lim = section(page, "limits")
+        # (the lane rows only: the allowance rows after them: test_tokens.AllowanceCard)
+        lim = section(page, "limits").split('<div class="why allow">')[0]
         self.assertIn(words["limit_until"].format(time=until), lim)
         self.assertIn("width:25%", lim)  # an hour into a four-hour limit
         self.assertIn(words["limit_until"].format(time=later), lim)

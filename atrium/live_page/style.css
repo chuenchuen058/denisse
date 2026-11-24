@@ -151,7 +151,8 @@ h3+.reset{border-top:0}
 .bar{height:var(--bar-h);border-radius:var(--bar-h);background:var(--line);overflow:hidden}
 .bar i{display:block;height:100%;border-radius:inherit;background:var(--c);transition:transform var(--t-fill) var(--ease)}
 .cd{font-weight:var(--fw-mid);text-align:right;font-size:var(--fs-sm)}
-.cd.bad{color:var(--bad-text,var(--bad))}.cd.sub{color:var(--sub);font-weight:var(--fw)}
+.cd.bad{color:var(--bad-text,var(--bad))}.cd.sub{color:var(--sub);font-weight:var(--fw)}.cd.warn{color:var(--warn-text,var(--warn))}
+.why.allow{margin-top:var(--sp-4);padding-bottom:var(--sp-2);font-weight:var(--fw-mid)}.why.allow+.reset{border-top:0}
 /* the foot: the legend of the status dots, then the page's one line */
 #legend{justify-content:center;margin-top:var(--sp-6)}
 .lk{display:inline-flex;align-items:center;gap:var(--sp-2)}
