@@ -389,12 +389,13 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
-    from . import run_claude
+    from . import keats_pull, run_claude
     f = _fresh()
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
     return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None),
                      loop=_safe(loop.page_cfg, None), backend=_safe(backend.page_cfg, None),
+                     keats=_safe(keats_pull.page_cfg, None),
                      fresh=fresh, **_clock()))
 
 
@@ -464,6 +465,12 @@ def fingerprint(unwatched: list | None = None) -> tuple:
         for p in files:
             stat(p)
     except Exception:  # noqa: BLE001 -- a bad project entry is that card's line, not a dead stream
+        pass
+    try:  # the KEATS pull row's log and state, while it is on (atrium/keats_pull.py)
+        from . import keats_pull
+        for p in keats_pull.watch_files():
+            stat(p)
+    except Exception:  # noqa: BLE001 -- keats not set up here: the row says so, the stream goes on
         pass
     return tuple(seen)
 
@@ -597,11 +604,12 @@ class Handler(BaseHTTPRequestHandler):
         Loop card's Start / Stop (atrium/loop.py; both also need the page's token). Only from this
         page: a loopback Host, a same-origin Origin when one is sent, a JSON body (which a
         cross-site form cannot send without a preflight this server never answers)."""
-        from . import run_claude, suggest
+        from . import keats_pull, run_claude, suggest
         path = self.path.split("?", 1)[0]
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
         lb = _safe(loop.buttons, None)
+        kb = _safe(keats_pull.page_cfg, None)
         hb = (_safe(backend.cfg, {}).get("restart") or {})
         if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
             act = lambda body: backend.request(body, self.server, self.server.inflight - 1)  # noqa: E731
@@ -609,6 +617,8 @@ class Handler(BaseHTTPRequestHandler):
             act = run_claude.launch  # also checks the page's per-run token
         elif lb and path == lb["http_path"]:
             act = loop.act  # the token too; starts the config's command or writes a STOP file
+        elif kb and path == kb["http_path"]:
+            act = keats_pull.act  # the token too; runs python -m keats pull with no window
         elif path == suggest._c()["http_path"]:
             act = lambda body: suggest.act(body.get("action"), body.get("id"), dt.datetime.now())  # noqa: E731
         elif gmc and path == gmc["http_path"]:

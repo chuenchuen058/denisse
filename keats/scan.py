@@ -27,6 +27,7 @@ class Resource:
     label: str
     url: str
     original: str
+    keats_week: int = 0  # the number KEATS shows; week is the vault's (week_rules)
 
 
 def origin(url):
@@ -104,10 +105,62 @@ def resolve(browser, url, label, config):
     return [(target, " ".join((label, text)), filename(target)) for target, text in links]
 
 
-def discover(browser, manifest, config):
+def week_rules(course, manifest, config):
+    """KEATS section number -> the vault's week, per course: the manifest's own map (key:
+    weeks.manifest_key; course ids stay private) or else config "weeks" -> "offsets". A rule
+    {"from": n, "add": k} adds k to every KEATS week >= n (CAB skips reading week, so
+    {"from": 6, "add": 1} makes KEATS 'Week 8' the vault's Week 9)."""
+    w = config.get("weeks") or {}
+    rules = (manifest.get(w.get("manifest_key", "")) or {}).get(str(course))
+    if rules is None:
+        rules = (w.get("offsets") or {}).get(str(course)) or []
+    if not isinstance(rules, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("from"), int) and isinstance(r.get("add"), int)
+            for r in rules):
+        raise ValueError("Week map for course " + str(course) + " must be a list of {from, add} integers")
+    return rules
+
+
+def vault_week(keats, rules):
+    return keats + sum(r["add"] for r in rules if keats >= r["from"])
+
+
+def _cached(cache, target, config, now):
+    """A resource page resolved on an earlier run and still young enough to trust (scan.cache_days).
+    Folders, whose contents grow, never are (scan.refresh_url)."""
     c = config["scan"]
+    entry = cache.get(target) if cache is not None else None
+    if not isinstance(entry, dict) or re.search(c.get("refresh_url") or "(?!)", target):
+        return None
+    try:
+        if now - float(entry.get("at", 0)) > float(c.get("cache_days", 0)) * 86400:
+            return None
+    except (TypeError, ValueError):
+        return None
+    files = entry.get("files")
+    if not isinstance(files, list) or not files or not all(
+            isinstance(f, list) and len(f) == 3 and all(isinstance(v, str) for v in f) for f in files):
+        return None
+    for file_url, _, original in files:  # a cache file is data: the same checks as a live answer
+        allowed_url(file_url, config)
+        if original in ("", ".", "..") or "/" in original or "\\" in original:
+            return None
+    return [tuple(f) for f in files]
+
+
+def discover(browser, manifest, config, *, cache=None, log=None, now=None):
+    """Every file resource in each course's Week sections, as Resources. cache: {resource page
+    url: {"at", "files"}} from earlier runs, read and refreshed in place, so a run where nothing
+    is new does not fetch every resource page again. log(event, **fields): progress lines."""
+    import time as _time
+    c = config["scan"]
+    now = _time.time() if now is None else now
+    log = log or (lambda event, **fields: None)
     seen_resources = set()
     for course, module in manifest["courses"].items():
+        rules = week_rules(course, manifest, config)
+        log("course", module=module, course=course)
+        found = 0
         url = urljoin(config["browser"]["base_url"], config["browser"]["course"].format(course=course))
         pending, visited, weeks = [url], set(), set()
         while pending:
@@ -125,8 +178,9 @@ def discover(browser, manifest, config):
                 match = next((m for h in headings if (m := re.search(c["week_pattern"], h.text()))), None)
                 if not match:
                     continue
-                week = int(match.group(1))
-                weeks.add(week)
+                keats_week = int(match.group(1))
+                weeks.add(keats_week)
+                week = vault_week(keats_week, rules)
                 for link in section.select([{"tag": "a"}]):
                     target = urljoin(response.url, link.attrs.get("href", ""))
                     if not (re.search(c["resource_url"], target) or re.search(c["file_url"], target)):
@@ -136,8 +190,14 @@ def discover(browser, manifest, config):
                     if key in seen_resources:
                         continue
                     seen_resources.add(key)
-                    for file_url, label, original in resolve(browser, target, link.text(), config):
-                        yield Resource(module, week, label, file_url, original)
+                    files = _cached(cache, target, config, now)
+                    if files is None:
+                        files = resolve(browser, target, link.text(), config)
+                        if cache is not None and not re.search(c["file_url"], target):
+                            cache[target] = {"at": now, "files": [list(f) for f in files]}
+                    for file_url, label, original in files:
+                        found += 1
+                        yield Resource(module, week, label, file_url, original, keats_week)
             # Moodle's one-section-per-page view exposes week navigation links.
             for link in main.select([{"tag": "a"}]):
                 target = urljoin(response.url, link.attrs.get("href", ""))
@@ -145,6 +205,7 @@ def discover(browser, manifest, config):
                     pending.append(allowed_url(target, config))
         if not weeks:
             raise ValueError("No Week sections found for course " + str(course))
+        log("course_done", module=module, course=course, count=found)
 
 
 def eligible(resource, config):

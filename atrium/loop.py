@@ -559,7 +559,8 @@ def card(x: dict) -> str:
             why = x["words"].get("cant_build", "{why}").format(why=type(exc).__name__)
             rows.append(f'<div class="proj loop"><div class="ph"><b class="pn">{board.e(name)}</b></div>'
                         f'<div class="none cant">{board.e(why)}</div></div>')
-    return "".join(rows) or f'<div class="none">{board.e(c["words"]["none"])}</div>'
+    from . import keats_pull  # the KEATS pull row, when config turns it on (atrium/keats_pull.py)
+    return ("".join(rows) or f'<div class="none">{board.e(c["words"]["none"])}</div>') + keats_pull.card_row(x)
 
 
 # -- the buttons ----------------------------------------------------------------------

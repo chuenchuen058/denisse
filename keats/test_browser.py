@@ -37,14 +37,31 @@ class BrowserTests(unittest.TestCase):
         self.modules.start()
         self.addCleanup(self.modules.stop)
 
-    def test_first_pull_visible_then_headless_and_explicit_login_visible(self):
-        for login, headless in [(False, False), (False, True), (True, False)]:
+    def test_pull_never_opens_a_window_only_login_does(self):
+        # 23 Nov 2026: a first pull opened a sign-in window and waited login_timeout_s ("hung").
+        # Now a pull with no saved session stops before Chrome starts; only `keats login` is visible.
+        with self.assertRaisesRegex(LoginRequired, "python -m keats login"), session(self.config):
+            self.fail("must not yield")
+        self.playwright.chromium.launch_persistent_context.assert_not_called()
+        for login, headless in [(True, False), (False, True)]:
             with session(self.config, login=login, say=lambda s: None):
                 pass
             kwargs = self.playwright.chromium.launch_persistent_context.call_args.kwargs
             self.assertEqual(kwargs["channel"], "chrome")
             self.assertEqual(kwargs["headless"], headless)
-        self.assertEqual(self.context.close.call_count, 3)
+        self.assertEqual(self.context.close.call_count, 2)
+
+    def test_each_request_waits_at_most_what_is_left_of_the_budget(self):
+        browser = Chrome(self.context, self.config)
+        browser.deadline, browser.clock = 100.0, lambda: 98.5
+        self.page.evaluate.return_value = {"url": "https://moodle.invalid/course/view.php?id=1",
+                                           "headers": {"content-type": "text/html"}, "html": "x"}
+        browser.fetch("https://moodle.invalid/course/view.php?id=1")
+        self.assertEqual(self.page.evaluate.call_args.args[1]["timeout"], 1500)
+        self.page.expect_download.return_value = nullcontext(types.SimpleNamespace(value=Mock()))
+        browser.download("https://moodle.invalid/pluginfile.php/1/mod_resource/content/1/n.pdf",
+                         Path(self.tmp.name) / "n.pdf")
+        self.assertEqual(self.page.expect_download.call_args.kwargs["timeout"], 1500)
 
     def test_unattended_never_opens_login_window(self):
         with self.assertRaises(LoginRequired), session(self.config, unattended=True):

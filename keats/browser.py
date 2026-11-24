@@ -30,6 +30,13 @@ class Chrome:
     def __init__(self, context, config):
         self.context, self.config = context, config
         self.page = context.pages[0] if context.pages else context.new_page()
+        # The pull's time budget (pull.Budget sets both): every request waits at most what is left.
+        self.deadline, self.clock = None, time.monotonic
+
+    def _ms(self, base):
+        if self.deadline is None:
+            return base
+        return max(1, int(min(base, (self.deadline - self.clock()) * 1000)))
 
     def snapshot(self):
         """The page as it is now. Reading during an SSO redirect fails ('page is navigating');
@@ -95,7 +102,7 @@ class Chrome:
         allowed_url(url, self.config)
         try:
             value = self.page.evaluate(FETCH, {"url": url,
-                "timeout": self.config["browser"]["timeout_ms"],
+                "timeout": self._ms(self.config["browser"]["timeout_ms"]),
                 "htmlTypes": self.config["scan"]["html_content_types"]})
         except Exception:
             # A redirect to an SSO host can be blocked by fetch's CORS rules.
@@ -114,7 +121,7 @@ class Chrome:
         query.update(c["force_download"])
         target = urlunsplit(parts._replace(query=urlencode(query)))
         try:
-            with self.page.expect_download(timeout=c["download_timeout_ms"]) as event:
+            with self.page.expect_download(timeout=self._ms(c["download_timeout_ms"])) as event:
                 self.page.evaluate("url => { window.location.assign(url); }", target)
             event.value.save_as(destination)
         except Exception:
@@ -131,8 +138,11 @@ def session(config, *, login=False, unattended=False, say=print):
         raise RuntimeError(config["output"]["missing_playwright"]) from exc
     profile = conf.profile(config)
     ready = profile / config["paths"]["ready"]
-    interactive = login or not ready.exists()
-    if interactive and unattended:
+    # Only `keats login` shows Chrome. A pull never opens a window or waits for a person: with no
+    # saved session it stops here, before Chrome starts (23 Nov 2026: a pull with no session.ready
+    # opened a sign-in window nobody saw and waited login_timeout_s, so the command "hung").
+    interactive = bool(login)
+    if not interactive and not ready.exists():
         raise LoginRequired(config["output"]["login_required"])
     profile.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:

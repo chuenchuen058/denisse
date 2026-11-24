@@ -567,7 +567,7 @@ function take(d) {
   if (f && !ONCE && f.reload_on_new_page && f.page !== loaded && !stale) return location.reload();
   if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }
   still = false;
   live(true);
   if (first) tick();
@@ -731,7 +731,35 @@ function said() {
     b.disabled = busy;
     b.setAttribute("aria-busy", String(busy));
   }
+  keatsShow();
 }
+// The Loop card's KEATS pull row (atrium/keats_pull.py): the same pattern, one row, one button.
+// The server runs python -m keats pull with no window; the row follows its log as it goes.
+let keatsSays = null, keatsBusy = null;  // {text, at}; {label, at}
+function keatsShow() {
+  const k = D && D.keats;
+  for (const el of document.querySelectorAll("[data-keats-said]"))
+    el.textContent = !k ? "" : keatsSays && (!keatsBusy || keatsSays.at >= keatsBusy.at)
+      && Date.now() - keatsSays.at < k.said_s * 1000 ? keatsSays.text : keatsBusy ? fill(k.words.busy, {action: keatsBusy.label}) : "";
+  for (const b of document.querySelectorAll("button[data-keats-act]")) {
+    b.disabled = !!keatsBusy;
+    b.setAttribute("aria-busy", String(!!keatsBusy));
+  }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-keats-act]"), k = D && D.keats;
+  if (!b || !k || keatsBusy) return;
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  const say = text => { keatsSays = {text, at: Date.now()}; keatsShow(); };
+  keatsBusy = {label: b.textContent, at: Date.now()};
+  keatsShow();
+  fetch(k.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: k.token, action: b.dataset.keatsAct})})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => { say(j.said); return fetchData(); })
+    .catch(err => say(fill(k.words.failed, {why: err.message})))
+    .finally(() => { keatsBusy = null; keatsShow(); });
+});
 document.addEventListener("click", e => {
   const b = e.target.closest("button[data-loop-act]"), l = D && D.loop;
   if (!b || !l) return;
