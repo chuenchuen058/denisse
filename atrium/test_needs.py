@@ -209,7 +209,8 @@ class TaskNeedsTest(NeedsBase):
 
     def test_the_defaults_file_carries_the_same_needs_block(self):
         import json
-        d = json.loads(board.DEFAULTS.read_text(encoding="utf-8"))["live"]["needs"]
+        from atrium import conf
+        d = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))["live"]["needs"]
         self.assertEqual(d, {k: v for k, v in N.items() if not k.startswith("_")})
 
 

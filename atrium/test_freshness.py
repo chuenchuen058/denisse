@@ -18,7 +18,7 @@ import re
 import unittest
 from unittest import mock
 
-from atrium import freshness
+from atrium import conf, freshness
 from atrium.test_board import BOARD, BoardBase, fixture, section
 from atrium.test_compact import BrowserBase, tearDownModule as _close_browser
 from atrium.test_live import w
@@ -78,7 +78,7 @@ class ConfigTest(unittest.TestCase):
             self.assertIn(st, FR["classes"], st)
 
     def test_the_defaults_file_has_the_same_keys(self):
-        d = json.loads(freshness.DEFAULTS.read_text(encoding="utf-8"))["live"]["freshness"]
+        d = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))["live"]["freshness"]
         self.assertEqual(set(d), {k for k in FR if not k.startswith("_")})
         self.assertEqual(set(d["words"]), set(FW))
         self.assertEqual(set(d["sources"]), set(SRC))
@@ -179,7 +179,7 @@ class FailedReadTest(Base):
 
     def test_a_config_with_no_block_anywhere_gives_no_lines(self):
         self.edit(lambda live: live["board"].pop("freshness"))
-        with mock.patch.object(freshness, "DEFAULTS", self.tmp / "none.json"):
+        with mock.patch.object(conf, "DEFAULTS", self.tmp / "none.json"):
             page = self.page()
         self.assertNotIn('data-src="', page)
         self.assertIn('data-key="credits"', page)

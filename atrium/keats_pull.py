@@ -26,7 +26,6 @@ import time
 from pathlib import Path
 
 from . import board, conf, run_claude, snapshot
-from .loop import DEFAULTS, _over
 
 REPO = Path(__file__).resolve().parents[1]
 _LOCK = threading.RLock()  # one press at a time (re-entrant: act() reads status() under it)
@@ -34,11 +33,7 @@ _PENDING: dict = {}  # this hub's last launch: {"proc", "at" (datetime), "t" (mo
 
 
 def cfg() -> dict:
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["keats"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    return _over(base, conf.section("live")["board"].get("keats") or {})
+    return conf.layered(("live", "keats"), ("live", "board", "keats"))
 
 
 def on(c: dict | None = None) -> bool:

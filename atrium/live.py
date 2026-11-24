@@ -35,20 +35,11 @@ def _c() -> dict:
     return conf.section("live")
 
 
-DEFAULTS = HERE / "config_defaults.json"
-
-
 def _fresh() -> dict:
     """ "live" -> "fresh": the page's own reconnecting and its 'last updated' stamp. config.json's
-    keys laid over atrium/config_defaults.json, so a config copy older than these keys still serves."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["fresh"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    over = _c().get("fresh") or {}
-    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
-    out["words"] = {**(base.get("words") or {}), **(over.get("words") or {})}
-    return out
+    keys laid over atrium/config_defaults.json (words key by key), so a config copy older than
+    these keys still serves."""
+    return conf.layered(("live", "fresh"), ("live", "fresh"), ("words",))
 
 
 def page_stamp() -> str:

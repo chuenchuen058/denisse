@@ -15,13 +15,10 @@ from __future__ import annotations
 import datetime as dt
 import glob
 import html
-import json
 import re
 from pathlib import Path
 
 from . import conf, context, snapshot
-
-DEFAULTS = Path(__file__).with_name("config_defaults.json")
 
 # source key -> (when this server last read it whole, the source's own time then). Process memory:
 # a read that fails later says when the last good one was; a restart forgets (and says so).
@@ -31,13 +28,7 @@ _seen: dict[str, tuple[dt.datetime, dt.datetime | None]] = {}
 def cfg() -> dict:
     """ "live" -> "board" -> "freshness" over the defaults file's "live" -> "freshness", dict by
     dict, so a config copy older than this line still gets it (or, with neither, no line at all)."""
-    from . import loop  # loop._over: the same laying-over every other card's block uses
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["freshness"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    over = conf.section("live")["board"].get("freshness") or {}
-    return loop._over(base, over)
+    return conf.layered(("live", "freshness"), ("live", "board", "freshness"))
 
 
 def e(s) -> str:

@@ -516,12 +516,7 @@ def _merged(x: dict) -> str:
 def needs_cfg() -> dict:
     """ "live" -> "board" -> "needs" over atrium/config_defaults.json "live" -> "needs", dict by
     dict, so a config copy older than the strip still serves."""
-    from . import loop  # atrium/loop.py imports this module
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["needs"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    return loop._over(base, _b().get("needs") or {})
+    return conf.layered(("live", "needs"), ("live", "board", "needs"))
 
 
 def _dur(seconds: float, w: dict) -> str:
@@ -1001,12 +996,7 @@ def _limits(x: dict) -> str:
 def allowance_cfg() -> dict:
     """ "live" -> "board" -> "allowance" over the defaults file's "live" -> "allowance", dict by
     dict, so a config copy older than the allowance rows still serves (they are then off)."""
-    from . import loop  # atrium/loop.py imports this module
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["allowance"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    return loop._over(base, _b().get("allowance") or {})
+    return conf.layered(("live", "allowance"), ("live", "board", "allowance"))
 
 
 def _span(secs: float, w: dict) -> str:
@@ -1175,12 +1165,7 @@ def _activity(x: dict) -> str:
 def today_cfg() -> dict:
     """ "live" -> "board" -> "today" over atrium/config_defaults.json "live" -> "today", dict by
     dict, so a config copy older than the combined Today card still serves."""
-    from . import loop  # atrium/loop.py imports this module
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["today"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    return loop._over(base, _b().get("today") or {})
+    return conf.layered(("live", "today"), ("live", "board", "today"))
 
 
 def day_start(now: dt.datetime, c: dict) -> dt.datetime:
@@ -1394,54 +1379,28 @@ def _projects(x: dict) -> str:
 
 
 # -- projects: one row per roadmap (config "roadmaps") -------------------------------
-DEFAULTS = Path(__file__).with_name("config_defaults.json")
+# the blocks laid key by key (conf.overlay); the working-tree summary's own blocks too
+ROADMAPS_KEYS = ("words", "git", "parse", "work", "work.words", "work.class", "work.codes")
 
 
 def roadmaps_cfg() -> dict:
     """ "live" -> "board" -> "roadmaps": config.json's keys laid over atrium/config_defaults.json
-    (its words, git and parse blocks key by key), so a config copy older than the card still serves."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["roadmaps"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    over = _b().get("roadmaps") or {}
-    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
-    for k in ("words", "git", "parse", "work"):
-        out[k] = {**(base.get(k) or {}), **(over.get(k) or {})}
-    bw, ow = base.get("work") or {}, over.get("work") or {}
-    for k in ("words", "class", "codes"):  # the working-tree summary's own blocks, key by key too
-        out["work"][k] = {**(bw.get(k) or {}), **(ow.get(k) or {})}
-    return out
+    (ROADMAPS_KEYS key by key), so a config copy older than the card still serves."""
+    return conf.layered(("live", "roadmaps"), ("live", "board", "roadmaps"), ROADMAPS_KEYS)
 
 
 def look_cfg() -> dict:
     """ "live" -> "board" -> "look": the page's sizes (type, spacing, corners, motion) as CSS
     variables, which bars fill up, and the legend of the status dots. config.json's keys laid over
     atrium/config_defaults.json (vars key by key), so an older config copy still gets a styled page."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["look"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    over = _b().get("look") or {}
-    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
-    out["vars"] = {k: v for k, v in {**(base.get("vars") or {}), **(over.get("vars") or {})}.items()
-                   if not k.startswith("_")}
-    return out
+    return conf.layered(("live", "look"), ("live", "board", "look"), ("vars",))
 
 
 def compact_cfg() -> dict:
     """ "live" -> "board" -> "compact": the page's breakpoints, the compact (phone) mode's card
     order, which logs and lists fold, and its sizes. config.json's keys laid over
     atrium/config_defaults.json (widths, folds, vars and words key by key)."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["compact"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    over = _b().get("compact") or {}
-    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
-    for k in ("widths", "folds", "vars", "words"):
-        out[k] = {n: v for n, v in {**(base.get(k) or {}), **(over.get(k) or {})}.items() if not n.startswith("_")}
-    return out
+    return conf.layered(("live", "compact"), ("live", "board", "compact"), ("widths", "folds", "vars", "words"))
 
 
 FOCUS_PAGE_KEYS = ("storage_key", "override", "cards", "rows", "keep", "pick", "pick_card", "pick_fallback",
@@ -1452,15 +1411,7 @@ def focus_cfg() -> dict:
     """ "live" -> "board" -> "focus": the study focus view (ROADMAP 'Add a study focus view', Codex
     23 Nov 2026). config.json's keys laid over atrium/config_defaults.json "live" -> "focus"
     (rows and words key by key)."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["focus"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    over = _b().get("focus") or {}
-    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
-    for k in ("rows", "words"):
-        out[k] = {n: v for n, v in {**(base.get(k) or {}), **(over.get(k) or {})}.items() if not n.startswith("_")}
-    return out
+    return conf.layered(("live", "focus"), ("live", "board", "focus"), ("rows", "words"))
 
 
 def _slot_hours(s: str) -> float:

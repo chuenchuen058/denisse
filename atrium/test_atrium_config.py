@@ -208,5 +208,185 @@ class ConfigDrivesAtrium(unittest.TestCase):
         self.assertIn("atrium/hook.py", hooks["Stop"][0]["hooks"][0]["command"])
 
 
+# -- one place for the defaults file and laying blocks over it (ROADMAP 'Centralize configuration
+# overlays', Codex 23 Nov 2026) -----------------------------------------------------------
+# every block a module reads over the defaults file: (module, reader, defaults path)
+LAYERED = (("loop", "cfg", ("live", "loop")), ("board", "needs_cfg", ("live", "needs")),
+           ("board", "allowance_cfg", ("live", "allowance")), ("board", "today_cfg", ("live", "today")),
+           ("board", "roadmaps_cfg", ("live", "roadmaps")), ("board", "look_cfg", ("live", "look")),
+           ("board", "compact_cfg", ("live", "compact")), ("board", "focus_cfg", ("live", "focus")),
+           ("freshness", "cfg", ("live", "freshness")), ("live", "_fresh", ("live", "fresh")),
+           ("backend", "cfg", ("live", "backend")), ("keats_pull", "cfg", ("live", "keats")),
+           ("suggest", "_c", ("suggest",)), ("snapshot", "tail_cfg", ("snapshot", "tail")))
+REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
+
+
+class OverlayTest(unittest.TestCase):
+    def test_deep_lays_dict_by_dict_and_drops_notes(self):
+        base = {"_n": 1, "a": {"x": 1, "y": {"p": 1, "q": 2}, "_n": 0}, "l": [1, 2], "s": "base"}
+        top = {"a": {"y": {"q": 3}, "z": 4}, "l": [9], "_note": "x", "new": {"k": 1}}
+        self.assertEqual(conf.overlay(base, top),
+                         {"a": {"x": 1, "y": {"p": 1, "q": 3}, "z": 4}, "l": [9], "s": "base", "new": {"k": 1}})
+        self.assertEqual(conf.overlay({"a": 1}, ["not", "a", "dict"]), ["not", "a", "dict"])
+        self.assertEqual(conf.overlay({"a": {"x": 1}}, {"a": 5}), {"a": 5})  # a word over a block: the word
+
+    def test_flat_lays_only_the_named_blocks_key_by_key(self):
+        base = {"words": {"a": "A", "b": "B"}, "legend": {"ok": 1, "bad": 2}, "work": {"words": {"w": 1}, "n": 1}}
+        top = {"words": {"b": "b!", "_n": "note"}, "legend": {"ok": 9}, "work": {"words": {"v": 2}}}
+        out = conf.overlay(base, top, ("words", "work", "work.words", "work.codes"))
+        self.assertEqual(out["words"], {"a": "A", "b": "b!"})
+        self.assertEqual(out["legend"], {"ok": 9})  # not named: top's whole, as before
+        self.assertEqual(out["work"], {"n": 1, "words": {"w": 1, "v": 2}, "codes": {}})
+        self.assertEqual(conf.overlay(base, None, ())["legend"], base["legend"])  # an empty top: the defaults
+        with self.assertRaises(TypeError):
+            conf.overlay(base, ["broken"], ("words",))  # a broken block says so, as it did
+        with self.assertRaises(TypeError):
+            conf.overlay(base, {"words": "broken"}, ("words",))
+
+    def test_what_a_caller_changes_is_its_own(self):
+        base = {"a": {"x": [1]}, "words": {"w": "W"}}
+        for keys in (None, ("words",)):
+            out = conf.overlay(base, {}, keys)
+            out["a"]["x"].append(2)
+            out["words"]["w"] = "changed"
+            self.assertEqual(base, {"a": {"x": [1]}, "words": {"w": "W"}})
+
+
+class LayeredTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg_path, self.def_path = self.tmp / "atrium.json", self.tmp / "defaults.json"
+        self.cfg = copy.deepcopy(SHIPPED)
+        self.defaults = copy.deepcopy(REAL_DEFAULTS)
+        self.write()
+        patches = (mock.patch.dict(os.environ, {"ATRIUM_CONFIG": str(self.cfg_path)}),
+                   mock.patch.object(conf, "DEFAULTS", self.def_path))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def write(self):
+        self.cfg_path.write_text(json.dumps(self.cfg), encoding="utf-8")
+        self.def_path.write_text(json.dumps(self.defaults), encoding="utf-8")
+
+    def _block(self, data, at):
+        for k in at:
+            data = data.setdefault(k, {})
+        return data
+
+    def test_every_module_reads_its_block_through_conf(self):
+        import importlib
+        for at in {a for _, _, a in LAYERED}:
+            self._block(self.defaults, at)["probe"] = "/".join(at)
+        self.write()
+        for mod, fn, at in LAYERED:
+            got = getattr(importlib.import_module(f"atrium.{mod}"), fn)()
+            self.assertEqual(got.get("probe"), "/".join(at), f"{mod}.{fn}")
+        # and no module reads the defaults file or lays blocks over it itself
+        for p in sorted((ROOT / "atrium").glob("*.py")):
+            if p.name.startswith("test_") or p.name == "conf.py":
+                continue
+            src = p.read_text(encoding="utf-8")
+            for needle in ("DEFAULTS.read_text", "def _over(", "def _merge(","loop._over", "import _over"):
+                self.assertNotIn(needle, src, p.name)
+
+    def test_nested_overrides_keep_the_defaults_beside_them(self):
+        from atrium import board, loop
+        self.defaults["live"]["needs"]["words"] = {"a": "A", "b": "B"}
+        self.cfg["live"]["board"]["needs"] = {"words": {"b": "mine"}}
+        self.defaults["live"]["look"]["vars"] = {"sp-1": "1px", "sp-2": "2px"}
+        self.cfg["live"]["board"]["look"] = {"vars": {"sp-2": "9px"}}
+        self.write()
+        self.assertEqual({k: board.needs_cfg()["words"][k] for k in "ab"}, {"a": "A", "b": "mine"})
+        self.assertEqual(board.look_cfg()["vars"], {"sp-1": "1px", "sp-2": "9px"})
+        self.assertEqual(loop.cfg(), conf.overlay(self.defaults["live"]["loop"], self.cfg["live"]["board"]["loop"]))
+
+    def test_an_older_config_and_a_lost_defaults_file(self):
+        from atrium import board, freshness
+        self.cfg["live"]["board"].pop("needs", None)
+        self.cfg["live"]["board"]["focus"] = None  # an empty block: the defaults stand
+        self.write()
+        self.assertEqual(board.needs_cfg(), conf.overlay(self.defaults["live"]["needs"], {}))
+        self.assertEqual(board.focus_cfg()["words"], conf.overlay(self.defaults["live"]["focus"]["words"], {}))
+        self.def_path.unlink()  # no defaults file: config.json's own keys
+        self.assertEqual(freshness.cfg(), conf.overlay({}, self.cfg["live"]["board"]["freshness"]))
+        self.def_path.write_text("[1, 2]", encoding="utf-8")  # not an object: the same
+        self.assertEqual(board.needs_cfg(), {})
+        self.cfg["live"].pop("board")  # a config with no board at all fails as before
+        self.write()
+        with self.assertRaises(KeyError):
+            board.needs_cfg()
+
+    def test_held_reads_each_file_once_and_the_next_build_reads_again(self):
+        from atrium import board, loop
+        real = conf._read_defaults
+        with mock.patch.object(conf, "_read_defaults", side_effect=real) as rd:
+            with conf.held():
+                for _ in range(20):
+                    board.needs_cfg(), board.look_cfg(), loop.cfg()
+                with conf.held():  # nested: still the outer read
+                    board.today_cfg()
+            self.assertEqual(rd.call_count, 1)
+            board.needs_cfg(), board.needs_cfg()  # outside a build: fresh each time
+            self.assertEqual(rd.call_count, 3)
+        self.assertIs(getattr(conf._held, "data", None), None)
+        with conf.held():
+            board.needs_cfg()
+            self.defaults["live"]["needs"]["probe"] = "edited"
+            self.write()
+            self.assertNotIn("probe", board.needs_cfg())  # the build keeps the copy it started with
+        with conf.held():
+            self.assertEqual(board.needs_cfg()["probe"], "edited")  # the next build sees the edit
+
+    def test_a_build_that_needs_no_default_never_opens_the_file(self):
+        with mock.patch.object(conf, "_read_defaults", side_effect=AssertionError("read")):
+            with conf.held():
+                conf.section("live")
+
+    def test_held_defaults_are_per_thread(self):
+        import threading
+        from atrium import board
+        seen = {}
+        with conf.held():
+            mine = board.needs_cfg()
+            self.defaults["live"]["needs"]["probe"] = "other thread"
+            self.write()
+            t = threading.Thread(target=lambda: seen.setdefault("other", board.needs_cfg()))
+            t.start(), t.join()
+            self.assertNotIn("probe", board.needs_cfg())
+            self.assertEqual(board.needs_cfg(), mine)
+        self.assertEqual(seen["other"]["probe"], "other thread")
+
+    def test_changing_a_block_does_not_change_the_next_read(self):
+        from atrium import board
+        with conf.held():
+            a = board.roadmaps_cfg()
+            a["work"]["words"].clear()
+            a["words"]["x"] = "y"
+            b = board.roadmaps_cfg()
+        self.assertTrue(b["work"]["words"])
+        self.assertNotIn("x", b["words"])
+
+
+class BuildReadsTest(unittest.TestCase):
+    def test_a_whole_page_build_reads_each_file_once(self):
+        from atrium.test_board import BoardBase, fixture
+
+        class One(BoardBase):
+            def runTest(inner):
+                fixture(inner.review, inner.vault, inner.now)
+                rc, rd = conf._read, conf._read_defaults
+                with mock.patch.object(conf, "_read", side_effect=rc) as r, \
+                        mock.patch.object(conf, "_read_defaults", side_effect=rd) as d:
+                    inner.live.collect()
+                    self.assertEqual((r.call_count, d.call_count), (1, 1))
+                    inner.live.collect()  # the next build reads both again
+                    self.assertEqual((r.call_count, d.call_count), (2, 2))
+
+        result = unittest.TestResult()
+        One().run(result)
+        self.assertEqual(result.errors + result.failures, [], result.errors + result.failures)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

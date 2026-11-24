@@ -39,7 +39,6 @@ from pathlib import Path
 
 from . import conf, context, snapshot
 
-DEFAULTS = Path(__file__).with_name("config_defaults.json")
 _lock = threading.Lock()
 _mem: dict = {}       # fp -> {"at", "mode", "ranked", "tried"}: the model's last answer per fact set
 _running: set = set()  # fps a background ranking is working on
@@ -47,19 +46,9 @@ _last: dict = {}      # the facts behind the card last built: id -> fact (for th
 
 
 # -- config -----------------------------------------------------------------------
-def _merge(base: dict, over: dict) -> dict:
-    out = dict(base)
-    for k, v in over.items():
-        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
-    return out
-
-
 def _c() -> dict:
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8")).get("suggest", {})
-    except (OSError, ValueError):
-        base = {}
-    return _merge(base, conf.load().get("suggest", {}))
+    """config.json "suggest" over the defaults file's, dict by dict (conf.layered)."""
+    return conf.layered(("suggest",), ("suggest",))
 
 
 def _e(s) -> str:

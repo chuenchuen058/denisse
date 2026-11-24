@@ -282,12 +282,12 @@ class ConfigTest(unittest.TestCase):
             self.assertIn(k, SHIPPED)
 
     def test_an_older_config_copy_without_tail_gets_the_defaults(self):
-        with mock.patch.object(snapshot, "_c", return_value={}):
+        with mock.patch.object(snapshot.conf, "load", return_value={"snapshot": {}}):
             c = snapshot.tail_cfg()
         self.assertEqual(c["max_bytes"], SHIPPED["max_bytes"])
 
     def test_config_wins_key_by_key(self):
-        with mock.patch.object(snapshot, "_c", return_value={"tail": {"max_bytes": 5}}):
+        with mock.patch.object(snapshot.conf, "load", return_value={"snapshot": {"tail": {"max_bytes": 5}}}):
             c = snapshot.tail_cfg()
         self.assertEqual((c["max_bytes"], c["chunk_bytes"]), (5, SHIPPED["chunk_bytes"]))
 

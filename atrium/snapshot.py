@@ -92,7 +92,6 @@ def read_state() -> tuple[dict, str]:
 # read all of it again (Codex review, 20 Nov 2026). Now only the end is read, backwards in
 # chunk_bytes steps, never more than max_bytes, and only the lines asked for are kept, for at
 # most cache_files files (config snapshot.tail, defaults atrium/config_defaults.json).
-DEFAULTS = Path(__file__).with_name("config_defaults.json")
 _BREAK = re.compile(rb"\r\n|\r|\n")
 
 
@@ -106,12 +105,7 @@ class Tail(NamedTuple):
 def tail_cfg() -> dict:
     """config.json snapshot.tail over config_defaults.json snapshot.tail, so an older config copy
     still bounds its reads."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["snapshot"]["tail"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    top = _c().get("tail") or {}
-    return {k: v for k, v in {**base, **top}.items() if not k.startswith("_")}
+    return conf.layered(("snapshot", "tail"), ("snapshot", "tail"), ())
 
 
 _tail_cache: "OrderedDict[tuple, tuple[tuple, Tail]]" = OrderedDict()

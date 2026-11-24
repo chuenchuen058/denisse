@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import datetime as dt
 import fnmatch
-import json
 import os
 import secrets
 import subprocess
@@ -33,18 +32,12 @@ from pathlib import Path
 from . import conf
 
 HERE = Path(__file__).resolve().parent
-DEFAULTS = HERE / "config_defaults.json"
 CWD = os.getcwd()  # where this process started: the restarted one starts there too (python -m atrium)
 
 
 def cfg() -> dict:
     """ "live" -> "backend" laid over the defaults file's, so an older config copy still has it."""
-    from .loop import _over
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["backend"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    return _over(base, conf.section("live").get("backend") or {})
+    return conf.layered(("live", "backend"), ("live", "backend"))
 
 
 def _roots(c: dict) -> list[str]:

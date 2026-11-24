@@ -42,29 +42,14 @@ from types import MappingProxyType
 
 from . import board, conf, run_claude, snapshot
 
-DEFAULTS = Path(__file__).with_name("config_defaults.json")
 ALIVE, DEAD, UNKNOWN = "alive", "dead", "unknown"  # what the process list says of one loop
 
 
-def _over(base, top):
-    """top laid over base, dict by dict; "_" keys are notes."""
-    if not (isinstance(base, dict) and isinstance(top, dict)):
-        return top
-    out = {k: v for k, v in base.items() if not k.startswith("_")}
-    for k, v in top.items():
-        if not k.startswith("_"):
-            out[k] = _over(out.get(k), v) if k in out else v
-    return out
-
-
 def cfg() -> dict:
-    """ "live" -> "board" -> "loop" over the defaults file's "live" -> "loop", so a config copy
-    older than the card still serves (it lists no project and has no buttons)."""
-    try:
-        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["loop"]
-    except (OSError, ValueError, KeyError):
-        base = {}
-    return _over(base, conf.section("live")["board"].get("loop") or {})
+    """ "live" -> "board" -> "loop" over the defaults file's "live" -> "loop" (conf.layered, dict
+    by dict), so a config copy older than the card still serves (it lists no project and has no
+    buttons)."""
+    return conf.layered(("live", "loop"), ("live", "board", "loop"))
 
 
 def buttons(c: dict | None = None) -> dict | None:
