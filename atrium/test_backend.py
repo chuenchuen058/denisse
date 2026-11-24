@@ -158,7 +158,7 @@ class OpenTabTest(Base):
         self.assertTrue(beat["code"]["stale"])
 
     def test_the_page_keeps_its_files_while_the_hub_is_stale(self):
-        take = JS.split("function take(d)")[1].split("\n}\n")[0]
+        take = JS.split("function take(d, n)")[1].split("\n}\n")[0]
         self.assertIn("f.page !== loaded && !stale", take)
         self.assertIn("loaded = f.page", take)
         self.assertIn("f.code && f.code.stale", take)

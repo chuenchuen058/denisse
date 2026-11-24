@@ -321,7 +321,7 @@
     "poll_s": 2,
     "refresh_s": 60,
     "keepalive_s": 15,
-    "_fresh": "Robustness (18 Nov 2026: the page needed a manual reload after the server restarted). Reconnecting: retry_ms = the first wait before the page asks for the stream again (also sent to the browser as the stream's retry: line), times retry_grow after each failed try, never above retry_max_ms; silent_s = a stream that has sent nothing for this long (keepalive_s is the longest it should be quiet) is dropped and opened again; reload_on_new_page = a tab whose page files (app.js, style.css, index.html) changed under it reloads itself, so a restart with new code needs no click. The stamp: the header's 'last updated hh:mm' is when the data was last built (time_format); it turns amber, with words.old, once that is more than amber_after_s ago (a build that keeps failing, or a lost connection); not while game mode is on unless amber_in_game_mode (nothing is rebuilt then, by design). stamp_chars = length of the page files' stamp. page = the keys sent to app.js. Same keys in atrium/config_defaults.json.",
+    "_fresh": "Robustness (18 Nov 2026: the page needed a manual reload after the server restarted). Reconnecting: retry_ms = the first wait before the page asks for the stream again (also sent to the browser as the stream's retry: line), times retry_grow after each failed try, never above retry_max_ms; silent_s = a stream that has sent nothing for this long (keepalive_s is the longest it should be quiet) is dropped and opened again; reload_on_new_page = a tab whose page files (app.js, style.css, index.html) changed under it reloads itself, so a restart with new code needs no click. The stamp: the header's 'last updated hh:mm' is when the data was last built (time_format); it turns amber, with words.old, once that is more than amber_after_s ago (a build that keeps failing, or a lost connection); not while game mode is on unless amber_in_game_mode (nothing is rebuilt then, by design). stamp_chars = length of the page files' stamp. Late answers (23 Nov 2026 review: a /data answered after a newer update put the older board back): within one server run a tab drops a copy whose version is older than the one it shows, or the same version from an earlier day; a copy from another run is taken only when it was asked for after the last copy taken, and never from a run the tab has already left; runs_kept = how many left runs a tab remembers. page = the keys sent to app.js. Same keys in atrium/config_defaults.json.",
     "fresh": {
       "retry_ms": 2000,
       "retry_grow": 1.5,
@@ -332,11 +332,12 @@
       "amber_in_game_mode": false,
       "time_format": "%H:%M",
       "stamp_chars": 12,
+      "runs_kept": 8,
       "_unwatched": "A watched .review folder the last poll could not list (gone, access denied): the stamp names up to unwatched_max of them and turns amber, until a poll lists them again.",
       "unwatched_max": 3,
       "unwatched_join": ", ",
       "unwatched_more": "{what} and {n} more",
-      "page": ["retry_ms", "retry_grow", "retry_max_ms", "silent_s", "reload_on_new_page", "amber_after_s", "amber_in_game_mode", "words"],
+      "page": ["retry_ms", "retry_grow", "retry_max_ms", "silent_s", "reload_on_new_page", "amber_after_s", "amber_in_game_mode", "runs_kept", "words"],
       "words": {
         "updated": "last updated {time}",
         "old": "last updated {time} · {min} min ago",

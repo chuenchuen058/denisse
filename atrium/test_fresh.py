@@ -13,7 +13,10 @@ import http.client
 import json
 import re
 import shutil
+import subprocess
+import tempfile
 import time
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -209,6 +212,137 @@ class PageTest(Base):
         self.assertIn("setTimeout(tick", tick)
 
 
+NODE = shutil.which("node")
+# app.js under node with just enough of a page: a fetch whose answers the test hands back in any
+# order, a stream it speaks on when it likes, and a draw() that only counts. Each step prints what
+# the tab then shows (version, day, run, the light "loop" field) and how many redraws there were.
+LATE = r"""
+const fs = require("fs"), vm = require("vm");
+const asks = [], streams = [];
+class EventSource {
+  constructor(url) { this.url = url; this.on = {}; this.readyState = 1; streams.push(this); }
+  addEventListener(t, f) { this.on[t] = f; }
+  close() { this.readyState = 2; }
+  send(t, d) { this.on[t]({data: JSON.stringify(d)}); }
+}
+EventSource.CLOSED = 2;
+const document = {hidden: false, documentElement: {style: {setProperty() {}, removeProperty() {}}, dataset: {}},
+  addEventListener() {}, getElementById() { return null; }, querySelectorAll() { return []; }};
+const ctx = vm.createContext({document, location: {search: "", reload() { throw new Error("reloaded"); }},
+  URLSearchParams, console, setTimeout, clearTimeout, EventSource,
+  matchMedia: () => ({matches: false, addEventListener() {}}), addEventListener() {}, confirm: () => true,
+  localStorage: {getItem() { return null; }, setItem() {}}, Date, JSON, Promise, String, Object, Math,
+  fetch(url) { return new Promise(res => asks.push(d => res({ok: true, json: () => Promise.resolve(d)}))); }});
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
+let draws = 0;
+ctx.draw = () => { draws++; }; ctx.tick = () => {}; ctx.stamp = () => {}; ctx.outdated = () => {};
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
+const F = JSON.parse(process.argv[3]);
+const board = (boot, version, day, tag) => ({version, day, now_h: 1, loop: tag || null, board: {},
+  fresh: Object.assign({}, F, {boot, page: "p", code: {stale: false}})});
+const shown = () => vm.runInContext("D && {version: D.version, day: D.day, boot: D.fresh.boot, loop: D.loop}", ctx);
+const ask = () => { ctx.fetchData(); return asks.length - 1; };  // a /data asked now: answered later
+const answer = async (i, d) => { asks[i](d); await settle(); };
+const S = () => streams[streams.length - 1];
+const out = {};
+const note = k => { out[k] = Object.assign({draws}, shown()); };
+(async () => {
+  // connect() at load: a /data (asks[0]) and a stream
+  await answer(0, board("A", 1, "2026-06-15"));
+  note("first");
+  // two /data out at once, answered newest first
+  const r1 = ask(), r2 = ask();
+  await answer(r2, board("A", 3, "2026-06-15"));
+  await answer(r1, board("A", 2, "2026-06-15"));
+  note("http_reordered");
+  // a /data asked, then the stream brings a newer update, then the /data answers with its older one
+  const r3 = ask();
+  S().send("update", board("A", 4, "2026-06-15", "stream"));
+  await answer(r3, board("A", 3, "2026-06-15", "late"));
+  note("http_after_stream");
+  // the same version again: asked earlier, it changes nothing; asked later, only the light fields
+  const r4 = ask(), r5 = ask();
+  await answer(r5, board("A", 4, "2026-06-15", "newer dup"));
+  await answer(r4, board("A", 4, "2026-06-15", "older dup"));
+  note("duplicates");
+  // midnight: the same version on the next day redraws; a late one from yesterday does not undo it
+  const r6 = ask();
+  S().send("update", board("A", 4, "2026-06-16", "midnight"));
+  await answer(r6, board("A", 4, "2026-06-15", "yesterday"));
+  note("midnight");
+  const r7 = ask();
+  S().send("update", board("A", 5, "2026-06-16"));
+  await answer(r7, board("A", 4, "2026-06-15"));
+  note("midnight_older_version");
+  // the hub restarts: a /data asked of the old run is answered after the new run's first update
+  const r8 = ask();
+  S().send("update", board("B", 1, "2026-06-16", "restarted"));
+  note("restart");
+  await answer(r8, board("A", 6, "2026-06-16"));
+  note("old_boot_late");
+  // a run never seen, answering an ask made before the new run's update: also an old one
+  const r9 = ask();
+  S().send("update", board("B", 2, "2026-06-16"));
+  await answer(r9, board("Z", 9, "2026-06-16"));
+  note("unseen_boot_late");
+  // the run this tab left can never come back, even asked later
+  await answer(ask(), board("A", 7, "2026-06-16"));
+  note("left_boot_asked_later");
+  // a second restart, found by a /data asked after everything shown: taken from version 1
+  await answer(ask(), board("C", 1, "2026-06-16", "second restart"));
+  note("restart_by_http");
+  out.dropped = vm.runInContext("dropped", ctx);
+  out.left = vm.runInContext("left", ctx);
+  console.log(JSON.stringify(out));
+})().catch(e => { console.error(e && e.stack || e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(NODE, "node is not on PATH")
+class LateAnswerTest(Base):
+    """atrium/ROADMAP.md "Reject late board responses" (Codex, 23 Nov 2026): take() accepted any
+    version that differed, so a /data answered after a newer update put the older board back."""
+
+    def run_page(self, fresh=None):
+        page = {k: FRESH[k] for k in FRESH["page"]}
+        page.update(fresh or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "late.js"
+            script.write_text(LATE, encoding="utf-8")
+            run = subprocess.run([NODE, str(script), str(PAGE / "app.js"), json.dumps(page)],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_late_answers_never_put_an_older_board_back(self):
+        out = self.run_page()
+        seen = lambda k: (out[k]["boot"], out[k]["version"], out[k]["day"])
+        self.assertEqual(seen("first"), ("A", 1, "2026-06-15"))
+        self.assertEqual(seen("http_reordered"), ("A", 3, "2026-06-15"))
+        self.assertEqual(out["http_reordered"]["draws"], 2)  # version 2, late, was not drawn
+        self.assertEqual((seen("http_after_stream"), out["http_after_stream"]["loop"]), (("A", 4, "2026-06-15"), "stream"))
+        # a duplicate redraws nothing; the later ask's light fields stay, the earlier ask's do not
+        self.assertEqual(out["duplicates"]["draws"], out["http_after_stream"]["draws"])
+        self.assertEqual(out["duplicates"]["loop"], "newer dup")
+        self.assertEqual((seen("midnight"), out["midnight"]["loop"]), (("A", 4, "2026-06-16"), "midnight"))
+        self.assertEqual(out["midnight"]["draws"], out["duplicates"]["draws"] + 1)
+        self.assertEqual(seen("midnight_older_version"), ("A", 5, "2026-06-16"))
+        # a restart counts from 1 again and is taken; the old run's late answer is not
+        self.assertEqual((seen("restart"), out["restart"]["loop"]), (("B", 1, "2026-06-16"), "restarted"))
+        self.assertEqual(out["old_boot_late"], out["restart"])
+        self.assertEqual(seen("unseen_boot_late"), ("B", 2, "2026-06-16"))
+        self.assertEqual(seen("left_boot_asked_later"), ("B", 2, "2026-06-16"))
+        self.assertEqual((seen("restart_by_http"), out["restart_by_http"]["loop"]), (("C", 1, "2026-06-16"), "second restart"))
+        self.assertEqual(out["left"], ["A", "B"])
+        self.assertEqual(out["dropped"], 8)
+
+    def test_the_runs_remembered_are_the_configs(self):
+        self.assertEqual(self.run_page({"runs_kept": 1})["left"], ["B"])
+
+    def test_the_page_gets_the_setting(self):
+        self.assertEqual(self.data(self.serve())["fresh"]["runs_kept"], FRESH["runs_kept"])
+        self.assertIn("f.runs_kept", PAGE.joinpath("app.js").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
-    import unittest
     unittest.main(verbosity=2)

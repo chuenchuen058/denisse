@@ -560,8 +560,31 @@ function live(on) {
 // number happens to match; page files other than the ones this tab runs mean it reloads itself,
 // but not while the server's own code is stale: its /data is the old version's, and so is this
 // tab's app.js, which is the pair that works (atrium/backend.py). The restarted hub reloads it.
-function take(d) {
+// Late answers (23 Nov 2026 review: a /data asked before an update but answered after it put the
+// older board back, old task states and buttons with it). Every answer has a number in the order
+// this tab met it: a /data its ask's (asked before an update arrives = smaller), a stream update
+// its arrival's. Within one server run the version decides: an older one, or the same one from an
+// earlier day, is dropped, and the same one answered for an earlier ask changes nothing. Another
+// run is taken only when it was asked for after the answer last taken and is not one this tab has
+// left (up to f.runs_kept of those remembered): a restarted hub counts from 1 again and is taken.
+let asked = 0, lastAsk = 0, dropped = 0;  // answers numbered so far, the last one taken's, how many were late
+const left = [];  // server runs this tab has left, newest last
+function late(d, n) {
+  const was = D && D.fresh, f = d.fresh;
+  if (!was || !f) return false;
+  if (f.boot !== was.boot) return left.includes(f.boot) || n < lastAsk;
+  if (d.version !== D.version) return d.version < D.version;
+  return (d.day || "") < (D.day || "") || (n < lastAsk && d.day === D.day);
+}
+function take(d, n) {
+  if (n === undefined) n = ++asked;  // an answer nobody numbered is as new as it gets
+  if (late(d, n)) { dropped++; return; }
   const first = !D, was = D && D.fresh, f = d.fresh;
+  if (was && f && f.boot !== was.boot && !left.includes(was.boot)) {
+    left.push(was.boot);
+    left.splice(0, Math.max(0, left.length - Math.max(1, f.runs_kept || 1)));
+  }
+  lastAsk = Math.max(lastAsk, n);
   if (f && loaded === null) loaded = f.page;
   const stale = !!(f && f.code && f.code.stale);
   if (f && !ONCE && f.reload_on_new_page && f.page !== loaded && !stale) return location.reload();
@@ -586,10 +609,11 @@ function beat(s) {
   live(true);
 }
 function fetchData() {
+  const n = ++asked;  // numbered when asked: an update that arrives before the answer is newer than it
   return fetch("data")
     .then(r => r.ok ? r.json() : r.text().then(t => { throw Object.assign(new Error(t), {said: true}); }))
-    .then(take)
-    .catch(err => { live(false); if (!D && err.said) $("foot").textContent = err.message; });  // nothing built yet: the server's reason
+    .then(d => take(d, n))
+    .catch(err => { if (n < lastAsk) return; live(false); if (!D && err.said) $("foot").textContent = err.message; });  // nothing built yet: the server's reason
 }
 
 // -- the stream, and getting it back --------------------------------------------------------
