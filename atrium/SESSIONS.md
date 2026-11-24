@@ -197,3 +197,10 @@ One entry per Claude Code session working through atrium/ROADMAP.md, newest last
 - Switch: `live.loop.observe.per_build` in config_defaults.json (default on). config.json is not touched: it still holds the other session's uncommitted `context` block. Set `live.board.loop.observe.per_build: false` there to go back to per-card reads.
 - Tests: test_loop_observe.py has 11 tests, all pass. Whole atrium suite: 699 of 700 pass. The one failure is test_context, from another session's uncommitted context-pack work.
 - Chuen to check: restart the Atrium app (Restart hub). Nothing on the page looks different.
+
+## 2026-11-24 06:28 - Centralize configuration overlays (commit dd0e131)
+- `conf.layered()` / `conf.overlay()` in atrium/conf.py are now the one place a block from config.json is laid over config_defaults.json. The 14 helpers in board, loop, freshness, live, backend, keats_pull, suggest and snapshot call them. `loop._over`, `suggest._merge` and the per-module `DEFAULTS` reads are gone. Each helper keeps its merge rule: deep, or flat with named blocks merged key by key. Both rules are documented in `conf.overlay`.
+- The defaults file is now held like config.json: read once per page build inside `conf.held()`, and fresh between builds. Before, every helper call parsed the whole file again. A full `live.collect()` now reads each file once. Callers get their own copy, so nothing can leak between cards.
+- One small change: suggest used to keep `_` note keys from the defaults. They are dropped now, like everywhere else. Nothing reads them.
+- Tests: 8 new in test_atrium_config (all pass). test_tail, test_freshness and test_needs now point at conf. Whole atrium suite: 710 of 711 pass. The one failure is test_context, from another session's uncommitted context-pack work.
+- Chuen to check: restart the Atrium app (Restart hub). Nothing on the page should look different. config.json was not touched. `.claude-scratch-overlay-*` are scratch files you can delete.
