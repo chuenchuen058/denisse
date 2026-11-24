@@ -38,6 +38,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from types import MappingProxyType
 
 from . import board, conf, run_claude, snapshot
 
@@ -465,6 +466,71 @@ def status(p: dict, c: dict, now: dt.datetime, fresh: bool = False) -> dict:
     return st
 
 
+def _freeze(v):
+    """v with every dict a read-only mapping and every list a tuple, all the way down (other
+    objects, such as a pending Start's Popen, are left as they are)."""
+    if isinstance(v, dict):
+        return MappingProxyType({k: _freeze(x) for k, x in v.items()})
+    if isinstance(v, (list, tuple)):
+        return tuple(_freeze(x) for x in v)
+    return v
+
+
+class Observations:
+    """One board build's view of the loops (Codex review, 23 Nov 2026): status() is asked once
+    per canonical repo (repo_key), whichever card asks first, and every later card gets that same
+    frozen answer, so a loop that starts or stops while the page is being built cannot read
+    "building" on one card and "exited" on the next. A repo that could not be read raises the
+    same error for every card. cfg: the Loop config the observations were made under (read once,
+    on first use), which the cards read the states with. Start / Stop never use this: they call
+    status(fresh=True) themselves. One object per build; a lock keeps two threads of one build
+    from reading a repo twice."""
+
+    def __init__(self, now: dt.datetime, c: dict | None = None):
+        self.now, self._c, self._got, self._lock = now, c, {}, threading.Lock()
+
+    @property
+    def cfg(self) -> dict:
+        if self._c is None:
+            self._c = cfg()
+        return self._c
+
+    def of(self, p: dict):
+        """p's frozen status() as first seen in this build."""
+        key = repo_key(p)
+        with self._lock:
+            if key not in self._got:
+                try:
+                    self._got[key] = (_freeze(status(p, self.cfg, self.now)), None)
+                except Exception as exc:  # noqa: BLE001 -- kept, and raised to each card that asks
+                    self._got[key] = (None, exc)
+            got, exc = self._got[key]
+        if exc is not None:
+            raise exc
+        return got
+
+
+SEEN_KEY = "loop_seen"  # where board.build keeps the build's Observations in its data
+
+
+def observed(x: dict) -> Observations:
+    """The build's Observations (board.build puts one in x when observe.per_build is on); a new
+    one otherwise, so a card built on its own reads the loops as it always did."""
+    ob = x.get(SEEN_KEY) if isinstance(x, dict) else None
+    return ob if isinstance(ob, Observations) else Observations(x["now"])
+
+
+def observing(x: dict) -> dict:
+    """x with a new Observations for this build, unless observe.per_build is off (or the Loop
+    config cannot be read: then each card reads, and says, for itself)."""
+    try:
+        c = cfg()
+        on = (c.get("observe") or {}).get("per_build", True)
+    except Exception:  # noqa: BLE001
+        return x
+    return dict(x, **{SEEN_KEY: Observations(x["now"], c)}) if on else x
+
+
 def _tail(p: Path, n: int) -> snapshot.Tail | None:
     """snapshot.tail(p, n), None when p can't be read (no log yet, locked)."""
     try:
@@ -490,11 +556,12 @@ def _button(action: str, p: dict, w: dict) -> str:
             f'{board.e(w[action])}</button>')
 
 
-def row(p: dict, c: dict, now: dt.datetime) -> str:
+def row(p: dict, c: dict, now: dt.datetime, st=None) -> str:
     """One project's loop: its name, the state, sessions today and the buttons; the item and how
-    long it has been on it; why it stopped; the newest session's last actions."""
+    long it has been on it; why it stopped; the newest session's last actions. st: its status as
+    this build observed it (Observations.of), else read now."""
     e, w = board.e, c["words"]
-    st = status(p, c, now)
+    st = status(p, c, now) if st is None else st
     stamp = lambda t: board._when(t, now, c["time_today"], c["time_other"])  # noqa: E731
     name = f'<b class="pn">{e(p["name"])}</b>'
     if not st["at"]:  # never run here, or a log with no line the config knows: say which
@@ -549,11 +616,12 @@ def row(p: dict, c: dict, now: dt.datetime) -> str:
 
 
 def card(x: dict) -> str:
-    c = cfg()
+    ob = observed(x)
+    c = ob.cfg
     rows = []
     for p in c.get("projects") or []:
         try:
-            rows.append(row(p, c, x["now"]))
+            rows.append(row(p, c, x["now"], ob.of(p)))
         except Exception as exc:  # noqa: BLE001 -- one loop's failure is its own line, not the card's
             name = p.get("name", "") if isinstance(p, dict) else ""
             why = x["words"].get("cant_build", "{why}").format(why=type(exc).__name__)

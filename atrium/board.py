@@ -537,12 +537,13 @@ def need_rows(x: dict, runs: list[dict], c: dict) -> tuple[list[dict], list[str]
     reads already: the loops' logs and processes (loop.status), the running tasks, the tasks table."""
     from . import loop
     nw, rows, problems = c["words"], [], []
-    lc = loop.cfg()
+    ob = loop.observed(x)  # the build's one look at each loop, shared with the other cards
+    lc = ob.cfg
     on = loop.buttons(lc)
     for p in lc.get("projects") or []:
         name = p.get("name", "") if isinstance(p, dict) else ""
         try:
-            st = loop.status(p, lc, x["now"])
+            st = ob.of(p)
             key = ("loop", loop.repo_key(p))
         except Exception as exc:  # noqa: BLE001 -- one loop that cannot be read is said, not taken for a need
             problems.append(nw["cant_loop"].format(name=name, why=type(exc).__name__))
@@ -724,24 +725,26 @@ def match_item(said: str, items: list[dict], min_chars: int) -> int | None:
     return hits[0] if len(hits) == 1 else None
 
 
-def roadmap_activity(key, items: list[dict], now: dt.datetime, c: dict) -> dict:
+def roadmap_activity(key, items: list[dict], now: dt.datetime, c: dict, ob=None) -> dict:
     """What the loop under live.board.loop key `key` is doing to a roadmap's items: {mode, index,
     label, why}. mode: none (no loop key, or no such loop), active (index: the open item its session
     is on, the loop's process confirmed running), idle (the loop is not on an item: stopped,
     sleeping, between sessions...) or unknown (it is, or may be, on one, but which item or whether
     its process runs could not be told). label: the Loop card's words for its state; why: the
-    roadmaps words.act_* saying why no item is claimed. c: roadmaps_cfg()."""
+    roadmaps words.act_* saying why no item is claimed. c: roadmaps_cfg(). ob: the build's
+    loop.Observations (loop.observed), else the loop is read now."""
     out = {"mode": "none", "index": None, "label": "", "why": ""}
     if not key or not items:
         return out
     from . import loop  # atrium/loop.py imports this module
-    lc = loop.cfg()
+    ob = ob or loop.Observations(now)
+    lc = ob.cfg
     p = next((p for p in lc.get("projects") or [] if isinstance(p, dict) and p.get("key") == key), None)
     if not p:
         return out
     w, states = c["words"], lc["words"]["state"]
     try:
-        st = loop.status(p, lc, now)
+        st = ob.of(p)
     except Exception:  # noqa: BLE001 -- a loop that cannot be read claims no item
         return dict(out, mode="unknown", label=states.get(lc["unknown_state"], ""), why=w["act_unverified"])
     when = _when(st["until"], now, lc["time_today"], lc["time_other"]) if st.get("until") else ""
@@ -779,7 +782,7 @@ def item_title(line: str, g: dict) -> str:
     return _title_of(line, re.compile(g["title_end"]), re.compile(g["title_lead"]) if g.get("title_lead") else None)
 
 
-def _roadmap_kids(g: dict, c: dict, now: dt.datetime | None = None) -> list[str]:
+def _roadmap_kids(g: dict, c: dict, now: dt.datetime | None = None, ob=None) -> list[str]:
     rc = roadmaps_cfg()
     r = read_roadmap(g)  # the group's own keys over the Projects card's reading (roadmaps.parse)
     items = r["items"]
@@ -787,7 +790,7 @@ def _roadmap_kids(g: dict, c: dict, now: dt.datetime | None = None) -> list[str]
         return [f'<li>{_node(g.get("error_class", ""), _cut(roadmap_problem(r, g["path"]), c["item_chars"]))}</li>']
     if not items:  # no file or no checklist: no branch, as an empty hot.md section has none
         return []
-    act = roadmap_activity(g.get("loop"), items, now or dt.datetime.now(), rc)
+    act = roadmap_activity(g.get("loop"), items, now or dt.datetime.now(), rc, ob)
     if act["mode"] == "active":  # only the item a running session is on is "now"
         items[act["index"]] = dict(items[act["index"]], status="now")
     kids = []
@@ -864,7 +867,8 @@ def _tree_kids(g: dict, c: dict, x: dict, done_re, skip: set, labels: dict) -> l
                 leaves += f'<li>{_node(s["class"], x["live_words"]["more_files"].format(n=more))}</li>'
             kids.append(f'<li>{_node(s["class"], s["label"], str(len(rows)))}<ul>{leaves}</ul></li>')
     elif g["source"] == "roadmap":
-        kids = _roadmap_kids(g, c, x["now"])
+        from . import loop  # atrium/loop.py imports this module
+        kids = _roadmap_kids(g, c, x["now"], loop.observed(x))
     return kids
 
 
@@ -1051,7 +1055,8 @@ def allowance_rows(x: dict) -> str:
     quota = tokens.update(x["state"], now).get("quota") or {}
     reporting = {s.get("agent") for s in _b()["tokens"]["sources"] if isinstance(s.get("quota"), dict)}
     agents = {ag["lane"]: ag for ag in x.get("agents") or []}
-    lc = loop.cfg()
+    ob = loop.observed(x)
+    lc = ob.cfg
     loops = {p.get("key"): p for p in lc.get("projects") or [] if isinstance(p, dict)}
     out = []
     for g in a["groups"]:
@@ -1076,7 +1081,7 @@ def allowance_rows(x: dict) -> str:
             who = p.get("name") or key
             users.append(w["user_loop"].format(name=who))
             try:
-                st = loop.status(p, lc, now)
+                st = ob.of(p)
             except Exception:  # noqa: BLE001 -- the Loop card says why; here it adds no record
                 continue
             if st["state"] in a["sleep_states"] and st.get("until") and st["until"] > now:
@@ -1208,14 +1213,15 @@ def _orchestra_today(x: dict, c: dict, since: dt.datetime) -> list[dict]:
     return rows
 
 
-def _loop_today(p: dict, lc: dict, c: dict, now: dt.datetime, since: dt.datetime) -> list[dict]:
+def _loop_today(p: dict, lc: dict, c: dict, now: dt.datetime, since: dt.datetime, st=None) -> list[dict]:
     """One loop's sessions today as Today rows: the sessions on one item (retries, a model
     fallback) are one row, its status the last one's. A session's status: its end line's result
     (loop.results), what cut it short (loop.cut), or, for the log's last session, the loop's
-    verified state: running only while its process is confirmed (loop.status)."""
+    verified state: running only while its process is confirmed (loop.status). st: its status as
+    this build observed it (loop.Observations.of), else read now."""
     from . import loop
     w, cl = c["words"], c["loop"]
-    st = loop.status(p, lc, now)
+    st = loop.status(p, lc, now) if st is None else st
     source = w["loop_source"].format(name=p.get("name", ""))
     href = "#" + lc["anchor"].format(key=p["key"]) if lc.get("anchor") else ""
     rows: dict[str, dict] = {}
@@ -1295,7 +1301,8 @@ def today_rows(x: dict, c: dict | None = None) -> tuple[list[dict], list[str], b
                 rows += got
             elif src == "loop":
                 from . import loop
-                lc = loop.cfg()
+                ob = loop.observed(x)
+                lc = ob.cfg
                 repos = set()
                 for p in lc.get("projects") or []:
                     name = p.get("name", "") if isinstance(p, dict) else ""
@@ -1304,7 +1311,7 @@ def today_rows(x: dict, c: dict | None = None) -> tuple[list[dict], list[str], b
                         if key in repos:  # two entries naming one repo: its sessions once
                             continue
                         repos.add(key)
-                        rows += _loop_today(p, lc, c, now, since)
+                        rows += _loop_today(p, lc, c, now, since, ob.of(p))
                     except Exception as exc:  # noqa: BLE001 -- one loop that cannot be read is its own line
                         problems.append(w["cant_source"].format(name=w["loop_source"].format(name=name), why=type(exc).__name__))
             elif src == "do_next":
@@ -1769,7 +1776,8 @@ def project_row(p: dict, c: dict, x: dict) -> str:
     done, total, blocked = len(by.get("done", [])), len(items), len(by.get("blocked", []))
     pct = round(100 * done / total)
     flag = w["blocked"].format(n=blocked) if blocked else ""
-    act = roadmap_activity(p.get("loop"), items, x["now"], c)
+    from . import loop  # atrium/loop.py imports this module
+    act = roadmap_activity(p.get("loop"), items, x["now"], c, loop.observed(x))
     # on the row: the item a running session is on, else the first open one (as up next)
     shown = act["index"] if act["mode"] == "active" else next((i for i, r in enumerate(items) if r["status"] == "todo"), None)
     if shown is not None:
@@ -1947,6 +1955,8 @@ def build(x: dict) -> dict:
     b = _b()
     log, got = log_tail()
     x = dict(x, words=b["words"], log=log)
+    from . import loop  # atrium/loop.py imports this module
+    x = loop.observing(x)  # each loop read once for the whole build: every card the same answer
     if "counts" not in x:
         x["counts"] = day_counts(x["state"], x["now"], x["log"], *_open_ids(x["t"]))
     try:

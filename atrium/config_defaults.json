@@ -528,6 +528,8 @@
                   "page_words": ["failed", "busy"]},
       "dir": ".claude-loop", "log_file": "loop.log", "stop_file": "STOP", "session_glob": "session-*.log",
       "anchor": "loop-{key}",
+      "_observe": "per_build: each board build reads every loop (by its canonical repo) once and gives that one frozen observation to the Needs a look, Projects, Tree, Limits, Today and Loop cards, so a loop that changes mid-build cannot read two ways on one page; false = each card reads it again (the old way). Start / Stop always look again for themselves.",
+      "observe": {"per_build": true},
       "log_lines": 400, "session_tail_lines": 300, "max_actions": 5, "action_chars": 110, "item_chars": 90,
       "time_today": "%H:%M", "time_other": "%d %b %H:%M",
       "line_pattern": "^(?P<stamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}) (?P<rest>.*)$",
