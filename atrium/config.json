@@ -1197,6 +1197,32 @@
         "vars": {"tap": "44px"},
         "words": {"activity": "The last {n} events"}
       },
+      "_focus": "Study focus view (Codex review 2, 23 Nov 2026; board.focus_page, app.js focus*). An opt-in way of showing the page: inside one of his study slots (slots, else suggest.study_slots, HH:MM local, from in, to out; none on a day off: days_off, else suggest.days_off) it comes on by itself; the header's Focus button (and interactive.keys.focus) switches it by hand, and that choice lasts until override: boundary = the next start or end of a slot (else midnight), day = midnight; then the slots decide again. The choice is kept in the browser (storage_key), so a reload or a restarted hub keeps it. While on: only the cards in cards show, in that order; inside each, its rows (rows, by card key) that do not match keep are hidden. keep: the selected study task (data-focus-pick: the first pick in pick_card, else the first pick_fallback, '' = none), its deadline (data-focus-due: the due rows of due_card whose due_attr is the pick's id, else the first due_fallback due rows) and urgent failures (a failed Today row, a Needs row of an alert kind). Every fold and source line (folds) is shut, and nothing moves (numbers, bars, rings and pointers stand still; CSS transitions and animations off). Ending it puts the page back as it was: the other cards, their order, the folds and what was opened. Focus sends nothing to the server: no loop, KEATS, game mode or Orchestra request. words: the button (label_on, {to} = when the slot or the choice ends, midnight past the last edge) and its title ({slots} = each slot as words.slot, joined by slots_join; no_slots; day_off). Same keys in atrium/config_defaults.json \"live\" -> \"focus\", laid under these.",
+      "focus": {
+        "on": true,
+        "slots": null,
+        "days_off": null,
+        "storage_key": "atrium-focus",
+        "override": "boundary",
+        "cards": ["do_next", "today", "needs_look"],
+        "rows": {"do_next": "ul.do-next > li", "today": "ul > li", "needs_look": "ul.needs > li"},
+        "keep": "[data-focus-pick], [data-focus-due], li[data-today=\"failed\"], li[data-need-alert]",
+        "pick_card": "do_next",
+        "pick": "li.sg.study",
+        "pick_fallback": "li.sg",
+        "due_card": "today",
+        "due": "li[data-today=\"due\"]",
+        "due_attr": "data-sg",
+        "due_fallback": 1,
+        "folds": "details[data-fold], details[data-src], details.why-these",
+        "words": {"label_off": "Focus", "label_on": "Focus until {to}",
+                  "title_off": "Study focus: only the study task, its deadline and what failed. Comes on by itself in your study slots ({slots})",
+                  "title_slot": "In your study slot until {to}. Press to leave focus until then",
+                  "title_hand_on": "Focus on by hand until {to}. Press to go back to your slots",
+                  "title_hand_off": "Focus off by hand until {to}. Press to go back to your slots",
+                  "midnight": "midnight", "slot": "{from} to {to}", "slots_join": ", ", "no_slots": "none set",
+                  "day_off": "none today, a day off"}
+      },
       "_freshness": "Each card's own sources (Codex review, 20 Nov 2026: the header's 'last updated' is when the board was built, while a card can show a state.json written days before). atrium/freshness.py adds to the foot of every card listed in cards a small line (a <details>, shut until clicked; app.js keeps it open across updates): the oldest of its sources' ages, or the worst of them in order (failed = could not be read this build, with when this hub last read it; stale = older than its stale_after_s; ok; unknown = read but has no time of its own, no_time says why; live = asked afresh at every build). Opened: one row per source (when it was written, how long ago, when it was last read) and the card's build time, kept apart. While game mode is on (nothing is rebuilt) live.dress makes every line say so (sum_frozen) with a row why. sources: name = what the row calls it (only names and times are shown, never contents); kind file (default; root review / vault / a folder, path a string, a list or a glob: the newest mtime of them, a folder's newest of its entries unless entries is false; read json / text / stat / any = at least one of them there), projects (the Projects card's roadmaps and repo heads), loops (the Loop card's logs and STOP files), live, unknown; tables = snapshot tables whose failure this build is this source's failed read. classes: the status dot of each state (style.css .sd). ages: [seconds, word] largest first, else words.age_now. Same keys in atrium/config_defaults.json \"live\" -> \"freshness\", laid under these.",
       "freshness": {
         "class": "src",
@@ -1358,7 +1384,7 @@
           {"selector": "[data-key=\"tokens\"] .cells > div:nth-child(3)", "text": "The same count since the first of this month."},
           {"selector": "[data-key=\"tokens\"] .cells > div:nth-child(4)", "text": "The same count since the all-time start date; the records may begin later."}
         ],
-        "keys": {"theme": "t", "filter": "/", "close": "Escape", "help": "?"},
+        "keys": {"theme": "t", "filter": "/", "close": "Escape", "help": "?", "focus": "f"},
         "_keyboard": "Keyboard-only use (Codex review, 20 Nov 2026; ROADMAP 'Complete keyboard navigation'). rows: what Tab reaches and an activate key opens like a click, on top of the cards and rows that open in place (expand): a task row opens its drawer, a hot.md bullet asks first then runs, as with the mouse. native: elements that are focusable and pressable by themselves (left as they are). editable: where typing goes, so no page shortcut fires there (Escape in the filter still clears it). activate: the KeyboardEvent.key values that press a focused row or card. cycle: the key that moves focus (kept inside the open drawer). focusable: what Tab cycles through inside the drawer while it is open (the rest of the page is inert then, and focus goes back where it was on close). scopes: the parts of the page a live update redraws; the focused element in one is found again after the redraw by the ids it carries (the first attributes it has of ids, with their values), else by its place, and focused again. button: the header's Keys button (also keys.help) that opens help in the drawer: rows, each one key of keys by name (gamemode = game mode's own key, activate = the activate keys) or literal keys, and what it does. key_names: how a key is written on its keycap. words: the drawer's accessible names, the help's heading, the joiner between keys.",
         "keyboard": {
           "rows": "[data-task], li[data-run]",
@@ -1378,6 +1404,7 @@
             {"key": "close", "text": "Close the drawer; in the filter, clear it"},
             {"key": "filter", "text": "Jump to the filter"},
             {"key": "theme", "text": "Switch the theme"},
+            {"key": "focus", "text": "Turn the study focus view on or off"},
             {"key": "gamemode", "text": "Turn game mode on or off"},
             {"key": "help", "text": "Show these keys"}
           ]

@@ -371,7 +371,7 @@ def _header(x: dict, runs: list[dict]) -> tuple[dict, str]:
             f'<h1 data-section="title">{e(b["title"])}</h1></div>'
             f'<div class="right"><div class="pill" data-section="pill"><span class="dot {level}" id="dot"></span>'
             f'<span>{e(pill)}</span><span id="state"></span></div>'
-            f'<button class="theme" id="theme" type="button">{e(lw["theme"])}</button>'
+            f'{focus_button()}<button class="theme" id="theme" type="button">{e(lw["theme"])}</button>'
             f'{interact.help_button()}</div>')
     return {"level": level, "text": text, "pill": pill}, head
 
@@ -616,7 +616,9 @@ def _needs_look(x: dict, runs: list[dict] | None = None) -> tuple[str, bool]:
         n[r["kind"]] = n.get(r["kind"], 0) + 1
     sub = nw["count_join"].join(nw["count"].get(k, "{n}").format(n=v) for k, v in n.items()) or w["needs_none"]
     shown = rows[:c["max"]]
-    items = "".join(_need_li(r, c) for r in shown)
+    # an alert kind's row says so (data-need-alert): the study focus view keeps only those (focus_cfg)
+    items = "".join(_need_li(r, c).replace(">", ' data-need-alert="">', 1) if r["kind"] in c["alert_kinds"]
+                    else _need_li(r, c) for r in shown)
     if len(rows) > len(shown):
         items += f'<li class="more">{e(nw["more"].format(n=len(rows) - len(shown)))}</li>'
     html_out = (f'<div class="big">{len(rows)}</div><div class="why">{e(sub)}</div>'
@@ -1270,7 +1272,7 @@ def _due_today(x: dict, c: dict) -> list[dict]:
         what = w["due_today"] if days <= 0 else w["due_in"].format(days=days, date=due.strftime(c["due_format"]))
         rows.append({"status": "due", "source": w["do_next"], "at": dt.datetime.combine(due, dt.time()), "due": due,
                      "title": it.get("title", ""), "what": what, "cls": c["class"]["due"], "task": "",
-                     "href": it.get("link") or "", "key": ("due", it.get("id"))})
+                     "href": it.get("link") or "", "key": ("due", it.get("id")), "sg": it.get("id") or ""})
     return rows
 
 
@@ -1346,7 +1348,8 @@ def _today(x: dict) -> str:
         if not r.get("due") and r["at"].date() != now.date():  # began before midnight
             what += w["earlier"].format(day=r["at"].strftime(c["day_format"]))
         title = _cut(r["title"], c["title_chars"])
-        attrs = f' data-today="{e(r["status"])}"' + (f' data-task="{e(r["task"])}"' if r["task"] else "")
+        attrs = (f' data-today="{e(r["status"])}"' + (f' data-task="{e(r["task"])}"' if r["task"] else "")
+                 + (f' data-sg="{e(r["sg"])}"' if r.get("sg") else ""))  # whose deadline: for the focus view
         name = (f'<a class="t" href="{e(r["href"])}">{e(title)}</a>' if r["href"] and not r["task"]
                 else f'<span class="t">{e(title)}</span>')
         items.append(f'<li{attrs}><b>{e(at)}</b>{name}'
@@ -1429,6 +1432,69 @@ def compact_cfg() -> dict:
     for k in ("widths", "folds", "vars", "words"):
         out[k] = {n: v for n, v in {**(base.get(k) or {}), **(over.get(k) or {})}.items() if not n.startswith("_")}
     return out
+
+
+FOCUS_PAGE_KEYS = ("storage_key", "override", "cards", "rows", "keep", "pick", "pick_card", "pick_fallback",
+                   "due", "due_card", "due_attr", "due_fallback", "folds", "words")
+
+
+def focus_cfg() -> dict:
+    """ "live" -> "board" -> "focus": the study focus view (ROADMAP 'Add a study focus view', Codex
+    23 Nov 2026). config.json's keys laid over atrium/config_defaults.json "live" -> "focus"
+    (rows and words key by key)."""
+    try:
+        base = json.loads(DEFAULTS.read_text(encoding="utf-8"))["live"]["focus"]
+    except (OSError, ValueError, KeyError):
+        base = {}
+    over = _b().get("focus") or {}
+    out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
+    for k in ("rows", "words"):
+        out[k] = {n: v for n, v in {**(base.get(k) or {}), **(over.get(k) or {})}.items() if not n.startswith("_")}
+    return out
+
+
+def _slot_hours(s: str) -> float:
+    h, m = str(s).split(":")
+    h, m = int(h), int(m)
+    if not (0 <= h <= 24 and 0 <= m < 60) or h * 60 + m > 24 * 60:
+        raise ValueError(s)
+    return h + m / 60
+
+
+def focus_page(now: dt.datetime) -> dict:
+    """What app.js needs for the focus view: focus_cfg's page keys, the study slots (focus.slots,
+    else suggest.study_slots) with their hours since midnight, and whether today is a day off
+    (focus.days_off, else suggest.days_off: then no slot turns focus on by itself). {} when off.
+    A slot that cannot be read, or ends before it starts, is left out (the others still count)."""
+    c = focus_cfg()
+    if not c.get("on"):
+        return {}
+    from . import suggest
+    sc = suggest._c()
+    slots = []
+    for s in (c.get("slots") or sc.get("study_slots") or []):
+        try:
+            a, b = _slot_hours(s["from"]), _slot_hours(s["to"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if a < b:
+            slots.append({"from": s["from"], "to": s["to"], "from_h": a, "to_h": b})
+    days_off = c.get("days_off") if c.get("days_off") is not None else sc.get("days_off") or []
+    out = {k: c[k] for k in FOCUS_PAGE_KEYS if k in c}
+    return dict(out, slots=slots, day_off=now.strftime("%A") in days_off)
+
+
+def focus_button() -> str:
+    """The header's Focus button (app.js words it and presses it; it sends nothing to the server)."""
+    try:
+        c = focus_cfg()
+    except Exception:  # noqa: BLE001 -- a broken block: no button, the page as it was
+        return ""
+    if not c.get("on"):
+        return ""
+    w, key = c["words"], (interact.page_cfg().get("keys") or {}).get("focus", "")
+    return (f'<button class="theme" id="focus" type="button" aria-pressed="false" title="{e(w["title_off"])}"'
+            + (f' aria-keyshortcuts="{e(key)}"' if key else "") + f'>{e(w["label_off"])}</button>')
 
 
 def fold(key: str, summary: str, body: str, cls: str = "") -> str:
@@ -1826,7 +1892,11 @@ def build(x: dict) -> dict:
         compact = {k: cx[k] for k in ("widths", "compact_at", "first", "storage_key", "vars")}
     except Exception:  # noqa: BLE001 -- a broken compact block: the page has one layout, never no data
         compact = {}
-    return {"compact": compact,"title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
+    try:
+        focus = focus_page(x["now"])
+    except Exception:  # noqa: BLE001 -- a broken focus block: no focus view, never no data
+        focus = {}
+    return {"compact": compact, "focus": focus, "title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
             "rings": guard(_rings, x), "cards": cards,
             "look": {"vars": look.get("vars") or {}, "bars": look.get("bars", "")}, "legend": guard(legend, look),
             "theme": theme, "theme_storage_key": b["theme_storage_key"], "clock": b["clock"],

@@ -167,8 +167,10 @@ class TaskNeedsTest(NeedsBase):
         self.assertEqual(rows[2]["reason"], NW["draft_reason"])
         html_out, alert = board._needs_look(self.x(tasks), runs)
         self.assertTrue(alert)
-        self.assertIn('<li data-task="t-slow" data-status="Stuck">', html_out)
-        self.assertIn('<li data-task="t-park"', html_out)
+        # an alert kind's row says so (the study focus view keeps those); a draft is not one
+        self.assertIn('<li data-task="t-slow" data-status="Stuck" data-need-alert="">', html_out)
+        self.assertIn('<li data-task="t-park" data-status="Parked" data-need-alert="">', html_out)
+        self.assertIn('<li data-task="t-draft" data-status="Draft">', html_out)
         self.assertNotIn("t-q", html_out)
         self.assertNotIn("t-ok", html_out)
 

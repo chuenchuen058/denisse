@@ -95,7 +95,7 @@ const NUM = /\d+(?:\.\d+)?/g;
 function tween(el, from, to) {
   const a = from.match(NUM), b = to.match(NUM), ms = D.board.ix.count.ms;
   // only when nothing but the numbers changed ("1 of 3" -> "2 of 3"), and motion is wanted
-  if (ONCE || calm.matches || !a || !b || a.length !== b.length || from.replace(NUM, "0") !== to.replace(NUM, "0")) return;
+  if (ONCE || calm.matches || focusOn || !a || !b || a.length !== b.length || from.replace(NUM, "0") !== to.replace(NUM, "0")) return;
   const t0 = performance.now();
   const step = t => {
     const p = Math.min(1, (t - t0) / ms), k = 1 - Math.pow(1 - p, 3);
@@ -125,7 +125,7 @@ function swap(el, html) {
 const bars = el => { const sel = D.board.look && D.board.look.bars; return sel ? [...el.querySelectorAll(sel)] : []; };
 const lengths = el => bars(el).map(n => parseFloat(n.style.width) || 0);
 function grow(el, was) {
-  if (ONCE || calm.matches || !el.isConnected) return;
+  if (ONCE || calm.matches || focusOn || !el.isConnected) return;  // focusOn: the study focus view, nothing moves
   bars(el).forEach((n, i) => {
     const to = parseFloat(n.style.width) || 0, from = was[i] || 0;
     if (!(to > from)) return;
@@ -141,7 +141,7 @@ function rings(html) {
   if (box.shownHtml === html) return;
   for (const r of box.querySelectorAll("[data-ring]")) was[r.dataset.ring] = arc(r) ? getComputedStyle(arc(r)).strokeDasharray : "";
   swap(box, html);
-  if (ONCE || calm.matches) return;
+  if (ONCE || calm.matches || focusOn) return;
   for (const r of box.querySelectorAll("[data-ring]")) {
     const a = arc(r);
     if (!a) continue;
@@ -341,6 +341,115 @@ function readKept() {
   try { for (const key of JSON.parse(localStorage.getItem(k) || "[]")) if (typeof key === "string") opened.add(key); } catch (e) {}
 }
 
+// -- the study focus view (board.focus_page; config "live" -> "board" -> "focus") ------------------
+// Inside one of his study slots it comes on by itself; the Focus button (or its key) switches it by
+// hand until the next edge of a slot (or midnight), kept in the browser so a reload keeps it. While
+// on, <html data-focus>: only the config's cards, in its order; in them only the rows it keeps (the
+// study task picked, its deadline, what failed); every fold shut; nothing moves. Off again: the page
+// as it was. It sends nothing to the server: no loop, KEATS, game mode or task runner request.
+let focusOn = false, hand;  // on now; the reader's own choice {on, until, to_h, day}, null = the slots decide
+let reopen = [];  // the folds that were open when focus came on: opened again when it ends
+const FC = () => (D && D.board.focus) || {};
+function hhmm(h, w) {
+  if (h >= 24) return w.midnight;
+  const m = Math.round(h * 60);
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+}
+// h: hours since the server's midnight; a slot holds its start, not its end; none on a day off
+const inSlot = (h, f) => !f.day_off && (f.slots || []).some(s => s.from_h <= h && h < s.to_h);
+function edge(h, f) {  // when a choice made at h ends: the next start or end of a slot, else midnight
+  let next = 24;
+  if (f.override !== "day" && !f.day_off) for (const s of f.slots || []) for (const t of [s.from_h, s.to_h]) if (t > h && t < next) next = t;
+  return next;
+}
+function focusState(h, f, mine, ms, day) {
+  const auto = inSlot(h, f);
+  const valid = !!mine && mine.until > ms && (!mine.day || mine.day === day);
+  return {auto, on: valid ? mine.on : auto, hand: valid ? mine : null, to: edge(h, f)};
+}
+function handNow() {
+  if (hand !== undefined) return hand;
+  hand = null;
+  const k = FC().storage_key;
+  try {
+    const v = k && JSON.parse(localStorage.getItem(k) || "null");
+    if (v && typeof v.on === "boolean" && typeof v.until === "number") hand = v;
+  } catch (e) {}
+  return hand;
+}
+function handSave(v) {
+  hand = v;
+  const k = FC().storage_key;
+  if (k) try { if (v) localStorage.setItem(k, JSON.stringify(v)); else localStorage.removeItem(k); } catch (e) {}
+}
+function focusPress() {
+  const f = FC();
+  if (!f.words || !D) return;
+  const h = nowH(), s = focusState(h, f, handNow(), Date.now(), D.day), want = !s.on;
+  if (want === s.auto) handSave(null);  // back to what the slots say
+  else { const to = edge(h, f); handSave({on: want, until: Date.now() + (to - h) * 3600000, to_h: to, day: D.day}); }
+  focus(true);
+}
+// The button's words and state, and the view itself: force = the cards were just redrawn.
+function focus(force) {
+  const f = FC(), b = $("focus");
+  if (!f.words || !D) { if (b) b.hidden = true; return setFocus(false); }
+  const s = focusState(nowH(), f, handNow(), Date.now(), D.day), w = f.words;
+  if (hand && !s.hand) handSave(null);  // the choice ran out: the slots decide again
+  if (b) {
+    const to = hhmm(s.hand ? s.hand.to_h : s.to, w);
+    const slots = f.day_off ? w.day_off : (f.slots || []).map(x => fill(w.slot, {from: x.from, to: x.to})).join(w.slots_join) || w.no_slots;
+    const text = s.on ? fill(w.label_on, {to}) : w.label_off;
+    const title = s.hand ? fill(s.on ? w.title_hand_on : w.title_hand_off, {to})
+                : fill(s.on ? w.title_slot : w.title_off, {to, slots});
+    if (b.textContent !== text) b.textContent = text;
+    if (b.title !== title) b.title = title;
+    b.setAttribute("aria-pressed", String(s.on));
+    b.hidden = false;
+  }
+  if (force || s.on !== focusOn) setFocus(s.on);
+}
+const MARKS = ["data-focus-off", "data-focus-pick", "data-focus-due"];
+function setFocus(on) {
+  const was = focusOn, f = FC();
+  focusOn = on;
+  root.toggleAttribute("data-focus", on);
+  for (const el of document.querySelectorAll(MARKS.map(m => `[${m}]`).join(","))) for (const m of MARKS) el.removeAttribute(m);
+  if (!on) {
+    if (was) {  // the page as it was: card order and folds (fit), source lines, what was open
+      guard(fit); guard(sources);
+      for (const d of reopen) if (d.isConnected) d.open = true;
+      reopen = [];
+    }
+    return;
+  }
+  const grid = $("grid"), keep = f.cards || [];
+  const card = k => grid.querySelector(`:scope > [data-key="${CSS.escape(k)}"]`);
+  for (const el of grid.children) {
+    const i = keep.indexOf(el.dataset.key);
+    if (i < 0) el.setAttribute("data-focus-off", ""); else el.style.order = String(i - keep.length - 1);
+  }
+  const pc = f.pick_card && card(f.pick_card);
+  const pick = pc && ((f.pick && pc.querySelector(f.pick)) || (f.pick_fallback && pc.querySelector(f.pick_fallback)));
+  if (pick) pick.setAttribute("data-focus-pick", "");
+  const dc = f.due_card && card(f.due_card);
+  if (dc && f.due) {  // the picked task's deadline, else the soonest ones
+    const all = [...dc.querySelectorAll(f.due)], id = pick && pick.dataset.id;
+    let mine = id && f.due_attr ? all.filter(r => r.getAttribute(f.due_attr) === id) : [];
+    if (!mine.length) mine = all.slice(0, Math.max(0, Number(f.due_fallback) || 0));
+    for (const r of mine) r.setAttribute("data-focus-due", "");
+  }
+  for (const [k, sel] of Object.entries(f.rows || {})) {
+    const c = sel && card(k);
+    if (c) for (const r of c.querySelectorAll(sel)) if (!(f.keep && r.matches(f.keep))) r.setAttribute("data-focus-off", "");
+  }
+  if (f.folds) for (const d of document.querySelectorAll(f.folds)) {
+    if (!was && d.open) reopen.push(d);
+    d.open = false;
+  }
+}
+addEventListener("storage", e => { if (D && e.key === FC().storage_key) { hand = undefined; guard(focus, true); } });  // another tab
+
 // -- what answers the reader -------------------------------------------------------------
 // After every redraw: the opened cards stay open, the tooltips, the filter and its text are put back.
 function dress(typing) {
@@ -377,6 +486,7 @@ function dress(typing) {
   sift(false);
   said();
   sgShow();
+  guard(focus, true);  // last: it hides and shuts what the steps above put back
 }
 const openKey = el => el.dataset.open || el.dataset.key;
 function toggle(card) {
@@ -661,10 +771,11 @@ document.addEventListener("visibilitychange", () => {
 addEventListener("online", () => { if (!es) { drop(); wait = 0; connect(); } });
 // A new width moves the rows: put the cursors back where they belong, without a glide.
 // It may also cross one of the config's widths: the layout, the card order and the folds follow.
-addEventListener("resize", () => { if (D) { guard(fit); still = true; place(); still = false; sift(false); } });
+addEventListener("resize", () => { if (D) { guard(fit); guard(focus, true); still = true; place(); still = false; sift(false); } });
 // The clock and the lane timers tick; only while the tab is visible.
 function tick() {
   if (!document.hidden) for (const step of [clock, timers, stamp, watch]) guard(step);
+  guard(focus, false);  // a slot starting or ending, a choice running out (only a change redraws it)
   setTimeout(tick, D.board.clock.tick_ms);
 }
 // The board is redrawn with every update, so every click is caught here: the theme button, the
@@ -675,6 +786,7 @@ function act(t, e) {
   const ix = D.board.ix;
   if (t.closest("#theme")) return nextTheme();
   if (t.closest("#keyhelp")) return help();
+  if (t.closest("#focus")) return focusPress();
   if (t.closest("#gamemode")) return gameMode();
   if (t.closest("[data-close]") || t.id === "scrim") return shut();
   const rb = t.closest("button[data-run-task]");
@@ -686,6 +798,8 @@ function act(t, e) {
     try { localStorage.setItem(ix.filter.storage_key, seg); } catch (err) {}
     return sift(true);
   }
+  const fs = focusOn && FC().folds && t.closest("summary");
+  if (fs && fs.parentElement.matches(FC().folds)) { if (e) e.preventDefault(); return; }  // shut while focus is on
   const src = t.closest("details[data-src] > summary");
   if (src) {  // a card's source line (atrium/freshness.py): opens and shuts anywhere, remembered
     const d = src.parentElement;
@@ -732,6 +846,7 @@ document.addEventListener("keydown", e => {
   if (editable(t)) return;
   if ((kb.activate || []).includes(e.key) && pressable(t)) { e.preventDefault(); return act(t, null); }
   if (e.key === k.theme) nextTheme();
+  else if (k.focus && e.key === k.focus) focusPress();
   else if (D.gamemode && e.key === D.gamemode.key) gameMode();
   else if (k.help && e.key === k.help) { e.preventDefault(); if (shown === HELP) shut(); else help(); }
   else if (e.key === k.filter && $("q") && shown === null) { e.preventDefault(); $("q").focus(); $("q").select(); }

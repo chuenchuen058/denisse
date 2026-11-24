@@ -31,6 +31,11 @@ button.theme:hover{border-color:var(--edge,var(--line))}
 /* Game mode (the switch beside Theme; its colours are the config's). While on: one line under the header */
 button.theme.gm.on{background:var(--gm);color:var(--gm-text);border-color:var(--gm)}
 button.theme.gm:disabled{opacity:.6;cursor:progress}
+/* the study focus view (app.js focus; config "live" -> "board" -> "focus"): <html data-focus> while
+   it is on; what it hides carries data-focus-off; nothing moves, as under reduced motion */
+button.theme#focus[aria-pressed=true]{background:var(--accent,var(--text));color:var(--on-accent,var(--card));border-color:transparent}
+[data-focus] [data-focus-off]{display:none!important}
+[data-focus] *,[data-focus] *::before,[data-focus] *::after{animation:none!important;transition:none!important}
 .top:has(.gm-line){flex-wrap:wrap}
 .top .gm-line{flex-basis:100%;order:3;font-size:var(--fs-sm);font-weight:var(--fw-mid);color:var(--sub)}
 .backend:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3);margin:0 0 var(--sp-4);font-size:var(--fs-sm);font-weight:var(--fw-mid);color:var(--warn-text,var(--warn))}
