@@ -678,12 +678,20 @@ def read_roadmap(g: dict) -> dict:
         return dict(out, error="unreadable", why=w["why_bytes"].format(encoding=enc, at=exc.start))
     except LookupError:  # an encoding or errors name Python does not know: the config's mistake
         return dict(out, error="unreadable", why=w["why_encoding"].format(encoding=enc))
+    out["items"] = parse_roadmap(text, g)
+    return out
+
+
+def parse_roadmap(text: str, g: dict) -> list[dict]:
+    """A roadmap's decoded text as its checklist items [{title, status, text}], read as g's
+    item_pattern / marks / title_end / title_lead (over roadmaps.parse); CRLF / lone CR as LF.
+    read_roadmap reads the file; the weekly digest (digest.weekly) reads older versions from git."""
+    g = {**roadmaps_cfg()["parse"], **g}
     text = re.sub(r"\r\n?", "\n", text)
     item, end = re.compile(g["item_pattern"], re.M), re.compile(g["title_end"])
     lead = re.compile(g["title_lead"]) if g.get("title_lead") else None
-    out["items"] = [{"title": _title_of(m.group("text"), end, lead), "status": g["marks"].get(m.group("mark"), "todo"),
-                     "text": m.group("text").strip()} for m in item.finditer(text)]
-    return out
+    return [{"title": _title_of(m.group("text"), end, lead), "status": g["marks"].get(m.group("mark"), "todo"),
+             "text": m.group("text").strip()} for m in item.finditer(text)]
 
 
 def roadmap_items(g: dict) -> list[dict]:

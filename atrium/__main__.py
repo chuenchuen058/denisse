@@ -6,6 +6,9 @@
   capture                Claude Code hook (stdin): save the session into the vault
   digest [--since HOURS] [--dry]
                          save what happened on this laptop since the last digest into the vault
+  digest --weekly [--week YYYY-MM-DD] [--dry]
+                         save each project's digest of the last finished week (or the week of
+                         that date), once per project and week
   hub-save FILE          save the hub chat's digest (markdown FILE) into the vault
   suggest [--dry-run]    print the Do next card's 3 suggestions for now (writes nothing)
   live [--port N] [--open]
@@ -36,6 +39,8 @@ def main(argv=None) -> int:
     dg = sub.add_parser("digest")
     dg.add_argument("--since", type=float, default=None, metavar="HOURS")
     dg.add_argument("--dry", action="store_true")
+    dg.add_argument("--weekly", action="store_true")
+    dg.add_argument("--week", default=None, metavar="YYYY-MM-DD")
     hs = sub.add_parser("hub-save"); hs.add_argument("file")
     sg = sub.add_parser("suggest"); sg.add_argument("--dry-run", action="store_true")
     lv = sub.add_parser("live"); lv.add_argument("--port", type=int, default=None)
@@ -51,7 +56,12 @@ def main(argv=None) -> int:
     if a.cmd == "digest":
         from . import digest
         sys.stdout.reconfigure(encoding="utf-8")
-        print(digest.run(since_hours=a.since, dry=a.dry))
+        if a.weekly or a.week:
+            import datetime as dt
+            week = dt.date.fromisoformat(a.week) if a.week else None
+            print(digest.weekly(dry=a.dry, week=week))
+        else:
+            print(digest.run(since_hours=a.since, dry=a.dry))
         return 0
     if a.cmd == "suggest":
         from . import suggest
