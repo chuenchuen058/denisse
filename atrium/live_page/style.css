@@ -229,6 +229,8 @@ h3+.reset{border-top:0}
 .do-next .meta .pill{min-height:0;padding:2px var(--sp-2);border-radius:var(--rad-tag);font-size:var(--fs-xs);font-weight:var(--fw);color:var(--sub);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 .do-next .src{color:var(--sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .do-next a.src:hover{color:var(--text)}
+.do-next .sg-said{font-size:var(--fs-xs);color:var(--sub);overflow-wrap:anywhere}
+.do-next .sg-said:empty{display:none}
 .do-next .acts{display:flex;gap:var(--sp-2);margin-top:auto;padding-top:var(--sp-1)}
 /* the small buttons (Do next, the loop's, the drawer's): one height, the row corner, a hairline */
 .do-next button,.lbtn button,.drawer .x,.drawer .run{display:inline-flex;align-items:center;min-height:var(--btn-h);padding:0 var(--sp-3);background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:var(--rad-row);cursor:pointer;font-size:var(--fs-sm);font-weight:var(--fw-mid)}

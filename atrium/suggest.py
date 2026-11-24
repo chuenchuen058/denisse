@@ -22,6 +22,7 @@ atrium/config_defaults.json).
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import glob as _glob
 import hashlib
@@ -30,6 +31,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -357,29 +359,146 @@ def rank(facts: list[dict], now: dt.datetime, ask=None, c: dict | None = None) -
 
 
 # -- done / snooze state ------------------------------------------------------------------
+# Every Done / Snooze is one transaction (_held): the state file's lock is taken, the state read,
+# the hot.md line struck if asked, the state written, the lock let go. So two presses at once
+# (two tabs, Done and Snooze on one item, two items) are taken one after the other and neither
+# overwrites the other. Each write goes through its own temporary file (_replace), and a note
+# that changes between our read and our write is read again, never overwritten. What cannot be
+# saved safely raises Conflict: nothing is recorded, the item stays on the card, the page says why.
+class Conflict(RuntimeError):
+    """A Done / Snooze not saved: the lock stayed busy, the note kept changing, or the write failed."""
+
+
+_held_locks: dict = {}  # lock file -> threading.Lock: this process's turn, before the OS lock
+
+
 def _state_path() -> Path:
     return snapshot.REVIEW / _c()["state_file"]
 
 
+def _try_lock(fh) -> bool:
+    try:
+        fh.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _unlock(fh) -> None:
+    try:
+        fh.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def _held(name: str, c: dict):
+    """Hold one named lock (this process's threads, then other processes through an OS lock on a
+    file in txn.lock_dir) for the body; Conflict when it is not free within txn.lock_wait_s."""
+    t = c["txn"]
+    lp = snapshot.REVIEW / t["lock_dir"] / (name + t["lock_suffix"])
+    with _lock:
+        tl = _held_locks.setdefault(str(lp), threading.Lock())
+    wait = float(t["lock_wait_s"])
+    deadline = time.monotonic() + wait
+    if not tl.acquire(timeout=wait):
+        raise Conflict(c["words"]["busy_state"])
+    try:
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        with open(lp, "a+b") as fh:
+            while not _try_lock(fh):
+                if time.monotonic() >= deadline:
+                    raise Conflict(c["words"]["busy_state"])
+                time.sleep(t["lock_poll_ms"] / 1000)
+            try:
+                yield
+            finally:
+                _unlock(fh)
+    finally:
+        tl.release()
+
+
+def _replace(p: Path, data: bytes, c: dict) -> None:
+    """Write p through a temporary file of its own (never a name another write shares), retrying
+    the swap while Windows holds p open (a reader); Conflict when it still fails."""
+    t = c["txn"]
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=t["tmp_prefix"] + p.name + ".", suffix=t["tmp_suffix"])
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        for n in range(max(1, int(t["replace_tries"]))):
+            try:
+                os.replace(tmp, p)
+                return
+            except OSError as e:
+                why = e
+                if n + 1 < t["replace_tries"]:
+                    time.sleep(t["replace_wait_ms"] / 1000)
+        raise Conflict(c["words"]["save_failed"].format(why=f"{type(why).__name__}: {why}"))
+    finally:
+        try:
+            os.unlink(tmp)  # still there only when the swap failed: our own temporary file
+        except OSError:
+            pass
+
+
+def _fresh_state(s, now: dt.datetime) -> dict:
+    day = now.date().isoformat()
+    if not isinstance(s, dict) or s.get("day") != day:
+        s = {"day": day}
+    for k in ("done", "snoozed"):
+        if not isinstance(s.get(k), dict):
+            s[k] = {}
+    return s
+
+
 def load_state(now: dt.datetime) -> dict:
     """{"day", "done": {id: when}, "snoozed": {id: until}}; a new day starts empty."""
-    day = now.date().isoformat()
     try:
         s = json.loads(_state_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         s = {}
-    if not isinstance(s, dict) or s.get("day") != day:
-        s = {"day": day}
-    s.setdefault("done", {}), s.setdefault("snoozed", {})
-    return s
+    return _fresh_state(s, now)
 
 
-def _save_state(s: dict) -> None:
+def _load_for_write(now: dt.datetime, c: dict) -> dict:
+    """The state to change: as load_state, but a file that is there and cannot be read now (held
+    open, access denied) is tried again and then refused -- never taken for an empty state and
+    written over, which would drop every other Done of the day."""
+    p, t = _state_path(), c["txn"]
+    for n in range(max(1, int(t["replace_tries"]))):
+        try:
+            raw = p.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return _fresh_state({}, now)
+        except OSError as e:
+            why = e
+            time.sleep(t["replace_wait_ms"] / 1000)
+            continue
+        try:
+            return _fresh_state(json.loads(raw), now)
+        except ValueError:
+            return _fresh_state({}, now)  # not JSON: nothing in it to keep
+    raise Conflict(c["words"]["save_failed"].format(why=f"{type(why).__name__}: {why}"))
+
+
+def _save_state(s: dict, c: dict | None = None) -> None:
+    c = c or _c()
     p = _state_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(s, indent=1, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, p)
+    _replace(p, json.dumps(s, indent=1, ensure_ascii=False).encode("utf-8"), c)
 
 
 def hidden(state: dict, now: dt.datetime) -> set:
@@ -393,16 +512,8 @@ def hidden(state: dict, now: dt.datetime) -> set:
     return out
 
 
-def strike(fact: dict, now: dt.datetime) -> bool:
-    """Strike the fact's line in its note, only when the note still holds exactly that line."""
-    if not fact.get("line"):
-        return False
-    c = _c()
-    p = _root(fact["root"]) / fact["rel"]
-    try:
-        raw = p.read_bytes().decode("utf-8")
-    except (OSError, UnicodeDecodeError):
-        return False
+def _struck(raw: str, fact: dict, now: dt.datetime, c: dict) -> str | None:
+    """The note's text with the fact's line struck, or None when it no longer holds that line."""
     lines = raw.splitlines(keepends=True)
     for i, l in enumerate(lines):
         body = l.rstrip("\r\n")
@@ -410,33 +521,66 @@ def strike(fact: dict, now: dt.datetime) -> bool:
             continue
         m = re.match(r"^(\s*[-*]\s*)(.*)$", body)
         if not m:
-            return False
+            return None
         s = c["strike"]
         when = s["date"].format(d=now.day, mon=now.strftime("%b"))
         lines[i] = s["template"].format(lead=m.group(1), text=m.group(2), date=when) + l[len(body):]
-        tmp = p.with_name(p.name + ".tmp")
-        tmp.write_bytes("".join(lines).encode("utf-8"))
-        os.replace(tmp, p)
-        return True
-    return False
+        return "".join(lines)
+    return None
+
+
+def _read_now(p: Path) -> bytes | None:
+    """The note as it is just before the swap (its own function, so a test can edit in between)."""
+    try:
+        return p.read_bytes()
+    except OSError:
+        return None
+
+
+def strike(fact: dict, now: dt.datetime, c: dict | None = None) -> bool:
+    """Strike the fact's line in its note, only when the note still holds exactly that line.
+    The note is written only if it is byte for byte what was read (Obsidian or Chuen may save it
+    meanwhile); a note that changed is read again, txn.note_tries times, then Conflict."""
+    if not fact.get("line"):
+        return False
+    c = c or _c()
+    p = _root(fact["root"]) / fact["rel"]
+    for _ in range(max(1, int(c["txn"]["note_tries"]))):
+        try:
+            got = p.read_bytes()
+            new = _struck(got.decode("utf-8"), fact, now, c)
+        except (OSError, UnicodeDecodeError):
+            return False
+        if new is None:
+            return False
+        with _held("note-" + _fid(p.resolve()), c):
+            if _read_now(p) == got:
+                _replace(p, new.encode("utf-8"), c)
+                return True
+    raise Conflict(c["words"]["note_changed"].format(source=fact.get("label") or p.name))
 
 
 def act(action: str, fid: str, now: dt.datetime, facts: dict | None = None) -> dict:
-    """Done or snooze one fact. facts: id -> fact (default: the card last built). Done strikes
-    its hot.md line when it came from there and still matches; either way it is recorded."""
+    """Done or snooze one fact, as one transaction (see Conflict above). facts: id -> fact
+    (default: the card last built). Done strikes its hot.md line when it came from there and
+    still matches; either way it is recorded. An item already done today stays done (a Snooze
+    or a second Done after it changes nothing). Raises Conflict when it could not be saved."""
     c = _c()
     facts = _last if facts is None else facts
     if action not in ("done", "snooze") or not isinstance(fid, str) or not fid:
         raise ValueError("action is done or snooze, with an id")
-    s = load_state(now)
     out = {"ok": True, "id": fid, "action": action, "struck": False}
-    if action == "done":
-        s["done"][fid] = now.isoformat(timespec="seconds")
-        f = facts.get(fid)
-        out["struck"] = bool(f) and strike(f, now)
-    else:
-        s["snoozed"][fid] = (now + dt.timedelta(minutes=c["snooze_minutes"])).isoformat(timespec="seconds")
-    _save_state(s)
+    with _held(c["txn"]["state_lock"], c):
+        s = _load_for_write(now, c)
+        if fid in s["done"]:
+            return dict(out, already=True, said=c["words"]["already_done"])
+        if action == "done":
+            f = facts.get(fid)
+            out["struck"] = bool(f) and strike(f, now, c)  # a Conflict here records nothing
+            s["done"][fid] = now.isoformat(timespec="seconds")
+        else:
+            s["snoozed"][fid] = (now + dt.timedelta(minutes=c["snooze_minutes"])).isoformat(timespec="seconds")
+        _save_state(s, c)
     return out
 
 
@@ -545,7 +689,8 @@ def card(data: dict) -> str:
             f'<span class="meta"><span class="pill">{_e(w["minutes"].format(n=it["minutes"]))}</span>{src}</span>'
             f'<span class="acts"><button type="button" data-suggest="done" data-id="{_e(it["id"])}" data-url="{url}">'
             f'{_e(w["done"])}</button><button type="button" data-suggest="snooze" data-id="{_e(it["id"])}" '
-            f'data-url="{url}">{_e(w["snooze"])}</button></span></li>')
+            f'data-url="{url}">{_e(w["snooze"])}</button></span>'
+            f'<span class="sg-said" role="status" data-sg-said="{_e(it["id"])}" data-busy="{_e(w["busy"])}"></span></li>')
     if items:
         body = f'<ul class="do-next">{"".join(items)}</ul>'
     else:

@@ -376,6 +376,7 @@ function dress(typing) {
   }
   sift(false);
   said();
+  sgShow();
 }
 const openKey = el => el.dataset.open || el.dataset.key;
 function toggle(card) {
@@ -800,15 +801,41 @@ document.addEventListener("click", e => {
     .catch(err => say(fill(l.words.failed, {why: err.message})))
     .finally(() => { delete loopBusy[key]; said(); });
 });
-// The suggestion card's two buttons: the page's one write (atrium/suggest.py); the update that
-// follows (its state file is watched) redraws the card without the item.
+// The suggestion card's two buttons (atrium/suggest.py); the update that follows (its state file
+// is watched) redraws the card without the item. One press per item at a time: while Done or
+// Snooze is out, both of that item's buttons stay disabled, through any redraw, until the answer.
+// A press the server could not save (its answer says why) leaves the item, its buttons enabled
+// and the reason under it; a saved one dims the item until a redraw no longer has it.
+const sgBusy = {}, sgSaid = {}, sgGone = new Set();  // item id -> {label}; id -> text; ids saved
+function sgShow() {
+  const here = new Set();
+  for (const b of document.querySelectorAll("button[data-suggest]")) {
+    const id = b.dataset.id, busy = !!sgBusy[id];
+    here.add(id);
+    b.disabled = busy || sgGone.has(id);
+    b.setAttribute("aria-busy", String(busy));
+    const li = b.closest("li");
+    if (li) li.classList.toggle("gone", sgGone.has(id));
+  }
+  for (const el of document.querySelectorAll("[data-sg-said]")) {
+    const id = el.dataset.sgSaid;
+    el.textContent = sgBusy[id] ? el.dataset.busy || "" : sgSaid[id] || "";
+  }
+  for (const id of [...sgGone]) if (!here.has(id) && !sgBusy[id]) { sgGone.delete(id); delete sgSaid[id]; }  // gone from the card
+}
 document.addEventListener("click", e => {
   const b = e.target.closest("button[data-suggest]");
   if (!b) return;
-  b.disabled = true;
+  const id = b.dataset.id;
+  if (sgBusy[id] || sgGone.has(id)) return;
+  sgBusy[id] = {label: b.textContent};
+  delete sgSaid[id];
+  sgShow();
   fetch(b.dataset.url.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
-                    body: JSON.stringify({action: b.dataset.suggest, id: b.dataset.id})})
-    .then(r => { if (r.ok) b.closest("li").classList.add("gone"); else b.disabled = false; })
-    .catch(() => { b.disabled = false; });
+                    body: JSON.stringify({action: b.dataset.suggest, id})})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => { sgGone.add(id); if (j && j.said) sgSaid[id] = j.said; })
+    .catch(err => { sgSaid[id] = err.message; })
+    .finally(() => { delete sgBusy[id]; sgShow(); });
 });
 connect();

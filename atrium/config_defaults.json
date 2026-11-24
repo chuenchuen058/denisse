@@ -12,6 +12,9 @@
     "suggest_refresh_minutes": 30,
     "busy_retry_minutes": 5,
     "snooze_minutes": 120,
+    "_txn": "Done / Snooze as one transaction (atrium/suggest.py act): state_lock (a file in lock_dir inside .review, + lock_suffix) is held for the read, the hot.md strike and the write, so presses at once never overwrite each other; lock_wait_s for it (polled every lock_poll_ms), else words.busy_state. Each write goes through its own temporary file (tmp_prefix + name + random + tmp_suffix, same folder) and the swap is tried replace_tries times, replace_wait_ms apart, else words.save_failed. hot.md is written only if it is byte for byte what was read; one that changed meanwhile is read again up to note_tries times, else words.note_changed. Nothing saved = HTTP conflict_status, the item stays on the card with the reason under it.",
+    "txn": {"state_lock": "suggestions_state", "lock_dir": "hub/locks", "lock_suffix": ".lock", "lock_wait_s": 5, "lock_poll_ms": 25,
+            "tmp_prefix": ".", "tmp_suffix": ".tmp", "replace_tries": 5, "replace_wait_ms": 40, "note_tries": 3, "conflict_status": 409},
     "state_file": "hub/suggestions_state.json",
     "http_path": "/suggest",
     "kinds": [
@@ -240,7 +243,12 @@
       "day_off": "Day off",
       "none": "Nothing to suggest right now",
       "minutes": "{n} min",
-      "no_facts": "no facts read"
+      "no_facts": "no facts read",
+      "busy": "Saving...",
+      "busy_state": "Another Done / Snooze is still being saved - not saved, try again",
+      "save_failed": "Could not save ({why}) - not saved, try again",
+      "note_changed": "{source} changed while saving - not struck or saved, try again",
+      "already_done": "Already done today"
     }
   },
   "live": {

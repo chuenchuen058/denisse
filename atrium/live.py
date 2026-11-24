@@ -641,6 +641,9 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
             out = act(body)
+        except suggest.Conflict as e:  # a Done / Snooze not saved: the item stays, the page says why
+            return self._send(int(suggest._c()["txn"]["conflict_status"]), str(e).encode("utf-8"),
+                              "text/plain; charset=utf-8")
         except PermissionError:  # Run in Claude without this page's token
             return self._send(403, b"forbidden", "text/plain; charset=utf-8")
         except (ValueError, TypeError, AttributeError) as e:
