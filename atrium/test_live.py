@@ -447,7 +447,9 @@ class LiveScenarioTest(LiveBase):
         a = self.agents()["codex"]
         self.assertEqual(a["state"], "bad")
         self.assertEqual(a["status"], self.words["until"].format(time=until.strftime(self.words["until_format"])))
-        self.assertEqual(a["until"], until.isoformat(timespec="minutes"))
+        sent = dt.datetime.fromisoformat(a["until"])  # explicitly zoned: this laptop's offset
+        self.assertIsNotNone(sent.tzinfo)
+        self.assertEqual(sent.astimezone().replace(tzinfo=None), until)
         self.assertEqual((a["queued"], a["held"], a["why"]),
                          (self.words["queued"].format(n=1), self.words["held"], self.words["why_limited"]))
 
@@ -461,6 +463,89 @@ class LiveScenarioTest(LiveBase):
         w(self.review, "state.json", json.dumps({"tasks": {}, "lanes": {"codex": {"limited_until": "soon"},
                                                                        "claude": None}}))
         self.assertEqual(self.agents()["codex"]["state"], "ok")
+
+    # -- zoned limited_until (23 Nov 2026: an offset raised TypeError against the naive now) --
+    def zoned_limit(self, lanes: dict) -> dict:
+        w(self.review, "state.json", json.dumps({"tasks": {}, "lanes": lanes}))
+        w(self.review, "queue/t-c.md", task("Codex job", lane="codex"))
+        return self.agents()
+
+    def assert_limited_until(self, a: dict, instant: dt.datetime, now: dt.datetime | None = None):
+        local = instant.astimezone().replace(tzinfo=None)
+        self.assertEqual(a["state"], "bad")
+        self.assertEqual(a["status"], self.words["until"].format(time=self.live.board._until(local, now or self.now)))
+        self.assertEqual(dt.datetime.fromisoformat(a["until"]), instant)  # the same instant, zoned
+        self.assertEqual(a["held"], self.words["held"])
+
+    def test_a_utc_limit_is_compared_as_local_time(self):
+        instant = (self.now + dt.timedelta(hours=2)).astimezone(dt.timezone.utc)
+        for text in (instant.isoformat(), instant.isoformat().replace("+00:00", "Z")):
+            with self.subTest(text=text):
+                self.assert_limited_until(self.zoned_limit({"codex": {"limited_until": text}})["codex"], instant)
+
+    def test_a_nonzero_offset_limit_is_compared_as_local_time(self):
+        for hours, mins in ((5, 30), (-7, 0), (13, 45)):
+            tz = dt.timezone(dt.timedelta(hours=hours, minutes=mins if hours >= 0 else -mins))
+            instant = (self.now + dt.timedelta(hours=3)).astimezone(tz)
+            with self.subTest(offset=str(tz)):
+                self.assert_limited_until(
+                    self.zoned_limit({"codex": {"limited_until": instant.isoformat()}})["codex"], instant)
+
+    def test_a_lifted_zoned_limit_is_not_shown(self):
+        tz = dt.timezone(dt.timedelta(hours=9))
+        gone = (self.now - dt.timedelta(minutes=5)).astimezone(tz)
+        a = self.zoned_limit({"codex": {"limited_until": gone.isoformat()}})["codex"]
+        self.assertEqual((a["state"], a["status"], a["until"], a["held"]), ("ok", self.words["free"], "", ""))
+
+    def test_a_naive_limit_still_reads_as_local_time(self):
+        until = (self.now + dt.timedelta(hours=1)).replace(second=0, microsecond=0)
+        a = self.zoned_limit({"codex": {"limited_until": until.isoformat()}})["codex"]
+        self.assert_limited_until(a, until.astimezone())
+
+    def test_a_malformed_limit_costs_only_its_own_lane(self):
+        instant = (self.now + dt.timedelta(hours=2)).astimezone(dt.timezone(dt.timedelta(hours=-5)))
+        ag = self.zoned_limit({"codex": {"limited_until": instant.isoformat()},
+                               "claude": {"limited_until": "2026-13-45T25:00:00+01:00"},  # no such date
+                               "copilot": {"limited_until": "9999-12-31T23:59:00-23:59"},  # past datetime.max locally
+                               "gemini": {"limited_until": 1234}})
+        self.assert_limited_until(ag["codex"], instant)
+        for lane in ("claude", "copilot", "gemini"):
+            if lane in ag:
+                self.assertEqual((ag[lane]["state"], ag[lane]["until"]), ("ok", ""), lane)
+
+    def test_a_zoned_limit_across_a_dst_change(self):
+        """A clock in the hour around a clock change (late Oct, early Nov, late Mar) and a limit
+        written with the other side's offset: the instant decides, whatever this laptop's zone."""
+        for change in ("2026-10-25T00:30:00+00:00", "2026-11-01T05:30:00+00:00", "2026-03-29T00:30:00+00:00"):
+            at = dt.datetime.fromisoformat(change)
+            now = at.astimezone().replace(tzinfo=None)
+            with self.subTest(change=change), \
+                    mock.patch.object(self.snap, "dt", frozen_dt(now)), mock.patch.object(self.live, "dt", frozen_dt(now)):
+                later = at + dt.timedelta(hours=2)
+                for tz in (dt.timezone.utc, dt.timezone(dt.timedelta(hours=1)), dt.timezone(dt.timedelta(hours=-4))):
+                    self.assert_limited_until(
+                        self.zoned_limit({"codex": {"limited_until": later.astimezone(tz).isoformat()}})["codex"],
+                        later, now)
+                gone = (at - dt.timedelta(minutes=30)).astimezone(dt.timezone(dt.timedelta(hours=2)))
+                a = self.zoned_limit({"codex": {"limited_until": gone.isoformat()}})["codex"]
+                self.assertEqual((a["state"], a["until"]), ("ok", ""))
+
+    def test_zoned_run_times_keep_the_timeline(self):
+        """A run's end and a running task's last_start with an offset: on the timeline, not a lost card."""
+        end = (self.now - dt.timedelta(hours=1)).astimezone(dt.timezone(dt.timedelta(hours=3)))
+        start = (self.now - dt.timedelta(minutes=10)).astimezone(dt.timezone.utc)
+        w(self.review, "state.json", json.dumps({"tasks": {
+            "t-a": {"history": [{"end": end.isoformat(), "seconds": 600, "result": "PASS", "lane": "claude"}]},
+            "t-b": {"history": [{"end": "garbled", "seconds": 60, "result": "PASS", "lane": "claude"}]},
+            "t-run": {"history": [], "last_start": start.isoformat()}}, "lanes": {}}))
+        w(self.review, "queue/t-run.md", task("Running job"))
+        w(self.review, "runner.claude.lock", json.dumps({"task": "t-run", "since": start.isoformat()}))
+        d = self.live.collect()
+        rows = {b["id"]: b for b in d["timeline"]}
+        self.assertEqual(set(rows), {"t-a", "t-run"})
+        self.assertAlmostEqual(rows["t-a"]["end"], 11.0, places=3)
+        self.assertAlmostEqual(rows["t-run"]["start"], 11 + 50 / 60, places=3)
+        self.assertEqual({r["id"]: r for r in self.snap.tables(["running"])["running"]}["t-run"]["minutes"], 10)
 
     def test_lane_limited_by_the_runner_log(self):
         until = (self.now + dt.timedelta(hours=2)).strftime("%H:%M")  # the fixed noon clock: still today

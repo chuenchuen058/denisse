@@ -76,10 +76,11 @@ def _hours(ts: dt.datetime, midnight: dt.datetime) -> float:
 
 
 def _iso(s) -> dt.datetime | None:
-    try:
-        return dt.datetime.fromisoformat(str(s))
-    except ValueError:
-        return None
+    """A state.json time (limited_until, a run's end, last_start) as naive local time, or None:
+    snapshot._local_dt, so a time with an offset compares with the naive now() and midnight
+    instead of raising TypeError (which failed the first /data or kept an old board), and a
+    malformed one costs only its own lane or row."""
+    return snapshot._local_dt(s) if s else None
 
 
 def _titles() -> dict:
@@ -281,7 +282,8 @@ def _collect() -> dict:
                        "status": status, "state": "bad" if limited else "busy" if busy else "ok",
                        "queued": words["queued"].format(n=n) if n else "",
                        "held": words["held"] if n and limited else "", "why": why,
-                       "until": lim.isoformat(timespec="minutes") if lim and lim > now else "", "quota": quota})
+                       # explicitly zoned (this laptop's offset), as the usage rows' limited_until
+                       "until": snapshot._iso_local(lim) if lim and lim > now else "", "quota": quota})
     icons = c["needs_icons"]
     nobody = {"cursors": [], "files": [], "overlaps": [], "more_files": "",
               "cursor_cfg": {k: c["cursors"][k] for k in c["cursors"]["page"]}}

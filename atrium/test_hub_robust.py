@@ -5,6 +5,7 @@ hot.md says "can't read X" on the cards that need it and nowhere else, never a b
 500; a card or table that fails costs only itself; the page's reads are cached on what the
 file is (and still see a change); the Markets card reads the served .review; the token scan
 can run behind the first page. Temp .review and vault, fixed clock, no network, no Ollama."""
+import datetime as dt
 import json
 import os
 import threading
@@ -141,6 +142,70 @@ class FailuresTest(BoardBase):
         self.assertEqual(body.decode("utf-8"), WORDS["cant_build"].format(why="RuntimeError"))
         code, _, _ = self.get(srv, "/data")  # and it recovers once the bug is gone
         self.assertEqual(code, 200)
+
+
+class ZonedResetTest(BoardBase):
+    """A limited_until with an offset (UTC, nonzero) next to a naive and a malformed one, on a
+    cold build (the first /data) and on a cached one (a rebuild after state.json changed).
+    23 Nov 2026: the offset raised TypeError against the naive now(): a 503, or an old board."""
+
+    def setUp(self):
+        super().setUp()
+        fixture(self.review, self.vault, self.now)
+
+    def lanes(self, **lanes):
+        st = json.loads((self.review / "state.json").read_text(encoding="utf-8"))
+        st["lanes"] = lanes
+        w(self.review, "state.json", json.dumps(st))
+
+    def mixed(self):
+        soon = (self.now + dt.timedelta(hours=2)).astimezone(dt.timezone.utc)
+        far = (self.now + dt.timedelta(hours=4)).astimezone(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+        self.lanes(codex={"limited_until": soon.isoformat().replace("+00:00", "Z")},
+                   copilot={"limited_until": far.isoformat()},
+                   claude={"limited_until": "not a time+01:00"})
+        return soon, far
+
+    def check(self, data, soon, far):
+        ag = {a["lane"]: a for a in data["agents"]}
+        self.assertEqual(dt.datetime.fromisoformat(ag["codex"]["until"]), soon)
+        self.assertEqual(dt.datetime.fromisoformat(ag["copilot"]["until"]), far)
+        self.assertEqual((ag["codex"]["state"], ag["copilot"]["state"]), ("bad", "bad"))
+        self.assertEqual(ag["claude"]["until"], "")  # the malformed lane: just not limited
+        limits = section(board.render(data), "limits")
+        for instant in (soon, far):
+            local = instant.astimezone().replace(tzinfo=None)
+            self.assertIn(board.e(BOARD["words"]["limit_until"].format(time=board._until(local, self.now))), limits)
+        self.assertNotIn(board.e(WORDS["cant_build"].format(why="TypeError")), json.dumps(data))
+
+    def test_cold_build_serves_zoned_resets(self):
+        soon, far = self.mixed()
+        srv = self.serve()
+        code, _, body = self.get(srv, "/data")
+        self.assertEqual(code, 200, body[:200])
+        self.check(json.loads(body), soon, far)
+
+    def test_cached_build_takes_zoned_resets(self):
+        hub = self.live.Hub()
+        v, _ = hub.get()  # a good board with the fixture's naive reset
+        soon, far = self.mixed()
+        v2, data = hub.get()
+        self.assertGreater(v2, v)  # rebuilt, not the old board kept
+        self.check(data, soon, far)
+        naive = (self.now + dt.timedelta(hours=1)).replace(second=0, microsecond=0)
+        self.lanes(codex={"limited_until": naive.isoformat()})  # and back to a naive one
+        v3, data = hub.get()
+        self.assertGreater(v3, v2)
+        codex = next(a for a in data["agents"] if a["lane"] == "codex")
+        self.assertEqual(dt.datetime.fromisoformat(codex["until"]).astimezone().replace(tzinfo=None), naive)
+
+    def test_usage_rows_and_allowance_take_zoned_resets(self):
+        soon, far = self.mixed()
+        t = self.snap.tables(["usage"])
+        self.assertNotIn("usage", t.get("failed", {}))
+        rows = {u["lane"]: u for u in t["usage"]}
+        self.assertEqual(dt.datetime.fromisoformat(rows["codex"]["limited_until"]), soon.replace(second=0, microsecond=0))
+        self.assertEqual(rows["claude"]["limited_until"], "")
 
 
 class CachingTest(BoardBase):

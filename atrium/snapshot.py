@@ -449,12 +449,15 @@ def _spend() -> list[dict]:
 
 def _local_dt(text: str) -> dt.datetime | None:
     """A runner time ("2026-11-11T12:08:00", "2026-11-11 12:08", with or without an offset) as
-    naive local time, the runner's own clock; None if it isn't one."""
+    naive local time, the runner's own clock; None if it isn't one. Every comparison with the
+    naive datetime.now() goes through this: an offset-bearing time compared as it is raises
+    TypeError (23 Nov 2026: one zoned limited_until could fail the whole /data). A time that
+    cannot be moved to local time (out of range near year 1 or 9999) is not one either."""
     try:
         when = dt.datetime.fromisoformat(str(text).strip())
-    except ValueError:
+        return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+    except (ValueError, TypeError, OverflowError, OSError):
         return None
-    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
 
 
 def _iso_local(when: dt.datetime) -> str:
@@ -528,16 +531,14 @@ def _running() -> list[dict]:
         parts = lf.stem.split(".")  # runner.claude.2
         lane = parts[1] if len(parts) > 1 else "?"
         slot = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
-        try:
-            mins = round((now - dt.datetime.fromisoformat(j["since"])).total_seconds() / 60)
-        except (KeyError, ValueError):
-            mins = 0
+        since = _local_dt(j.get("since") or "")  # a zoned since no longer raises TypeError here
+        mins = round((now - since).total_seconds() / 60) if since else 0
         title = j["task"]
         q = REVIEW / "queue" / f"{j['task']}.md"
         if q.exists():
             title = _title(q, title)
         rows.append({"id": j["task"], "task": title[:n], "lane": lane, "slot": slot,
-                     "since": j.get("since", "")[11:16], "minutes": mins})
+                     "since": str(j.get("since") or "")[11:16], "minutes": mins})
     # One row per configured slot, idle ones included: the hub can't read an empty file
     # (3 Nov 2026: "Tasks running now" showed "failed" whenever nothing ran).
     taken = {(r["lane"], r["slot"]) for r in rows}
@@ -592,11 +593,9 @@ def _allowance() -> dict:
         now = dt.datetime.now().replace(microsecond=0)
         limited = {}
         for lane, v in (_state().get("lanes") or {}).items():
-            try:
-                until = dt.datetime.fromisoformat((v or {}).get("limited_until") or "")
-            except ValueError:
-                continue
-            if until > now:
+            # naive local, as now is: a zoned or malformed time costs this lane only, not every plan
+            until = _local_dt((v or {}).get("limited_until") or "") if isinstance(v, dict) or not v else None
+            if until and until > now:
                 limited[lane] = until
         data = allowance.load(REVIEW / str(cfg.get("allowance_file", "allowance.json")))
         return {r["lane"]: r for r in allowance.rows(cfg, data, list(cfg.get("allowance") or {}), now, limited)}
