@@ -285,10 +285,12 @@ class CommitCacheTest(Base):
                 mock.patch.object(board.subprocess, "run", wraps=subprocess.run) as run:
             self.assertIn("First commit", self.card())  # this repo's commit, not GIT_DIR's
         calls = [c for c in run.call_args_list if c.args[0][0] == "git"]
-        self.assertEqual(len(calls), 1)
-        self.assertNotIn("GIT_DIR", calls[0].kwargs["env"])
-        self.assertEqual(calls[0].kwargs["env"]["GIT_OPTIONAL_LOCKS"], "0")
+        self.assertEqual(len(calls), 2)  # the last commit and the working tree (WorkTest)
+        for call in calls:
+            self.assertNotIn("GIT_DIR", call.kwargs["env"])
+            self.assertEqual(call.kwargs["env"]["GIT_OPTIONAL_LOCKS"], "0")
         self.assertIn("log", calls[0].args[0])
+        self.assertIn("status", calls[1].args[0])
 
     def test_output_that_is_not_a_time_and_a_subject_is_no_commit(self):
         g = ROADS["git"]
@@ -298,8 +300,218 @@ class CommitCacheTest(Base):
                 self.assertIsNone(board._git_commit(self.repo, g), out)
 
 
+WORK = ROADS["work"]
+WW = WORK["words"]
+
+
+class WorkTest(Base):
+    """'Show work awaiting review' (Codex review 2, 23 Nov 2026): each project with a repo says what
+    its working tree holds (staged / unstaged / untracked, the branch, the upstream) and, opened,
+    which files. Temporary repos only; git's own answers, except where a slow or missing git is made up."""
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q", "-b", "main")
+        self.commit("First commit")
+
+    def line(self, card=None) -> str:
+        card = card if card is not None else self.card()
+        at = card.index(f'<span class="k">{WW["label"]}</span>')
+        return card[at:card.index("</div>", at)]
+
+    def said(self, card=None) -> str:
+        return text(self.line(card))
+
+    def test_a_clean_tree_says_clean_on_its_branch_with_no_upstream(self):
+        self.projects(self.demo())
+        line = self.said()
+        self.assertIn(WW["join"].join([WW["branch"].format(branch="main"), WW["clean"]]), line)
+        self.assertIn(WW["no_upstream"], line)  # said, never left out
+        self.assertNotIn(":changes", self.card())  # no files to open
+
+    def test_dirty_staged_and_untracked_are_counted_apart(self):
+        w(self.repo, "a.txt", "one\n")
+        w(self.repo, "b.txt", "two\n")
+        self.git("add", "a.txt", "b.txt")
+        self.commit("Add two files")
+        w(self.repo, "a.txt", "one changed\n")  # unstaged
+        w(self.repo, "c.txt", "new\n")
+        self.git("add", "c.txt")  # staged (added)
+        w(self.repo, "b.txt", "two staged\n")
+        self.git("add", "b.txt")
+        w(self.repo, "b.txt", "two staged then changed\n")  # staged and unstaged both
+        w(self.repo / "sub dir", "new file.txt", "x\n")  # untracked, in a folder with a space
+        self.projects(self.demo())
+        card = self.card()
+        line = self.said(card)
+        for part in (WW["staged"].format(n=2), WW["unstaged"].format(n=2), WW["untracked"].format(n=1)):
+            self.assertIn(part, line)
+        self.assertIn(f'class="why {WORK["class"]["dirty"]}"', self.line(card))
+        more = text(card[card.index('<div class="more">'):])
+        self.assertIn(WW["list_head"].format(n=4), more)
+        self.assertIn("sub dir/new file.txt", more)
+        codes = WORK["codes"]
+        both = WW["file_join"].join([WW["file_staged"].format(what=codes["M"]), WW["file_unstaged"].format(what=codes["M"])])
+        self.assertIn(both + '</span><span class="x">b.txt', more)
+        self.assertIn(WW["file_staged"].format(what=codes["A"]), more)
+        self.assertIn(WW["file_untracked"], more)
+        self.assertIn('data-open="roadmap:demo"', card)
+
+    def test_a_detached_head_says_so_and_has_no_upstream(self):
+        self.git("checkout", "-q", "--detach")
+        self.projects(self.demo())
+        line = self.said()
+        self.assertIn(WW["detached"].format(oid=""), line)
+        self.assertIn(WW["no_upstream_detached"], line)
+        self.assertNotIn(WW["branch"].format(branch="main"), line)
+
+    def test_ahead_behind_and_diverged_from_the_upstream(self):
+        self.git("branch", "base")
+        self.git("branch", "-q", "--set-upstream-to=base")
+        self.projects(self.demo())
+        self.assertIn(WW["even"].format(upstream="base"), self.said())
+        self.commit("Mine", when="2026-06-14T10:00:00")
+        board._cache.clear()
+        self.assertIn(WW["ahead"].format(n=1, upstream="base"), self.said())
+        self.git("checkout", "-q", "base")
+        self.commit("Theirs 1", when="2026-06-14T10:01:00")
+        self.commit("Theirs 2", when="2026-06-14T10:02:00")
+        self.git("checkout", "-q", "main")
+        board._cache.clear()
+        line = self.line()
+        self.assertIn(WW["diverged"].format(ahead=1, behind=2, upstream="base"), text(line))
+        self.assertIn(f'class="why {WORK["class"]["diverged"]}"', line)
+
+    def test_an_upstream_git_cannot_find_is_said_not_guessed(self):
+        self.git("config", "branch.main.remote", ".")
+        self.git("config", "branch.main.merge", "refs/heads/gone")
+        self.projects(self.demo())
+        line = self.said()
+        self.assertIn(WW["upstream_gone"].format(upstream="gone"), line)
+        for k in ("even", "ahead", "behind"):
+            self.assertNotIn(WW[k].format(n=0, upstream="gone"), line)
+
+    def test_a_repo_with_no_commit_yet(self):
+        fresh = self.tmp / "fresh"
+        fresh.mkdir()
+        subprocess.run(["git", "-C", str(fresh), "init", "-q", "-b", "trunk"], check=True, capture_output=True)
+        w(fresh, "x.txt", "x\n")
+        self.projects(self.demo(repo=str(fresh)))
+        line = self.said()
+        self.assertIn(WW["initial"].format(branch="trunk"), line)
+        self.assertIn(WW["untracked"].format(n=1), line)
+
+    def test_a_missing_folder_or_no_repo_says_why_on_its_row(self):
+        gone = str(self.tmp / "nowhere")
+        self.projects(self.demo(repo=gone))
+        card = self.card()
+        self.assertIn(WW["unavailable"].format(repo=gone), self.said(card))
+        self.assertIn(f'<span class="why {WORK["class"]["unavailable"]}">{WW["why_missing"]}</span>', self.line(card))
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        board._cache.clear()
+        self.projects(self.demo(repo=str(plain)))
+        line = self.said()
+        self.assertIn(WW["unavailable"].format(repo=str(plain)), line)
+        self.assertIn("rc 128", line)
+
+    def test_a_slow_repo_costs_its_own_line_only(self):
+        slow = self.tmp / "slow"
+        slow.mkdir()
+        subprocess.run(["git", "-C", str(slow), "init", "-q", "-b", "main"], check=True, capture_output=True)
+        other = w(self.tmp / "other", "ROADMAP.md", "- [ ] One\n")
+        real = subprocess.run
+
+        def run(argv, *a, **k):
+            if "status" in argv and str(slow) in argv:
+                self.assertEqual(k["timeout"], WORK["timeout_s"])
+                raise subprocess.TimeoutExpired(argv, k["timeout"])
+            return real(argv, *a, **k)
+        self.projects({"key": "slow", "name": "Slow one", "roadmap": str(other), "repo": str(slow)}, self.demo())
+        with mock.patch.object(board.subprocess, "run", side_effect=run):
+            card = self.card()
+        slow_row, demo_row = card.split('<div class="proj"')[1:3]
+        self.assertIn(WW["why_timeout"].format(s=WORK["timeout_s"]), text(slow_row))
+        self.assertIn(WW["clean"], text(demo_row))
+        self.assertIn("First commit", demo_row)
+        with mock.patch.object(board.subprocess, "run", side_effect=FileNotFoundError("git")):
+            board._cache.clear()
+            self.assertIn(WW["why_no_git"].format(why="FileNotFoundError"), text(self.card()))
+
+    def test_work_paths_count_only_their_part_of_the_repo(self):
+        w(self.repo / "mine", "a.txt", "x\n")
+        w(self.repo / "theirs", "b.txt", "y\n")
+        self.projects(self.demo(work_paths=["mine"]))
+        card = self.card()
+        line = self.said(card)
+        self.assertIn(WW["untracked"].format(n=1), line)
+        self.assertIn(WW["scope"].format(paths="mine"), line)
+        self.assertIn("mine/a.txt", card)
+        self.assertNotIn("theirs/b.txt", card)
+
+    def test_a_long_file_list_is_cut_with_how_many_more(self):
+        for i in range(WORK["max_files"] + 3):
+            w(self.repo, f"f{i:02}.txt", "x\n")
+        self.projects(self.demo())
+        card = self.card()
+        self.assertEqual(card.count('<div class="lg"><span class="t">'), WORK["max_files"])
+        self.assertIn(html.escape(WORDS["more"].format(n=3)), card)
+
+    def test_reading_never_writes_the_index_and_is_cached_until_it_moves(self):
+        w(self.repo, "a.txt", "x\n")
+        index = self.repo / ".git" / "index"
+        before = index.stat().st_mtime_ns
+        self.projects(self.demo())
+        real = board._git_status
+        with mock.patch.object(board, "_git_status", side_effect=real) as asked:
+            self.assertIn(WW["untracked"].format(n=1), self.said())
+            self.assertIn(WW["untracked"].format(n=1), self.said())
+            self.assertEqual(asked.call_count, 1)
+            self.assertEqual(index.stat().st_mtime_ns, before)  # git status refreshed nothing
+            self.assertFalse((self.repo / ".git" / "index.lock").exists())
+            self.git("add", "a.txt")  # the index moved; past min_s it is read again
+            with mock.patch.object(board.time, "monotonic", return_value=board.time.monotonic() + WORK["min_s"] + 1):
+                line = self.said()
+            self.assertEqual(asked.call_count, 2)
+        self.assertIn(WW["staged"].format(n=1), line)
+
+    def test_off_or_an_older_config_without_the_block(self):
+        self.projects(self.demo(), work=dict(WORK, on=False))
+        with mock.patch.object(board.subprocess, "run", wraps=subprocess.run) as run:
+            card = self.card()
+        self.assertNotIn(WW["label"], card)
+        self.assertFalse([c for c in run.call_args_list if "status" in c.args[0]])
+        self.assertNotIn(self.repo / WORK["watch"][0], board.project_files())
+
+        def drop(live):
+            live["board"]["roadmaps"].pop("work")
+        self.edit(drop)
+        self.assertIn(WW["clean"], self.said())  # the defaults file serves
+
+    def test_a_broken_work_block_costs_its_line_not_the_row(self):
+        self.projects(self.demo(), work={"on": True, "argv": None})  # the rest from the defaults file
+        card = text(self.card())
+        self.assertIn("First commit", card)
+        self.assertIn(WORDS["cant_work"].format(why="TypeError"), card)
+        self.assertIn(WORDS["progress"].format(done=2, total=6, pct=33), card)
+
+    def test_the_parser_reads_renames_conflicts_and_odd_headers(self):
+        out = "\0".join(["# branch.oid abc", "# branch.head feature", "# branch.upstream origin/feature",
+                         "# branch.ab +0 -3", "2 R. N... 100644 100644 100644 h1 h2 R100 new name.txt", "old name.txt",
+                         "u UU N... 100644 100644 100644 100644 h1 h2 h3 both.txt", "? a b.txt", "! ignored.txt", ""])
+        got = board.parse_status(out)
+        self.assertEqual((got["branch"], got["upstream"], got["ahead"], got["behind"]), ("feature", "origin/feature", 0, 3))
+        self.assertEqual([(f["path"], f["kind"], f["staged"], f["unstaged"]) for f in got["files"]],
+                         [("new name.txt", "change", "R", ""), ("both.txt", "conflict", "U", "U"),
+                          ("a b.txt", "untracked", "", "")])
+
+    def test_the_shipped_projects_and_folds(self):
+        atrium = next(p for p in ROADS["projects"] if p["key"] == "atrium")
+        self.assertEqual(atrium["work_paths"], ["atrium"])  # this checkout holds more than the hub
+        self.assertIn("changes", BOARD["compact"]["folds"]["lists"])
+
+
 LOOP = BOARD["loop"]
-STARTED = "2026-06-15 11:00:00 loop started; waiting for nothing"
+STARTED ="2026-06-15 11:00:00 loop started; waiting for nothing"
 BORN = dt.datetime(2026, 6, 15, 10, 59, 59)
 
 
@@ -417,7 +629,8 @@ class WatchTest(Base):
     def test_a_ticked_item_or_a_new_commit_changes_the_fingerprint(self):
         self.commit("First commit")
         self.projects(self.demo())
-        self.assertEqual(board.project_files(), [self.road, self.repo / ROADS["git"]["head_file"]])
+        self.assertEqual(board.project_files(), [self.road, self.repo / ROADS["git"]["head_file"],
+                                                 *(self.repo / f for f in ROADS["work"]["watch"])])
         before = self.live.fingerprint()
         self.assertEqual(self.live.fingerprint(), before)
         w(self.repo, "ROADMAP.md", ROADMAP.replace("- [ ] Delta", "- [x] Delta"))

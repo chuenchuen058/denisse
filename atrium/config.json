@@ -951,7 +951,8 @@
         "projects": [
           {"key": "roblox", "name": "Steal a Specimen", "roadmap": "~/GitHub/steal-a-specimen/ROADMAP.md",
            "repo": "~/GitHub/steal-a-specimen", "colour": "accent", "loop": "roblox"},
-          {"key": "atrium", "name": "Atrium hub", "roadmap": "atrium/ROADMAP.md", "repo": ".", "colour": "ok", "loop": "atrium"}
+          {"key": "atrium", "name": "Atrium hub", "roadmap": "atrium/ROADMAP.md", "repo": ".", "colour": "ok", "loop": "atrium",
+           "work_paths": ["atrium"]}
         ],
         "_activity": "Which item is being built (Codex review, 20 Nov 2026): a project's (or the tree's roadmap group's) loop = the key of a live.board.loop project. Its item reads as being built (words.now) only while that loop's process is confirmed running (loop.py liveness) and its last log line is a session on an item: the session's item (the line's first characters) must be the start of exactly one open item's text, at least min_match_chars long. Otherwise the first open item reads as words.next, with a words.loop line saying the loop's state and why no item is claimed (words.act_*, its colour activity_class: idle = the loop is not on an item, unknown = it is, or may be, but which item or whether it runs could not be told). No loop key = words.next and no loop line.",
         "min_match_chars": 12,
@@ -973,6 +974,28 @@
         "git": {"argv": ["git", "-C", "{repo}", "log", "-1", "--format=%ct%x09%s"], "sep": "\t", "timeout_s": 5,
                 "cache_s": 300, "head_file": ".git/logs/HEAD",
                 "env": {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}},
+        "_work": "Work awaiting review (Codex review 2, 23 Nov 2026; board.work_line): a project with a repo gets a words.label line under its last commit, so a finished roadmap can be told from work still sitting in a session's working tree. argv ({repo}) must print git status --porcelain=v2 --branch -z; a project's work_paths (a list, e.g. the Atrium hub's part of this checkout) go after paths_sep, so only changes under them count (the branch and upstream are the repo's). The line: the branch (detached at the commit's first oid_chars, initial when no commit yet), then the staged / unstaged / untracked / conflicted counts (only those above 0, else clean) joined by join, and scope when work_paths are set; its right side the upstream: ahead / behind / diverged / even, or said plainly when not known (no_upstream, no_upstream_detached, upstream_gone = one is set but git cannot find it). class: each case's status dot (dirty is used when the upstream's own class is ''). Opened, the row lists the changed files (at most max_files, each path cut to path_chars) under list_head, each with its state (codes: git's status letters as words); 'changes' in compact.folds.lists folds it on a phone. Read-only: git's optional locks off (git_env and env: git never refreshes or writes the index), no inherited GIT_*, at most timeout_s per repo (a slow or broken repo, or git missing, says so on its own row: unavailable, with its reason why_* on the right; said_chars of git's message). Cached per repo and work_paths: asked again after cache_s, or sooner when the head_file or a watch file (inside the repo) changed and min_s has passed; those files are also watched, so staging or a commit redraws the card at once. on false = no line, no git call.",
+        "work": {"on": true,
+                 "argv": ["git", "-C", "{repo}", "-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch",
+                          "--untracked-files=all", "-z"],
+                 "paths_sep": "--", "timeout_s": 5, "cache_s": 60, "min_s": 5, "watch": [".git/index"],
+                 "env": {}, "max_files": 12, "path_chars": 80, "oid_chars": 7, "said_chars": 120,
+                 "class": {"clean": "", "dirty": "warn", "unavailable": "bad", "no_upstream": "", "upstream_gone": "warn",
+                           "diverged": "warn", "ahead": "", "behind": "warn", "even": ""},
+                 "codes": {"M": "modified", "A": "added", "D": "deleted", "R": "renamed", "C": "copied",
+                           "T": "type changed", "U": "unmerged"},
+                 "words": {"label": "Working tree", "join": " · ", "branch": "on {branch}", "detached": "detached at {oid}",
+                           "initial": "{branch}, no commit yet", "clean": "clean", "staged": "{n} staged",
+                           "unstaged": "{n} unstaged", "untracked": "{n} untracked", "conflicted": "{n} conflicted",
+                           "scope": "in {paths}", "scope_join": ", ",
+                           "no_upstream": "no upstream set", "no_upstream_detached": "no upstream: detached",
+                           "upstream_gone": "upstream {upstream} not found", "diverged": "{ahead} ahead, {behind} behind {upstream}",
+                           "ahead": "{n} ahead of {upstream}", "behind": "{n} behind {upstream}", "even": "level with {upstream}",
+                           "unavailable": "git status not read from {repo}", "why_missing": "no such folder",
+                           "why_timeout": "no answer in {s} s", "why_no_git": "git could not run ({why})",
+                           "why_git": "git said (rc {rc}): {said}",
+                           "file_staged": "staged {what}", "file_unstaged": "unstaged {what}", "file_join": ", ",
+                           "file_untracked": "untracked", "file_conflict": "conflicted", "list_head": "Changed files · {n}"}},
         "words": {
           "progress": "{done} of {total} done · {pct}%",
           "now": "Building now",
@@ -994,6 +1017,7 @@
           "why_encoding": "no such encoding as {encoding} (roadmaps.parse)",
           "list_head": "{label} · {n}",
           "more": "+ {n} more",
+          "cant_work": "Could not show the working tree: {why}",
           "none": "No projects listed (config: live.board.roadmaps.projects)"
         }
       },
@@ -1192,7 +1216,7 @@
         "widths": {"narrow": 900, "phone": 560},
         "compact_at": "phone",
         "first": ["needs_look", "roadmaps", "loop"],
-        "folds": {"activity": true, "loop_actions": true, "lists": ["done"]},
+        "folds": {"activity": true, "loop_actions": true, "lists": ["done", "changes"]},
         "storage_key": "atrium-opened",
         "vars": {"tap": "44px"},
         "words": {"activity": "The last {n} events"}

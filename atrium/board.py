@@ -1399,8 +1399,11 @@ def roadmaps_cfg() -> dict:
         base = {}
     over = _b().get("roadmaps") or {}
     out = {k: v for k, v in {**base, **over}.items() if not k.startswith("_")}
-    for k in ("words", "git", "parse"):
+    for k in ("words", "git", "parse", "work"):
         out[k] = {**(base.get(k) or {}), **(over.get(k) or {})}
+    bw, ow = base.get("work") or {}, over.get("work") or {}
+    for k in ("words", "class", "codes"):  # the working-tree summary's own blocks, key by key too
+        out["work"][k] = {**(bw.get(k) or {}), **(ow.get(k) or {})}
     return out
 
 
@@ -1530,11 +1533,14 @@ def project_files() -> list[Path]:
     file (it changes with every commit). Stat only, by the caller."""
     c = roadmaps_cfg()
     out = []
+    wk = c.get("work") or {}
     for p in c.get("projects") or []:
         if p.get("roadmap"):
             out.append(_path(p["roadmap"]))
         if p.get("repo"):
             out.append(_path(p["repo"]) / c["git"]["head_file"])
+            if wk.get("on"):  # staging or a commit moves the index: the work line redraws at once
+                out += [_path(p["repo"]) / f for f in wk.get("watch") or []]
     return out
 
 
@@ -1572,6 +1578,159 @@ def last_commit(repo: Path) -> dict | None:
     return _cached(key, g["cache_s"], lambda: _git_commit(repo, g))
 
 
+# -- work awaiting review: the repo's working tree (ROADMAP 'Show work awaiting review', Codex 23 Nov) --
+def parse_status(out: str) -> dict:
+    """`git status --porcelain=v2 --branch -z` read: {oid, branch (None = detached), upstream (None =
+    none set), ahead, behind (None = not known: no upstream, or one git cannot find), files: [{path,
+    staged, unstaged (a status letter or ''), kind: change / untracked / conflict}]}."""
+    got = {"oid": None, "branch": None, "upstream": None, "ahead": None, "behind": None, "files": []}
+    fields = out.split("\0")
+    i = 0
+    while i < len(fields):
+        f = fields[i]
+        i += 1
+        if not f:
+            continue
+        if f.startswith("# "):
+            key, _, val = f[2:].partition(" ")
+            if key == "branch.oid":
+                got["oid"] = None if val == "(initial)" else val
+            elif key == "branch.head":
+                got["branch"] = None if val == "(detached)" else val
+            elif key == "branch.upstream":
+                got["upstream"] = val
+            elif key == "branch.ab":
+                a, _, b = val.partition(" ")
+                try:
+                    got["ahead"], got["behind"] = int(a.lstrip("+")), abs(int(b))
+                except ValueError:
+                    pass
+            continue
+        tag = f[:1]
+        if tag == "?":
+            got["files"].append({"path": f[2:], "staged": "", "unstaged": "", "kind": "untracked"})
+        elif tag in ("1", "2", "u"):
+            # 1: 8 fields then the path; 2: 9 then the path and (next NUL field) where it came from; u: 10
+            parts = f.split(" ", {"1": 8, "2": 9, "u": 10}[tag])
+            if len(parts) < 2:
+                continue
+            xy = parts[1] + ".."
+            path = parts[-1]
+            if tag == "2" and i < len(fields):
+                i += 1  # the original path of a rename / copy
+            x, y = ("" if xy[0] == "." else xy[0]), ("" if xy[1] == "." else xy[1])
+            got["files"].append({"path": path, "staged": x, "unstaged": y,
+                                 "kind": "conflict" if tag == "u" else "change"})
+    return got
+
+
+def _git_status(repo: Path, paths: list, g: dict, wk: dict) -> dict:
+    """parse_status of the repo (only under paths when given), or {error, why}. Read-only: git's
+    optional locks off (no index refresh, no write), no inherited GIT_*, never waits past timeout_s."""
+    if not repo.is_dir():
+        return {"error": True, "why": wk["words"]["why_missing"]}
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(g.get("env") or {})
+    env.update(wk.get("env") or {})
+    argv = [a.format(repo=repo) for a in wk["argv"]] + ([wk["paths_sep"], *map(str, paths)] if paths else [])
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=wk["timeout_s"], env=env)
+    except subprocess.TimeoutExpired:
+        return {"error": True, "why": wk["words"]["why_timeout"].format(s=wk["timeout_s"])}
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"error": True, "why": wk["words"]["why_no_git"].format(why=type(exc).__name__)}
+    if r.returncode != 0:
+        line = next((l.strip() for l in (r.stderr or "").splitlines() if l.strip()), "")
+        return {"error": True, "why": wk["words"]["why_git"].format(rc=r.returncode, said=_cut(line, wk["said_chars"]))}
+    return parse_status(r.stdout)
+
+
+def work_status(repo: Path, paths: list | None = None) -> dict:
+    """_git_status(repo), cached: asked again when a watched file (the index, the head) changed and
+    min_s has passed, or after cache_s (an edit to a file moves nothing git keeps, so only the clock
+    sees it). One repo's slow or broken git is its own answer, never another project's."""
+    c = roadmaps_cfg()
+    g, wk = c["git"], c["work"]
+    marks = []
+    for f in [g["head_file"], *(wk.get("watch") or [])]:
+        try:
+            st = (repo / f).stat()
+            marks.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            marks.append(None)
+    key = f"work:{repo}:{list(paths or [])}"
+    hit = _cache.get(key)
+    age = time.monotonic() - hit[0] if hit else None
+    if hit and (age < wk["min_s"] or (hit[1][0] == marks and age < wk["cache_s"])):
+        return hit[1][1]
+    value = _git_status(repo, list(paths or []), g, wk)
+    _cache[key] = (time.monotonic(), (marks, value))
+    return value
+
+
+def work_line(p: dict, c: dict) -> tuple[str, str]:
+    """(the row's working-tree line, the opened row's changed-file block) for a project with a repo."""
+    wk = c["work"]
+    w, cls = wk["words"], wk["class"]
+    paths = p.get("work_paths") or []
+    st = work_status(_path(p["repo"]), paths)
+    if st.get("error"):
+        return _project_line(w["label"], w["unavailable"].format(repo=p["repo"]), st["why"], cls["unavailable"]), ""
+    files = st["files"]
+    n = {"staged": sum(1 for f in files if f["staged"] and f["kind"] == "change"),
+         "unstaged": sum(1 for f in files if f["unstaged"] and f["kind"] == "change"),
+         "untracked": sum(1 for f in files if f["kind"] == "untracked"),
+         "conflicted": sum(1 for f in files if f["kind"] == "conflict")}
+    if st["branch"] is None:
+        where = w["detached"].format(oid=(st["oid"] or "")[:wk["oid_chars"]])
+    elif st["oid"] is None:
+        where = w["initial"].format(branch=st["branch"])
+    else:
+        where = w["branch"].format(branch=st["branch"])
+    counts = [w[k].format(n=v) for k, v in n.items() if v]
+    said = [where, *(counts or [w["clean"]])]
+    if paths:
+        said.append(w["scope"].format(paths=w["scope_join"].join(map(str, paths))))
+    if st["branch"] is None:
+        up, up_cls = w["no_upstream_detached"], cls["no_upstream"]
+    elif not st["upstream"]:
+        up, up_cls = w["no_upstream"], cls["no_upstream"]
+    elif st["ahead"] is None:
+        up, up_cls = w["upstream_gone"].format(upstream=st["upstream"]), cls["upstream_gone"]
+    elif st["ahead"] and st["behind"]:
+        up, up_cls = w["diverged"].format(ahead=st["ahead"], behind=st["behind"], upstream=st["upstream"]), cls["diverged"]
+    elif st["ahead"]:
+        up, up_cls = w["ahead"].format(n=st["ahead"], upstream=st["upstream"]), cls["ahead"]
+    elif st["behind"]:
+        up, up_cls = w["behind"].format(n=st["behind"], upstream=st["upstream"]), cls["behind"]
+    else:
+        up, up_cls = w["even"].format(upstream=st["upstream"]), cls["even"]
+    if not files:
+        return _project_line(w["label"], w["join"].join(said), up, up_cls or cls["clean"]), ""
+    line = _project_line(w["label"], w["join"].join(said), up, up_cls or cls["dirty"])
+    codes = wk["codes"]
+
+    def state(f: dict) -> str:
+        if f["kind"] == "untracked":
+            return w["file_untracked"]
+        if f["kind"] == "conflict":
+            return w["file_conflict"]
+        sides = [w[word].format(what=codes.get(f[side], f[side]))
+                 for side, word in (("staged", "file_staged"), ("unstaged", "file_unstaged")) if f[side]]
+        return w["file_join"].join(sides)
+
+    listed = files[:wk["max_files"]]
+    body = ("".join(f'<div class="lg"><span class="t">{e(state(f))}</span>'
+                    f'<span class="x">{e(_cut(f["path"], wk["path_chars"]))}</span></div>' for f in listed)
+            + (f'<div class="none">{e(c["words"]["more"].format(n=len(files) - len(listed)))}</div>'
+               if len(files) > len(listed) else ""))
+    head = w["list_head"].format(n=len(files))
+    if "changes" in (folds("lists") or []):
+        return line, fold(f'roadmap:{p.get("key") or p["name"]}:changes', head, body)
+    return line, f'<div class="mh">{e(head)}</div>' + body
+
+
 def _project_line(key: str, text: str, why: str = "", cls: str = "") -> str:
     return (f'<div class="pl"><span class="k">{e(key)}</span><span class="x">{e(text)}</span>'
             + (f'<span class="why {e(cls)}">{e(why)}</span>' if why else "") + '</div>')
@@ -1591,9 +1750,19 @@ def project_row(p: dict, c: dict, x: dict) -> str:
         commit = (_project_line(w["commit"], _cut(got["subject"], c["commit_chars"]),
                                 _when(got["when"], x["now"], c["time_today"], c["time_other"])) if got
                   else _project_line(w["commit"], w["no_commit"].format(repo=p["repo"])))
+    work, changes = "", ""
+    if p.get("repo") and (c.get("work") or {}).get("on"):
+        try:
+            work, changes = work_line(p, c)
+        except Exception as exc:  # noqa: BLE001 -- a broken work block costs its line, not the row
+            work = _project_line(c["work"]["words"]["label"], w.get("cant_work", "{why}").format(why=type(exc).__name__),
+                                 "", "bad")
+    commit += work
     if not items:  # no file, an unreadable one or no checklist line: said, with the path as the config has it
-        return (f'<div class="proj"{style}><div class="ph">{name}</div>'
-                f'<div class="none cant">{e(roadmap_problem(read, p["roadmap"]))}</div>{commit}</div>')
+        opens = f' data-open="{e("roadmap:" + str(p.get("key") or p["name"]))}"' if changes else ""
+        return (f'<div class="proj"{opens}{style}><div class="ph">{name}</div>'
+                f'<div class="none cant">{e(roadmap_problem(read, p["roadmap"]))}</div>{commit}'
+                + (f'<div class="more"><div>{changes}</div></div>' if changes else "") + '</div>')
     by: dict[str, list] = {}
     for r in items:
         by.setdefault(r["status"], []).append(r)
@@ -1628,7 +1797,9 @@ def project_row(p: dict, c: dict, x: dict) -> str:
             blocks.append(fold(f'roadmap:{p.get("key") or p["name"]}:{l["status"]}', head, body))
         else:
             blocks.append(f'<div class="mh">{e(head)}</div>' + body)
-    opens = f' data-open="{e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
+    if changes:  # the working tree's changed files, after the roadmap's lists
+        blocks.append(changes)
+    opens =f' data-open="{e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
     return (f'<div class="proj"{opens}{style}><div class="ph">{name}'
             f'<div class="bar"><i style="width:{pct}%"></i></div>'
             f'<span class="cd">{e(w["progress"].format(done=done, total=total, pct=pct))}</span></div>'
