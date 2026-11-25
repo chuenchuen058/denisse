@@ -259,9 +259,10 @@ function stamp() {
   const age = (f.age_s || 0) + (Date.now() - got) / 1000;
   const old = age > f.amber_after_s && (f.amber_in_game_mode || !(D.gamemode && D.gamemode.on));
   el.textContent = D.board.clock.join + fill(old ? f.words.old : f.words.updated, {time: f.built, min: Math.floor(age / 60)})
-    + (f.unwatched || "");  // folders the server could not list on its last poll (live.fingerprint)
+    + (f.unwatched || "")  // folders the server could not list on its last poll (live.fingerprint)
+    + (f.upkeep || "");  // the hub's own last data refresh and restart for new code (atrium/upkeep.py)
   el.classList.toggle("warn", old);
-  if (f.unwatched) el.classList.add("warn");
+  if (f.unwatched || f.upkeep_warn) el.classList.add("warn");
 }
 
 // -- the hub's own code changed on disk since this server started (atrium/backend.py) ----------

@@ -277,6 +277,32 @@
         "unwatched": " · not watching {what}"
       }
     },
+    "_upkeep": "The hub keeping its own data fresh (atrium/upkeep.py; Chuen, 25 Nov 2026: 'I want it automated'). While python -m atrium live runs, every tick_s it (1) runs the snapshot step (snapshot.argv after this Python, in the repo, no window) every_s seconds, the first first_after_s after start, killing one that runs past timeout_s, and not while game mode is on when skip_in_game_mode; (2) when the hub's own code changed on disk (live.backend, the same check as the Restart hub notice) and has stayed the same for settle_s, checks that the new code loads (each changed file compiles, then relaunch.check_argv runs) and restarts this server the way Restart hub does: once no write is in flight and no loop Start/Stop is pending, never touching a coding loop. Guard against restart loops: at most relaunch.max restarts in relaunch.window_s (counted from the log, so across restarts); after a failed check or a failed start it waits retry_after_s. Each refresh and restart is a line of log.file (inside .review, keep lines kept); the page's 'last updated' line shows the newest of each for show.*_s.",
+    "upkeep": {
+      "on": true,
+      "tick_s": 10,
+      "time_format": "%H:%M",
+      "why_chars": 160,
+      "log": {"file": "hub/upkeep.jsonl", "keep": 200, "err_file": "hub/upkeep-snapshot.err"},
+      "snapshot": {"on": true, "every_s": 900, "first_after_s": 60, "timeout_s": 600, "skip_in_game_mode": true,
+                   "argv": ["-m", "atrium", "snapshot"], "creationflags": ["CREATE_NO_WINDOW"], "kill_wait_s": 5},
+      "relaunch": {"on": true, "settle_s": 20, "max": 3, "window_s": 1800, "retry_after_s": 600,
+                   "check_argv": ["-c", "import atrium.live, atrium.upkeep"], "check_timeout_s": 120,
+                   "creationflags": ["CREATE_NO_WINDOW"]},
+      "show": {"snapshot_s": 7200, "relaunch_s": 3600},
+      "words": {
+        "join": " · ",
+        "snapshot_ok": "data refreshed {time}",
+        "snapshot_failed": "data refresh failed at {time}: {why}",
+        "timeout": "it ran past {s} s and was stopped",
+        "exit": "exit code {code}",
+        "relaunched": "restarted itself at {time} for new code ({files})",
+        "relaunch_failed": "could not restart itself at {time} for new code: {why}",
+        "check_failed": "the new code does not load ({why})",
+        "no_command": "it can't tell how it was started",
+        "paused": "restarting for new code is paused: {n} restarts in the last {min} min"
+      }
+    },
     "backend": {
       "roots": ["atrium", "orchestra"],
       "skip": ["test_*.py"],
