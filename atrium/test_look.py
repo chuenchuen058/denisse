@@ -94,10 +94,14 @@ class PageFilesTest(unittest.TestCase):
         for prop in ("font-size", "font-weight", "letter-spacing", "border-radius", "gap", "padding", "margin",
                      "min-height", "line-height"):
             for value in re.findall(rf"(?<![\w-]){prop}:([^;}}]+)", self.rules):
-                # a size is a variable; what may stay: 0, auto, inherit, 50% (a dot), a 2px nudge in a small tag
+                # a size is a variable; what may stay: 0, auto, inherit, 50% (a dot). Unslop pass 2 (25 Nov
+                # 2026) moved the nudges (2px, 3px, 4px, .42em, .08em) into look.vars too
                 for part in re.sub(r"(var|calc|min)\([^()]*(\([^()]*\)[^()]*)*\)", "", value).split():
-                    self.assertIn(part, ("0", "auto", "inherit", "50%", "2px", "-3px", "4px", "3px", ".42em", ".08em"),
-                                  f"{prop}:{value}")
+                    self.assertIn(part, ("0", "auto", "inherit", "50%"), f"{prop}:{value}")
+        # nor anywhere else (chevrons, shadows, a tooltip's width, the focus ring): only a 1px hairline
+        # (and a dot lifted by one), and the 0px fallback of a blur are written in the file
+        left = re.findall(r"(?<![\w.-])-?\d*\.?\d+(?:px|em)\b", self.rules)
+        self.assertEqual(set(left) - {"1px", "-1px", "0px"}, set())
         self.assertIsNone(re.search(r"font(-family)?:[^;}]*(Segoe|monospace|sans-serif)", self.rules))
         self.assertIsNone(re.search(r"[1-9]\d*m?s\b", self.rules))  # no duration of its own, anywhere
         self.assertIsNone(re.search(r"cubic-bezier|ease-in|ease-out|\bease\b(?!-)", self.rules.replace("var(--ease)", "")))

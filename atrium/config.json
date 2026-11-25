@@ -671,13 +671,13 @@
                   "radius": 19, "stroke": 6, "dot": 6},
       "clock": {"locale": "en-GB", "date": {"weekday": "long", "day": "numeric", "month": "long"},
                 "time": {"hour": "2-digit", "minute": "2-digit"}, "join": " · ", "tick_ms": 1000},
-      "_rings": "The stat tiles, in order. key = a figure atrium/board.py computes (pass, slots, ready, spend; loops = the Claude Code loops of loop.projects running now, as the Loop card saw them); colour = a theme variable or an agent's lane (its colour). value/label are filled with v (the count), m (out of), pct; empty = shown when m is 0 (nothing to measure); cant = shown when the figure could not be read. quiet: when a tile would say nothing it is no tile but a phrase in one short line after the others (layout.rings, 25 Nov 2026): empty = m is 0, zero = v is 0, paused_zero = v is 0 while Orchestra is paused (game mode or the runner's pause).",
+      "_rings": "The stat tiles, in order. key = a figure atrium/board.py computes (pass, slots, ready, spend; loops = the Claude Code loops of loop.projects running now, as the Loop card saw them); colour = a theme variable or an agent's lane (its colour). value/label are filled with v (the count), m (out of), pct; empty = shown when m is 0 (nothing to measure); cant = shown when the figure could not be read. quiet: when a tile would say nothing it is no tile but a phrase in one short line after the others (layout.rings, 25 Nov 2026): empty = m is 0, zero = v is 0, paused_zero = v is 0 while Orchestra is paused (game mode or the runner's pause). Colours (unslop pass 2, 25 Nov 2026): a ring takes an agent's colour only when it counts that agent (loops = Claude Code loops, so Claude's); pass rate is ok-green; slots, agents ready and spend count no one agent, so they share the one accent (they had Codex blue, Copilot violet and Claude orange, five hues meaning nothing). accent-text, not accent: the lighter shade the dark themes keep for drawing on their own surface.",
       "rings": [
         {"key": "pass", "colour": "ok", "value": "{pct}%", "label": "pass rate today · {v} of {m}", "empty": "no runs finished today", "quiet": ["empty"]},
         {"key": "loops", "colour": "lane:claude", "value": "{v} of {m}", "label": "Claude Code loops running", "empty": "no loops configured", "cant": "loops could not be read", "quiet": ["empty"]},
-        {"key": "slots", "colour": "lane:codex", "value": "{v} of {m}", "label": "slots in use", "empty": "no slots configured", "quiet": ["empty", "paused_zero"]},
-        {"key": "ready", "colour": "lane:copilot", "value": "{v} of {m}", "label": "agents ready", "empty": "no agents configured", "quiet": ["empty"]},
-        {"key": "spend", "colour": "lane:claude", "value": "${v:.0f}", "label": "of ${m:.0f} today · notional", "empty": "no spend cap set", "quiet": ["empty", "paused_zero"]}
+        {"key": "slots", "colour": "accent-text", "value": "{v} of {m}", "label": "slots in use", "empty": "no slots configured", "quiet": ["empty", "paused_zero"]},
+        {"key": "ready", "colour": "accent-text", "value": "{v} of {m}", "label": "agents ready", "empty": "no agents configured", "quiet": ["empty"]},
+        {"key": "spend", "colour": "accent-text", "value": "${v:.0f}", "label": "of ${m:.0f} today · notional", "empty": "no spend cap set", "quiet": ["empty", "paused_zero"]}
       ],
       "ring": {"radius": 15, "stroke": 4, "box": 36},
       "_runner_log": "The runner's own line format (.review/runner.log: '<ISO time> <rest>'); each regex is matched against <rest>. start_line gives a running task's timeout; merged_line counts today's merges; consult_line is Don's consult.",
@@ -1193,7 +1193,7 @@
           "failed": "Could not start Claude: {why}"
         }
       },
-      "_look": "19 Nov 2026 look and feel pass (unslop by Damir Sokolovsky, @heydamir, CC BY 4.0). vars: every size the stylesheet uses, sent to the page as CSS variables --<name> (atrium/live_page/style.css writes none of its own): one type scale (fs-*, 12 to 40px), three weights, a 4px spacing scale (sp-1 = 4px ... sp-8 = 32px), corner sizes that nest (card > control > row > tag > keycap), the heights of controls, rows and bars, the fixed columns of the list rows, one easing curve (ease-tick is the lane timer's, a clock) and the few durations that are not an interaction's (those are interactive.vars). font / mono: the type families. bars: which elements fill up from their old length when a card changes (app.js; never under prefers-reduced-motion). legend: the footer's key to the status dots (class = the dot's: '' ok, warn, bad, idle). Same keys in atrium/config_defaults.json, laid under these.",
+      "_look": "19 Nov 2026 look and feel pass (unslop by Damir Sokolovsky, @heydamir, CC BY 4.0). vars: every size the stylesheet uses, sent to the page as CSS variables --<name> (atrium/live_page/style.css writes none of its own): one type scale (fs-*, 12 to 40px), three weights, a 4px spacing scale (sp-1 = 4px ... sp-8 = 32px), corner sizes that nest (card > control > row > tag > keycap), the heights of controls, rows and bars, the fixed columns of the list rows, one easing curve (ease-tick is the lane timer's, a clock) and the few durations that are not an interaction's (those are interactive.vars). Unslop pass 2 (25 Nov 2026) moved the last sizes the stylesheet still wrote itself here: hair (a hairline), nudge (the 2px inside a small tag), focus-w (the focus ring), chev / chev-stroke / chev-drop (every disclosure's chevron, one size), dot-drop / small-drop (a tree dot and count lowered onto the text's line), tip-w (a tooltip's widest), head-min (the least the title and date keep before the header's controls go under them, in one row), today-title-max (a Today row's title keeps up to this much of the row; the source after it shortens first), lift / lift-float / lift-drawer (the offsets of the card, tooltip and drawer shadows; their colours are the theme's), alert-fill / alert-edge (how much amber a card that needs him gets: a hairline, not a washed card). font / mono: the type families. bars: which elements fill up from their old length when a card changes (app.js; never under prefers-reduced-motion). legend: the footer's key to the status dots (class = the dot's: '' ok, warn, bad, idle). Same keys in atrium/config_defaults.json, laid under these.",
       "look": {
         "vars": {
           "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",
@@ -1206,7 +1206,10 @@
           "ring": "64px", "lane-h": "152px", "tile-h": "120px", "q-w": "208px",
           "col-time": "56px", "col-name": "88px", "col-name-wide": "152px", "col-val": "112px", "col-val-wide": "232px", "col-proj": "220px",
           "ease": "cubic-bezier(.22,1,.36,1)", "ease-tick": "linear", "t-fast": "160ms", "t-fill": "600ms", "t-tick": "1000ms",
-          "t-pulse": "1800ms", "pulse-r": "6px", "rise": "6px", "press": ".98"
+          "t-pulse": "1800ms", "pulse-r": "6px", "rise": "6px", "press": ".98",
+          "hair": "1px", "nudge": "2px", "focus-w": "2px", "chev": "6px", "chev-stroke": "1.5px", "chev-drop": "3px",
+          "dot-drop": ".42em", "small-drop": ".08em", "tip-w": "280px", "head-min": "360px", "today-title-max": "50%",
+          "lift": "0 1px 2px", "lift-float": "0 8px 24px", "lift-drawer": "-16px 0 48px", "alert-fill": "4%", "alert-edge": "48%"
         },
         "bars": ".bar i",
         "legend": [{"class": "", "text": "ok or running"}, {"class": "warn", "text": "waiting"},
