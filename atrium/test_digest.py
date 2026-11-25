@@ -366,10 +366,58 @@ class WeeklyDigestTest(unittest.TestCase):
         self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
         (self.v / self.cfg["digest"]["weekly"]["state_file"]).unlink()  # the state lost: the marker still holds
         out = self.weekly(now=self.now + dt.timedelta(hours=2))
-        self.assertIn("already in today's note", out)
+        self.assertIn("already in the chat note of 2026-11-25", out)
         self.assertEqual(self.note().read_text(encoding="utf-8").count("atrium-weekly p1 2026-11-16"), 1)
         self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
         self.assertEqual(self.state()["done"]["p1"], {"2026-11-16": "written"})
+
+    def test_a_lost_state_the_next_day_still_finds_the_entry(self):
+        late = self.now.replace(hour=23, minute=50)
+        self.assertIn("saved", self.weekly(now=late))
+        head = git(self.v, "rev-parse", "HEAD")
+        sp = self.v / self.cfg["digest"]["weekly"]["state_file"]
+        for bad in (None, "{not json"):  # the state gone, then unreadable
+            with self.subTest(state=bad):
+                sp.unlink(missing_ok=True)
+                if bad is not None:
+                    sp.write_text(bad, encoding="utf-8")
+                after = late + dt.timedelta(minutes=20)  # past midnight: a new day's note, the week still due
+                out = self.weekly(now=after)
+                self.assertIn("already in the chat note of 2026-11-25", out)
+                self.assertFalse(self.note(after).exists())
+                self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.state()["done"]["p1"], {"2026-11-16": "written"})
+        sp.unlink()
+        out = self.weekly(now=dt.datetime(2026, 11, 29, 22, 0))  # the week's last due day, days later
+        self.assertIn("already in the chat note of 2026-11-25", out)
+        self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
+
+    def test_the_search_reads_only_the_chat_notes_of_the_weeks_days(self):
+        start = dt.datetime(2026, 11, 16)
+        self.assertEqual(self.d._note_days(start, dt.datetime(2026, 11, 26, 0, 10), False),
+                         [f"2026-11-{d:02d}" for d in range(26, 15, -1)])
+        self.assertEqual(self.d._note_days(start, dt.datetime(2026, 11, 26, 0, 10), True), ["2026-11-26"])
+        self.weekly()
+        sp = self.v / self.cfg["digest"]["weekly"]["state_file"]
+        sp.unlink()
+        read = []
+        real = self.d.chatlog.note_path
+        with mock.patch.object(self.d.chatlog, "note_path", side_effect=lambda v, d: read.append(d) or real(v, d)):
+            out = self.weekly(now=dt.datetime(2026, 11, 26, 9, 0))
+        self.assertIn("already in the chat note of 2026-11-25", out)
+        self.assertEqual(read, ["2026-11-26", "2026-11-25"])  # newest first, stopping where it is found
+
+    def test_the_lock_is_tried_the_configured_number_of_times(self):
+        c = self.cfg["digest"]["weekly"]
+        c["lock_attempts"] = 1  # one try: a stale lock is removed but not taken in that run
+        self.write_cfg()
+        lock = (self.v / c["state_file"]).with_suffix(c["lock_suffix"])
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("123")
+        old = time_now() - c["lock_stale_s"] - 5
+        os.utime(lock, (old, old))
+        self.assertEqual(self.weekly(), c["words"]["busy"])
+        self.assertIn("saved", self.weekly())
 
     def test_a_second_run_at_once_leaves_and_a_dead_ones_lock_is_taken_over(self):
         c = self.cfg["digest"]["weekly"]

@@ -569,7 +569,8 @@ def _wstate_path(vault: Path) -> Path:
 
 def _wstate(vault: Path) -> dict:
     """{"done": {project key: {week id: "written" | "idle"}}}; an unreadable file reads as empty
-    (the marker in the day's note still keeps a written entry from being written twice that day)."""
+    (the marker in the chat notes since the week began still keeps a written entry from being
+    written twice, on any day)."""
     try:
         data = json.loads(_wstate_path(vault).read_text(encoding="utf-8"))
         return data if isinstance(data.get("done"), dict) else {"done": {}}
@@ -594,7 +595,7 @@ def _lock(vault: Path) -> Path | None:
     lock_stale_s is a run that died holding it, and is taken over."""
     p = _wstate_path(vault).with_suffix(_wc()["lock_suffix"])
     p.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(2):
+    for _ in range(max(1, int(_wc()["lock_attempts"]))):
         try:
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
@@ -611,12 +612,28 @@ def _lock(vault: Path) -> Path | None:
     return None
 
 
-def _in_note(vault: Path, now: dt.datetime, marker: str) -> bool:
-    """The entry is already in today's chat note (a run that wrote it but lost its state)."""
-    try:
-        return marker in chatlog.note_path(vault, now.date().isoformat()).read_text(encoding="utf-8")
-    except OSError:
-        return False
+def _note_days(start: dt.datetime, now: dt.datetime, explicit: bool) -> list[str]:
+    """The dates whose chat note may hold the entry for the week starting at start, newest first:
+    every day from the week's first through today (a scheduled run writes it on any day while the
+    week is due, and a --week run may have written it before that). explicit (a --week run, which
+    reports the week written or not before): today's note only, so it is not written twice there."""
+    today = now.date()
+    first = today if explicit else min(start.date(), today)
+    return [(today - dt.timedelta(days=k)).isoformat() for k in range((today - first).days + 1)]
+
+
+def _in_note(vault: Path, days: list[str], marker: str, seen: dict) -> str | None:
+    """The date of the chat note that already holds the entry (a run that wrote it but lost its
+    state), or None. Only the chat notes of those days are read; seen caches their text per run."""
+    for d in days:
+        if d not in seen:
+            try:
+                seen[d] = chatlog.note_path(vault, d).read_text(encoding="utf-8")
+            except OSError:
+                seen[d] = ""
+        if marker in seen[d]:
+            return d
+    return None
 
 
 def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = None,
@@ -638,9 +655,10 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
         return w["busy"]
     msgs = [w["dry_header"]] if dry else []
     try:
-        state = _wstate(vault)
+        state, seen = _wstate(vault), {}
         for start in weeks:
             wid = _week_id(start)
+            days = _note_days(start, now, bool(week))
             for p in projects:
                 key = p.get("key") or p.get("name", "")
                 said = dict(project=p.get("name", key), week=start.strftime(c["week_format"]), week_id=wid)
@@ -654,8 +672,9 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
                 if dry:
                     msgs.append(w["heading_dry"].format(**said) + "\n\n" + body)
                     continue
-                if _in_note(vault, now, w["marker"].format(key=key, week=wid)):
-                    msgs.append(w["already"].format(**said))
+                found = _in_note(vault, days, w["marker"].format(key=key, week=wid), seen)
+                if found:
+                    msgs.append(w["already"].format(date=found, **said))
                     what = "written"
                 elif not active and unavailable:  # not known to be idle: nothing recorded, the next hour tries again
                     msgs.append(w["unavailable"].format(**said))
@@ -671,6 +690,7 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
                         continue
                     msgs.append(w["saved"].format(note=out["note"], **said)
                                 + (w["not_committed"].format(error=out["error"]) if out["error"] else ""))
+                    seen.pop(now.date().isoformat(), None)  # that note changed: read it again if asked
                     what = "written"
                 state["done"].setdefault(key, {})[wid] = what
                 _save_wstate(vault, state, now)
