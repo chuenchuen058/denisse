@@ -357,14 +357,34 @@ class AllowanceLedger(AllowanceBase):
         self.assertEqual({s[3] for s in p["samples"]}, {int(r5.timestamp())})  # snapped to one window
         self.assertEqual(p["samples"][0][2], 300)
 
-    def test_a_repeated_level_keeps_its_first_sighting_and_the_newest_time(self):
+    def test_a_repeated_level_keeps_its_first_and_last_sighting(self):
         r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
         got = self.quota(rl(NOW - 30 * M, 10, 20, r5, rw), rl(NOW - 20 * M, 10, 20, r5, rw),
                          rl(NOW - 5 * M, 10, 20, r5, rw, zulu=True))
         p = self.window(got)
-        self.assertEqual(len(p["samples"]), 1)
-        self.assertAlmostEqual(p["samples"][0][0], (NOW - 30 * M).timestamp(), places=0)
-        self.assertAlmostEqual(p["at"], (NOW - 5 * M).timestamp(), places=0)  # Z read as local time
+        self.assertEqual([round(s[0]) for s in p["samples"]],
+                         [round((NOW - 30 * M).timestamp()), round((NOW - 5 * M).timestamp())])  # Z read as local time
+        self.assertAlmostEqual(p["at"], (NOW - 5 * M).timestamp(), places=0)
+
+    def test_a_plateau_run_grows_across_saves_and_fresh_processes(self):
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        self.quota(rl(NOW - 60 * M, 10, 20, r5, rw), rl(NOW - 50 * M, 20, 20, r5, rw), rl(NOW - 40 * M, 20, 20, r5, rw))
+        tokens._mem.clear()
+        self.log(self.cx_root, "2026/11/13/rollout-b.jsonl", rl(NOW - 20 * M, 20, 20, r5, rw))
+        tokens._mem.clear()
+        got = self.quota(rl(NOW - 10 * M, 20, 20, r5, rw), rel="2026/11/13/rollout-c.jsonl")
+        p = self.window(got)
+        self.assertEqual([(round(s[0]), s[1]) for s in p["samples"]],
+                         [(round((NOW - 60 * M).timestamp()), 10.0), (round((NOW - 50 * M).timestamp()), 20.0),
+                          (round((NOW - 10 * M).timestamp()), 20.0)])  # one run: its start and its newest end
+
+    def test_the_same_observation_from_two_sessions_is_kept_once(self):
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        line = rl(NOW - 30 * M, 10, 20, r5, rw)
+        self.log(self.cx_root, "2026/11/13/rollout-a.jsonl", line)
+        got = self.quota(line, rel="2026/11/13/rollout-b.jsonl")
+        self.assertEqual(len(self.window(got)["samples"]), 1)
+        self.assertEqual(len(self.window(got, "secondary")["samples"]), 1)
 
     def test_samples_survive_a_fresh_process_and_old_ones_are_dropped(self):
         r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
@@ -444,6 +464,57 @@ class AllowanceForecast(AllowanceBase):
         self.assertEqual((out["state"], out["left"]), ("out", 0))
         flat = self.entry([(40 * M, 20), (20 * M, 20), (0 * M, 20)], NOW + 3 * H)
         self.assertEqual(tokens.forecast(flat, NOW, self.a)["state"], "steady")
+
+
+class AllowancePlateau(AllowanceBase):
+    """From the session logs through the ledger to the forecast: a flat stretch is evidence
+    (Codex review 3, 25 Nov 2026)."""
+
+    def climb_then_flat(self, *, sessions=1):
+        # 1 % a minute from 10 to 40 over 30 min, then 40 % for the last 90 min, every 10 min
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        pts = [(120 - 10 * i, 10 + 10 * i) for i in range(4)] + [(80 - 10 * i, 40) for i in range(9)]
+        for n in range(sessions):
+            self.log(self.cx_root, f"2026/11/13/rollout-{n}.jsonl",
+                     *(rl(NOW - ago * M, used, 20, r5, rw, jitter=n) for ago, used in pts))
+        return self.window(self.quota())
+
+    def test_a_climb_then_a_plateau_no_longer_runs_out_at_the_old_rate(self):
+        p = self.climb_then_flat()
+        f = tokens.forecast(p, NOW, self.a)
+        # the climb alone (1 %/min, 60 % left) would run out in an hour, well before the 3 h reset
+        self.assertEqual(f["state"], "lasts")
+        self.assertEqual(f["left"], 60)
+        self.assertGreater(f["out_at"], f["reset"])
+        self.assertAlmostEqual(p["samples"][-1][0], (NOW - 0 * M).timestamp(), places=0)
+
+    def test_duplicate_sessions_give_the_same_samples_and_forecast(self):
+        one = self.climb_then_flat()
+        f1 = tokens.forecast(one, NOW, self.a)
+        tokens._mem.clear()
+        for p in self.cx_root.rglob("*.jsonl"):
+            p.unlink()
+        tokens.ledger_path().unlink()
+        three = self.climb_then_flat(sessions=3)  # three sessions, resets a second or two apart
+        self.assertEqual(three["samples"], one["samples"])
+        self.assertEqual(tokens.forecast(three, NOW, self.a), f1)
+
+    def test_a_plateau_alone_keeps_both_ends(self):
+        r5, rw = NOW + 3 * H, NOW + 4 * 24 * H
+        p = self.window(self.quota(*(rl(NOW - ago * M, 25, 20, r5, rw) for ago in (60, 40, 20, 0))))
+        self.assertEqual([round(s[0]) for s in p["samples"]],
+                         [round((NOW - 60 * M).timestamp()), round(NOW.timestamp())])
+        f = tokens.forecast(p, NOW, self.a)
+        self.assertEqual((f["state"], f["left"]), ("few", 75))  # one level seen twice: under min_samples, no rate
+
+    def test_an_older_ledger_without_the_plateau_end_still_counts_it(self):
+        # saved before plateaus were kept: the samples stop at the climb, "at" is the newest sighting
+        rows = [[(NOW - ago * M).timestamp(), float(u), 300, int((NOW + 3 * H).timestamp())]
+                for ago, u in ((120, 10), (110, 20), (100, 30), (90, 40))]
+        old = {"agent": "codex", "limit": "codex", "window": "primary", "samples": rows, "at": NOW.timestamp()}
+        self.assertEqual(tokens.forecast(old, NOW, self.a)["state"], "lasts")
+        climb = dict(old, at=rows[-1][0])
+        self.assertEqual(tokens.forecast(climb, NOW - 90 * M, self.a)["state"], "runs_out")
 
 
 class AllowanceCard(AllowanceBase):
