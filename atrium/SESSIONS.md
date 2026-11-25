@@ -231,3 +231,10 @@ One entry per Claude Code session working through atrium/ROADMAP.md, newest last
 - Caveat: `save_within` uses two Playwright internals (`_impl_obj`, `_sync`; checked against 1.65). If an upgrade removes them, a pull fails with `output.download_unbounded` instead of hanging.
 - Tests: 10 new in keats/test_browser.py and keats/test_pull.py, including a transfer that starts and then stalls on a real event loop. KEATS suite 65/65 pass, atrium suite 697/697 pass.
 - Chuen to check: nothing to restart; the next KEATS pull uses it. The first real pull is the live check that downloads still finish normally.
+
+## 2026-11-25 - Show every Claude Code loop, including worktree copies (commit 779f7e5)
+- The Loop card now lists the configured loops plus every git worktree of their repos that has its own `.claude-loop/loop.log`. Each row shows the folder and branch, and worktree copies are marked. A live check found 10 loops (7 working) in 0.13 s: steal-a-specimen with sas-wt-bh7/r1/r2, and the Atrium checkout with denisse, d1, d2, keats and page.
+- Running or finished comes from each copy's own log and process. A copy whose process is not seen and whose log has been quiet past `worktrees.hide_after_h` (12 h) is hidden. Removed folders and worktrees with no loop (the orchestra review copies) never show. Copies get Stop but no Start. Needs a look reads the same list. The Claude lane shows running loops as Working, with item and start time (at most `lane_card.max_tasks`, then "+n more").
+- Config is in config_defaults.json `live.loop.worktrees` and `live.loop.lane`. The words are in both files. The header pill ("N working") and the stat tiles still count Orchestra runs only. The stat tiles belong to the blank-space item.
+- Fixed a test-isolation bug: test_cursors read the real loop config, because it did not clear `loop.projects`. Atrium suite 732/732 pass.
+- Chuen to check: restart the Atrium app (Restart hub), then look at the Loop card and the Claude lane.
