@@ -35,6 +35,12 @@ def _c() -> dict:
     return conf.section("live")
 
 
+def _server() -> dict:
+    """ "live" -> "server": the server's own limits (idle connections, the bounded close, the POST
+    body cap) and the words of its refusals; config.json's keys over atrium/config_defaults.json's."""
+    return conf.layered(("live", "server"), ("live", "server"), ("words",))
+
+
 def _fresh() -> dict:
     """ "live" -> "fresh": the page's own reconnecting and its 'last updated' stamp. config.json's
     keys laid over atrium/config_defaults.json (words key by key), so a config copy older than
@@ -552,6 +558,47 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # pythonw has no console; keep stdout quiet
         pass
 
+    def setup(self):
+        # an idle keep-alive connection (or a body that never comes) ends after idle_s by itself
+        self.timeout = float(_server()["idle_s"])
+        super().setup()
+
+    def handle_one_request(self):
+        """Between requests the connection is idle: it waits for the next request line in short
+        select() polls (idle_poll_s), so a closing server ends it at once (a read blocked in
+        recv is not reliably woken by another thread on Windows), and ends it after idle_s."""
+        sv = _server()
+        step, until = float(sv["idle_poll_s"]), time.monotonic() + float(sv["idle_s"])
+        while True:
+            if not self.server.idle(self.connection) or time.monotonic() >= until:
+                self.close_connection = True
+                return
+            try:
+                if self._buffered() or select.select([self.connection], [], [], step)[0]:
+                    break
+            except (OSError, ValueError):  # closed under us
+                self.close_connection = True
+                return
+        super().handle_one_request()
+
+    def _buffered(self) -> bool:
+        """A next request already read into rfile's buffer (one the client sent straight after the
+        last), which select() on the socket cannot see. Peeked without blocking."""
+        try:
+            self.connection.settimeout(0)
+            return bool(self.rfile.peek(1))
+        except (BlockingIOError, InterruptedError):
+            return False
+        finally:
+            self.connection.settimeout(self.timeout)
+
+    def parse_request(self):
+        # a request line arrived: busy now, unless the close already cut this connection
+        if not self.server.working(self.connection):
+            self.close_connection = True
+            return False
+        return super().parse_request()
+
     def _send(self, code: int, body: bytes, ctype: str):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -605,7 +652,7 @@ class Handler(BaseHTTPRequestHandler):
         kb = _safe(keats_pull.page_cfg, None)
         hb = (_safe(backend.cfg, {}).get("restart") or {})
         if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
-            act = lambda body: backend.request(body, self.server, self.server.inflight - 1)  # noqa: E731
+            act = lambda body: backend.request(body, self.server)  # noqa: E731
         elif rc and path == rc["http_path"]:
             act = run_claude.launch  # also checks the page's per-run token
         elif lb and path == lb["http_path"]:
@@ -628,11 +675,27 @@ class Handler(BaseHTTPRequestHandler):
         if (host not in c["loopback"] or (origin and origin != own)
                 or not (self.headers.get("Content-Type") or "").startswith("application/json")):
             return self._send(403, b"forbidden", "text/plain; charset=utf-8")
+        sv = _server()
         with self.server.counting:  # writes in flight: a restart waits for the others
-            self.server.inflight += 1
+            draining = self.server.draining  # a restart was let in: no write after it
+            if not draining:
+                self.server.inflight += 1
+        if draining:
+            self.close_connection = True
+            return self._send(int(sv["draining_status"]), sv["words"]["draining"].encode("utf-8"),
+                              "text/plain; charset=utf-8")
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raise ValueError(sv["words"]["bad_length"]) from None
+            cap = int(sv["max_body_bytes"])
+            if n < 0 or n > cap:  # not read: the rest of it would be taken for the next request
+                self.close_connection = True
+                return self._send(int(sv["too_big_status"]),
+                                  sv["words"]["too_big"].format(n=n, cap=cap).encode("utf-8"),
+                                  "text/plain; charset=utf-8")
+            body = json.loads(self.rfile.read(n) or b"{}")
             out = act(body)
         except suggest.Conflict as e:  # a Done / Snooze not saved: the item stays, the page says why
             return self._send(int(suggest._c()["txn"]["conflict_status"]), str(e).encode("utf-8"),
@@ -695,19 +758,105 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class LiveServer(ThreadingHTTPServer):
-    """Closing it ends every open event stream (and waits for them), so nothing polls on."""
-    daemon_threads = False
-    block_on_close = True
+    """Closing it ends every open event stream, and returns in bounded time whatever the tabs do.
+
+    Codex review 3 (25 Nov 2026): a browser's idle HTTP/1.1 keep-alive connection sat in its
+    handler's readline, and server_close() waited on that thread for ever, so Restart hub never
+    started the new hub. Now each connection is idle (waiting for its next request line) or
+    working; closing frees the port, cuts every idle one at once, lets the working ones finish for
+    up to drain_s (an admitted write up to write_s: it is never cut half way while it may still
+    end), then cuts what is left and waits close_s more. Handler threads are daemons, so one that
+    still has not ended cannot hold this process open after that. Numbers: "live" -> "server"."""
+    daemon_threads = True
+    block_on_close = False  # the bounded wait below instead of socketserver's unbounded join
 
     def __init__(self, *a, **k):
         self.stopping = threading.Event()
         self.relaunch = None  # set by a Restart hub press: the command line to start once closed
         self.inflight, self.counting = 0, threading.Lock()  # POSTs being handled
+        self.draining = False  # a restart was let in (backend.request): new writes are refused
+        self.conns: dict = {}  # request socket -> "idle" | "working" | "cut"
+        self.handlers: list[threading.Thread] = []
+        self.tracking = threading.Lock()  # conns and handlers (accepting never waits on a write)
         super().__init__(*a, **k)
 
+    def process_request(self, request, client_address):
+        t = threading.Thread(target=self.process_request_thread, args=(request, client_address),
+                             daemon=True)
+        with self.tracking:
+            self.conns[request] = "idle"
+            self.handlers = [h for h in self.handlers if h.is_alive()]
+            self.handlers.append(t)
+        t.start()
+
+    def shutdown_request(self, request):
+        with self.tracking:
+            self.conns.pop(request, None)
+        super().shutdown_request(request)
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], OSError):
+            return  # a tab that went away, or a connection the close cut: nothing to report
+        super().handle_error(request, client_address)
+
+    def idle(self, conn) -> bool:
+        """The connection waits for its next request. False: the server is closing, end it."""
+        with self.tracking:
+            if self.stopping.is_set() or self.conns.get(conn) == "cut":
+                return False
+            self.conns[conn] = "idle"
+            return True
+
+    def working(self, conn) -> bool:
+        """A request line arrived. False: the close cut this connection first, do not handle it."""
+        with self.tracking:
+            if self.conns.get(conn) == "cut":
+                return False
+            self.conns[conn] = "working"
+            return True
+
+    def _cut(self, idle_only: bool) -> None:
+        """Idle ones end at their next poll; working ones also have their socket shut (a write
+        to it fails, so a handler stuck sending ends), best effort."""
+        with self.tracking:
+            doomed = [(s, st) for s, st in self.conns.items()
+                      if st == "idle" or (not idle_only and st != "cut")]
+            for s, _ in doomed:
+                self.conns[s] = "cut"
+        for s, st in doomed:
+            if st == "working":
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # already closed by the client
+
+    def _wait(self, until) -> None:
+        """Wait for the handler threads until until() says stop."""
+        step = float(_server()["close_poll_s"])
+        while True:
+            with self.tracking:
+                alive = [h for h in self.handlers if h.is_alive() and h is not threading.current_thread()]
+            left = until()
+            if not alive or left <= 0:
+                return
+            alive[0].join(min(step, left))
+
     def server_close(self):
-        self.stopping.set()
-        super().server_close()
+        sv = _server()
+        self.stopping.set()  # event streams end at their next poll; idle connections are not reused
+        super().server_close()  # the listening socket: the port is free from here
+        self._cut(idle_only=True)
+        t0 = time.monotonic()
+        drain, write = float(sv["drain_s"]), float(sv["write_s"])
+
+        def left():
+            with self.counting:
+                writing = self.inflight > 0
+            return t0 + (max(drain, write) if writing else drain) - time.monotonic()
+        self._wait(left)
+        self._cut(idle_only=False)
+        t1 = time.monotonic() + float(sv["close_s"])
+        self._wait(lambda: t1 - time.monotonic())
 
 
 def _port_busy(host: str, port: int) -> bool:

@@ -307,6 +307,23 @@
         "off": "Restart hub is off in atrium/config.json"
       }
     },
+    "_server": "The server's own limits (atrium/live.py LiveServer; Codex review 3, 25 Nov 2026: an idle keep-alive connection kept server_close() from returning, so Restart hub never started the new hub). idle_s = a connection with no request for this long (or a POST body that stops coming) is closed by the server; an idle one looks for its next request every idle_poll_s, so a closing server ends it within that. Closing: the port is freed, every idle connection is cut, requests being answered get drain_s to finish (a write that was let in gets write_s, and is not cut before), then whatever is left is cut and the server waits close_s more, polling every close_poll_s. max_body_bytes = the largest POST body read; a bigger (or negative) Content-Length is answered too_big_status with words.too_big, unread. Once a restart is let in, a new write is answered draining_status with words.draining. config.json \"live\" -> \"server\" over this (words key by key).",
+    "server": {
+      "idle_s": 30,
+      "idle_poll_s": 0.2,
+      "drain_s": 3,
+      "write_s": 30,
+      "close_s": 2,
+      "close_poll_s": 0.05,
+      "max_body_bytes": 4096,
+      "too_big_status": 413,
+      "draining_status": 503,
+      "words": {
+        "too_big": "That request is too large ({n} bytes; at most {cap}).",
+        "bad_length": "The request's Content-Length is not a number.",
+        "draining": "The hub is restarting; this was not done. Try again once the page reconnects."
+      }
+    },
     "_look": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
     "look": {
       "vars": {

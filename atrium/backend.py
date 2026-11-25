@@ -161,9 +161,14 @@ def busy() -> bool:
         return True
 
 
-def request(body: dict, server, others: int = 0) -> dict:
+def request(body: dict, server) -> dict:
     """The POST's work: {"token"}. Says why not, or marks the server to start again once it has
-    stopped (relaunch()) and stops it after delay_s, so this answer reaches the page first."""
+    stopped (relaunch()) and stops it after delay_s, so this answer reaches the page first.
+
+    Admission is one step under the server's write lock (live.LiveServer.counting, the lock every
+    POST takes to count itself in): no other write in flight, no loop control pending, then
+    draining is set, so a write arriving a moment later is refused instead of slipping in after
+    the check (Codex review 3, 25 Nov 2026). This POST is itself one of server.inflight."""
     c = cfg()
     r, w = c.get("restart") or {}, c["words"]
     if not r.get("on"):
@@ -171,15 +176,16 @@ def request(body: dict, server, others: int = 0) -> dict:
     from . import run_claude
     if not secrets.compare_digest(str(body.get("token", "")), run_claude.TOKEN):
         raise PermissionError("bad token")
-    if others > 0 or busy():
-        return {"ok": False, "said": w["busy"]}
     argv = command(c)
     if not argv:
         return {"ok": False, "said": w["no_command"]}
-    with _LOCK:
-        if getattr(server, "relaunch", None):
+    with getattr(server, "counting", None) or _LOCK:
+        if getattr(server, "relaunch", None) or getattr(server, "draining", False):
             return {"ok": False, "said": w["already"]}
+        if getattr(server, "inflight", 1) - 1 > 0 or busy():
+            return {"ok": False, "said": w["busy"]}
         server.relaunch = {"argv": argv, "cwd": CWD}
+        server.draining = True
 
     def stop():
         time.sleep(float(r["delay_s"]))
