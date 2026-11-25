@@ -213,7 +213,9 @@ class RelaunchTest(Base):
         self.assertIn(p.name, e["files"])
         # the new hub's page says it restarted, and for what
         v = self.upkeep.view(now=self.clock.now())
-        self.assertIn(W["relaunched"].format(time=NOW.strftime(UP["time_format"]), files=e["files"]), v["text"])
+        # its own time: the clock stepped settle_s on from NOW, which can cross into the next minute
+        at = dt.datetime.fromisoformat(e["at"]).strftime(UP["time_format"])
+        self.assertIn(W["relaunched"].format(time=at, files=e["files"]), v["text"])
 
     def test_a_file_still_being_written_restarts_nothing(self):
         p = self.module()

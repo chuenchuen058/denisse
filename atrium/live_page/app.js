@@ -812,7 +812,7 @@ function take(d, n) {
   if (f && !ONCE && f.reload_on_new_page && f.page !== loaded && !stale) return location.reload();
   if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }
   still = false;
   live(true);
   if (first) tick();
@@ -983,6 +983,7 @@ function said() {
     b.setAttribute("aria-busy", String(busy));
   }
   keatsShow();
+  diveShow();
 }
 // The Loop card's KEATS pull row (atrium/keats_pull.py): the same pattern, one row, one button.
 // The server runs python -m keats pull with no window; the row follows its log as it goes.
@@ -1063,5 +1064,113 @@ document.addEventListener("click", e => {
     .then(j => { sgGone.add(id); if (j && j.said) sgSaid[id] = j.said; })
     .catch(err => { sgSaid[id] = err.message; })
     .finally(() => { delete sgBusy[id]; sgShow(); });
+});
+// The Dive card (atrium/dive.py; the dive itself is tutor/dive.py): Don's daily dive. The card's
+// own HTML is the day's state and its button; the open prompt, the answer box, its countdown and
+// each mark are drawn here, in the card's stage, from what the server answered to the last press
+// (dv), so a redraw of the card puts them back as they were, typed text and all. Every press is
+// one POST with the page's token. The countdown runs from the seconds the server said were left;
+// at nothing it sends what was typed as out of time (the server keeps its own clock too). While
+// a press is out (a mark is a model call) the buttons and the box wait and the countdown stands.
+let dv = null, dvBusy = null, dvSays = null, dvTyped = "", dvEnd = 0, dvClock = null, dvAuto = 0;
+const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+function diveLeft() {
+  const k = D && D.dive, cur = dv && dv.current, stage = document.querySelectorAll("[data-dive-stage]")[0];
+  if (!k || !cur) { if (dvClock) { clearInterval(dvClock); dvClock = null; } return; }
+  if (dvBusy) return;
+  const left = Math.max(0, (dvEnd - Date.now()) / 1000);
+  if (stage) {
+    const t = stage.querySelector("[data-dive-left]"), bar = stage.querySelector(".dv-time i");
+    if (t) { t.textContent = fill(k.words.left, {s: Math.ceil(left)}); t.classList.toggle("warn", left <= k.low_s); }
+    // the full bar slid out to the left inside its track: nothing is resized, its round end stays round
+    if (bar) bar.style.transform = `translateX(${(cur.seconds ? Math.min(100, 100 * left / cur.seconds) : 0) - 100}%)`;
+  }
+  // sent once for a prompt: if that press fails, the Answer button is his to press (the server's clock rules)
+  if (left <= 0 && dvAuto !== cur.n) { dvAuto = cur.n; diveSend("answer", {n: cur.n, answer: dvTyped, expired: true}, k.words.time_up); }
+}
+function diveShow() {
+  const k = D && D.dive;
+  for (const s of document.querySelectorAll("[data-dive-said]"))
+    s.textContent = !k ? "" : dvBusy ? fill(k.words.busy, {action: dvBusy.label})
+                  : dvSays && Date.now() - dvSays.at < k.said_s * 1000 ? dvSays.text : "";
+  const stage = document.querySelectorAll("[data-dive-stage]")[0];  // none while the card is off
+  if (stage && k) {
+    const cur = dv && dv.current, res = dv && !cur && dv.last ? dv.results.find(r => r.n === dv.last) : null;
+    const key = cur ? `q${cur.n}` : res ? `r${res.n}:${res.state}:${dv.left}:${dv.unmarked}` : "";
+    stage.closest("[data-dive]").toggleAttribute("data-dive-live", !!key);
+    if (stage.shownFor !== key) {
+      stage.shownFor = key;
+      stage.replaceChildren();
+      const of = dv ? dv.count : 0;
+      if (cur) {
+        const box = mk("input", "q"), row = mk("div", "dv-in"), go = mk("span", "lbtn"), time = mk("div", "dv-time"), bar = mk("div", "bar");
+        box.type = "text"; box.autocomplete = "off"; box.spellcheck = false; box.maxLength = k.answer_chars;
+        box.placeholder = k.words.placeholder; box.setAttribute("aria-label", k.words.answer_label);
+        box.dataset.diveAnswer = cur.n; box.value = dvTyped;
+        const b = mk("button", "", k.words.submit);
+        b.type = "button"; b.dataset.diveAct = "answer";
+        go.append(b); row.append(box, go);
+        bar.append(mk("i")); time.append(bar, mk("span", "cd")); time.lastChild.dataset.diveLeft = "";
+        stage.append(mk("div", "mh", fill(k.words.meta, {n: cur.n, of, module: cur.module, topic: cur.topic})),
+                     mk("div", "dv-q", cur.prompt), row, time);
+        const a = document.activeElement;
+        if (!a || a === document.body) box.focus({preventScroll: true});
+      } else if (res) {
+        const go = mk("span", "lbtn"), b = mk("button", "");
+        const next = dv.unmarked ? "mark" : dv.left > 0 ? "next" : "close";
+        b.type = "button"; b.dataset.diveAct = next; b.textContent = k.words[next];
+        go.append(b);
+        stage.append(mk("div", "mh", fill(k.words.meta, {n: res.n, of, module: res.module, topic: res.topic})),
+                     mk("div", "dv-q", res.prompt),
+                     mk("div", "dv-a", res.answer ? fill(k.words.yours, {answer: res.answer}) : k.words.no_answer),
+                     mk("div", `dv-out ${res.state}`, res.outcome), mk("div", "dv-why", res.explanation));
+        const from = (res.sources || []).map(s => s.replace(/^\[\[(?:[^|\]]*\|)?([^\]]*)\]\]$/, "$1"));
+        if (from.length) stage.append(mk("div", "dv-a", fill(k.words.sources, {sources: from.join(k.words.sources_join)})));
+        stage.append(mk("div", "dv-a", fill(k.words.depth, {depth: dv.depth_m, max: dv.max_m})), go);
+        const a = document.activeElement;
+        if (!a || a === document.body) b.focus({preventScroll: true});
+      }
+    }
+    if (cur && !dvClock) dvClock = setInterval(() => guard(diveLeft), k.tick_ms);
+    guard(diveLeft);
+  }
+  for (const b of document.querySelectorAll("button[data-dive-act], input[data-dive-answer]")) {
+    b.disabled = !!dvBusy;
+    b.setAttribute("aria-busy", String(!!dvBusy));
+  }
+}
+function diveSend(action, more, label) {
+  const k = D && D.dive;
+  if (!k || dvBusy) return;
+  dvBusy = {label, at: Date.now()};
+  diveShow();
+  fetch(k.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify(Object.assign({token: k.token, action}, more))})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => {
+      if (j.dive) {
+        const same = dv && dv.current && j.dive.current && dv.current.n === j.dive.current.n;
+        dv = j.dive;
+        if (!same) dvTyped = "";  // another prompt (or none): the box starts empty
+        dvEnd = dv.current ? Date.now() + dv.current.left_s * 1000 : 0;
+      }
+      dvSays = j.said ? {text: j.said, at: Date.now()} : null;
+      return fetchData();
+    })
+    .catch(err => { dvSays = {text: fill(k.words.failed, {why: err.message}), at: Date.now()}; })
+    .finally(() => { dvBusy = null; diveShow(); });
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-dive-act]"), act = b && b.dataset.diveAct;
+  if (!b || !D || !D.dive || dvBusy) return;
+  if (act === "close") { dv = null; return diveShow(); }  // the day is done: the card's own lines say the rest
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  diveSend(act, act === "answer" && dv && dv.current ? {n: dv.current.n, answer: dvTyped} : {}, b.textContent);
+});
+document.addEventListener("input", e => { if (e.target.matches && e.target.matches("input[data-dive-answer]")) dvTyped = e.target.value; });
+document.addEventListener("keydown", e => {
+  if (!D || !D.dive || e.key !== D.dive.submit_key || !e.target.matches || !e.target.matches("input[data-dive-answer]") || !dv || !dv.current) return;
+  e.preventDefault();
+  diveSend("answer", {n: dv.current.n, answer: dvTyped}, D.dive.words.submit);
 });
 connect();

@@ -1,0 +1,137 @@
+"""The Dive card: Don's daily dive on the live page (Chuen, 25 Nov 2026: "I want Don to test me").
+
+tutor/dive.py is the dive itself: a few open prompts a day drawn from his notes, a countdown on
+each, one answer each, marked by the local model straight after it is given, a deeper answer
+scoring more; one scored dive a day. This is its card: where today's dive stands, the best
+depth, today's marked answers, and the buttons. The prompt, the answer box, the countdown and
+each mark are drawn by app.js from the answers to its POSTs (the board never carries a prompt
+not yet shown).
+
+Only the live page's own server calls act(): atrium/live.py checks the loopback Host, the
+same-origin Origin and the JSON body like its other writes, and this checks the page's token
+(run_claude.TOKEN, as the loop and KEATS buttons do). One action at a time. Every word, path
+and limit: config_defaults.json "live" -> "dive", under config.json "live" -> "board" ->
+"dive" (off unless that says "on": true; the dive's own numbers, tiers and prompts are
+tutor/tutor.json "dive").
+"""
+from __future__ import annotations
+
+import datetime as dt
+import os
+import secrets
+import threading
+from pathlib import Path
+
+from . import board, conf, context, run_claude
+
+ACTIONS = ("start", "next", "answer", "mark")
+_LOCK = threading.Lock()  # one press at a time: a mark is a model call, and the day is one file
+
+
+def cfg() -> dict:
+    return conf.layered(("live", "dive"), ("live", "board", "dive"))
+
+
+def on(c: dict | None = None) -> bool:
+    return bool((c or cfg()).get("on"))
+
+
+def page_cfg() -> dict | None:
+    """What app.js needs to run a dive: the path, the token, its numbers and words. None: off."""
+    c = cfg()
+    if not on(c):
+        return None
+    return {"http_path": c["http_path"], "token": run_claude.TOKEN, "said_s": c["said_s"],
+            "tick_ms": c["tick_ms"], "answer_chars": c["answer_chars"], "low_s": c["low_s"], "submit_key": c["submit_key"],
+            "words": dict(c["page_words"])}
+
+
+def paths():
+    """The tutor's places, on the vault this hub reads (context.VAULT)."""
+    from tutor import conf as tconf
+    p = tconf.CONFIG["paths"]
+    state = os.environ.get(p["state_env"]) or os.path.join(tconf.REPO, *p["state"])
+    return tconf.Paths(vault=str(context.VAULT), state=state)
+
+
+def watch_files() -> list[Path]:
+    """What live.fingerprint() stats so the card follows a dive as it goes. [] while off."""
+    if not on():
+        return []
+    from tutor import dive as tdive
+    return [Path(tdive.sidecar(paths()))]
+
+
+def card(x: dict) -> str:
+    """The card: today's state and the best depth, the button, the depth bar, the place app.js
+    draws the open prompt in, and today's marked answers."""
+    from tutor import dive as tdive
+    c = cfg()
+    e, w = board.e, c["words"]
+    v = tdive.status(paths(), x["now"])
+    best = v.get("best") or {}
+    f = {"count": v["count"], "seconds": v["seconds"], "depth": v["depth_m"], "max": v["max_m"],
+         "n": min(v["answered"] + 1, v["count"]), "answered": v["answered"], "unmarked": v["unmarked"],
+         "best": best.get("depth_m", 0), "date": best.get("date", "")}
+    state = v["status"] if v["status"] in w["state"] else "none"
+    if state != "done" and v["unmarked"] and not v["current"] and not v["left"]:
+        state = "unmarked"
+    head = (f'<span class="lstate"><span class="sd {e(c["state_class"].get(state, ""))}"></span>'
+            f'{e(w["state"][state].format(**f))}</span>'
+            f'<span class="cd sub">{e((w["best"] if best else w["no_best"]).format(**f))}</span>')
+    if state == "unmarked":
+        head += f'<span class="lbtn dv-go"><button type="button" data-dive-act="mark">{e(w["mark"])}</button></span>'
+    elif state != "done":
+        label = w["start"] if state == "none" else w["resume"]
+        ask = f' data-confirm="{e(w["confirm_start"].format(**f))}"' if state == "none" and w.get("confirm_start") else ""
+        head += f'<span class="lbtn dv-go"><button type="button" data-dive-act="start"{ask}>{e(label)}</button></span>'
+    bar = ""
+    if v["status"] != "none":
+        pct = round(100 * v["depth_m"] / v["max_m"]) if v["max_m"] else 0
+        bar = f'<div class="bar"><i style="width:{max(0, min(100, pct))}%"></i></div>'
+    rows = "".join(
+        f'<div class="lg"><span class="t">{e(w["row_n"].format(n=r["n"]))}</span>'
+        f'<span class="x">{e(board._cut(w["row"].format(**r), c["line_chars"]))}</span>'
+        f'<span class="why {e(c["result_class"].get(r["state"], ""))}">{e(r["outcome"])}</span></div>'
+        for r in v["results"])
+    if rows:
+        rows = f'<div class="mh">{e(w["results"].format(**f))}</div>{rows}'
+    return (f'<div class="dive" data-dive style="--c:var(--{e(c["colour"])})"><div class="dv-head">{head}</div>{bar}'
+            f'<div class="dv-stage" data-dive-stage></div>{rows}'
+            f'<div class="lsaid" data-dive-said role="status"></div></div>')
+
+
+def act(body: dict, now: dt.datetime | None = None, calls: dict | None = None) -> dict:
+    """The POST's work: {"action": start | next | answer | mark, "token", and for answer "n",
+    "answer", "expired"}. Returns {"ok", "said", "dive"}: dive = today's dive as tutor/dive.py
+    views it (the open prompt with the seconds it has left, each marked answer). `now`, `calls`
+    (tests): the time, and the model."""
+    c = cfg()
+    w = c["words"]
+    if not on(c):
+        raise ValueError(w["off"])
+    if not secrets.compare_digest(str(body.get("token", "")), run_claude.TOKEN):
+        raise PermissionError("bad token")
+    action = body.get("action")
+    if action not in ACTIONS:
+        raise ValueError(f"unknown action {action!r}")
+    from tutor import dive as tdive
+    if not _LOCK.acquire(timeout=float(c["lock_wait_s"])):
+        return {"ok": False, "said": w["busy"], "dive": None}
+    try:
+        p = paths()
+        try:
+            if action == "start":
+                v = tdive.start(p, str(c.get("module") or ""), now, calls)
+            elif action == "next":
+                v = tdive.next_prompt(p, now, calls)
+            elif action == "answer":
+                v = tdive.answer(p, body.get("n"), str(body.get("answer") or ""), now, calls,
+                                 expired=body.get("expired") is True)
+            else:
+                v = tdive.mark_again(p, now, calls)
+        except tdive.DiveError as exc:  # said on the card; the day as it stands
+            return {"ok": False, "said": str(exc), "dive": tdive.status(p, now)}
+        return {"ok": True, "said": v.get("said") or "", "dive": v}
+    finally:
+        _LOCK.release()

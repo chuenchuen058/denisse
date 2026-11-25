@@ -1832,6 +1832,20 @@ def _loop(x: dict) -> str:
     return loop.card(x)
 
 
+def _dive(x: dict) -> str:
+    from . import dive  # the Dive card: atrium/dive.py (it imports this module)
+    return dive.card(x)
+
+
+def _dive_on() -> bool:
+    """Whether the Dive card is drawn at all: only while config turns it on (atrium/dive.py)."""
+    try:
+        from . import dive
+        return dive.on()
+    except Exception:  # noqa: BLE001 -- a broken dive block: no card, never no page
+        return False
+
+
 def _progress(x: dict) -> str:
     if not x["progress"]:
         return _none(x["words"])
@@ -1992,6 +2006,8 @@ def build(x: dict) -> dict:
     plain = {"tree": _tree, "local": _local, "merged": _merged, "up_next": _up_next, "tokens": _tokens,
              "credits": _credits, "limits": _limits, "activity": _activity, "today": _today,
              "projects": _projects, "roadmaps": _roadmaps, "loop": _loop, "progress": _progress, "markets": _markets, "funds": _funds}
+    if _dive_on():  # off: a "dive" entry in cards draws nothing
+        plain["dive"] = _dive
     if any(card["id"] == "do_next" for card in b["cards"]):
         # the Do next card's inputs, each guarded: a bad parked reason or a dead model check
         # costs the card those inputs (and says so), never the build (Codex review, 20 Nov 2026)

@@ -611,6 +611,7 @@
         {"id": "roadmaps", "class": "span4"},
         {"id": "loop", "class": "span4"},
         {"id": "today", "class": "span2"},
+        {"id": "dive", "class": "span2"},
         {"id": "activity", "class": "span2"},
         {"id": "limits", "class": "span2"},
         {"id": "progress", "class": "span2"},
@@ -628,7 +629,7 @@
         "merged": "Merged today", "needs_look": "Needs a look", "up_next": "Up next", "tokens": "Tokens spent",
         "credits": "Credits per task · today", "limits": "Limits & resets", "activity": "Live activity",
         "today": "Today", "projects": "Active right now", "roadmaps": "Projects", "loop": "Claude Code loop", "progress": "Progress",
-        "markets": "Markets", "funds": "Who's trading what"
+        "markets": "Markets", "funds": "Who's trading what", "dive": "Don's dive"
       },
       "theme": {
         "light": {"bg": "#f4f4f5", "card": "#ffffff", "text": "#171717", "sub": "#525252", "line": "rgba(23,23,23,.08)",
@@ -1231,7 +1232,7 @@
         "fill": true,
         "spans": {"span2": 2, "span4": 4},
         "count": {"do_next": {"items": "ul.do-next > li", "inner": "ul.do-next", "per": 1, "min": 1, "max": 4}},
-        "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors"]},
+        "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors", "dive"]},
         "rings": {"columns": {"wide": 5, "narrow": 2, "phone": 1}, "quiet_span": 2, "join": " · ", "text": "{value} {label}", "lead": "{idle}"}
       },
       "_focus": "Study focus view (Codex review 2, 23 Nov 2026; board.focus_page, app.js focus*). An opt-in way of showing the page: inside one of his study slots (slots, else suggest.study_slots, HH:MM local, from in, to out; none on a day off: days_off, else suggest.days_off) it comes on by itself; the header's Focus button (and interactive.keys.focus) switches it by hand, and that choice lasts until override: boundary = the next start or end of a slot (else midnight), day = midnight; then the slots decide again. The choice is kept in the browser (storage_key), so a reload or a restarted hub keeps it. While on: only the cards in cards show, in that order; inside each, its rows (rows, by card key) that do not match keep are hidden. keep: the selected study task (data-focus-pick: the first pick in pick_card, else the first pick_fallback, '' = none), its deadline (data-focus-due: the due rows of due_card whose due_attr is the pick's id, else the first due_fallback due rows) and urgent failures (a failed Today row, a Needs row of an alert kind). Every fold and source line (folds) is shut, and nothing moves (numbers, bars, rings and pointers stand still; CSS transitions and animations off). Ending it puts the page back as it was: the other cards, their order, the folds and what was opened. Focus sends nothing to the server: no loop, KEATS, game mode or Orchestra request. words: the button (label_on, {to} = when the slot or the choice ends, midnight past the last edge) and its title ({slots} = each slot as words.slot, joined by slots_join; no_slots; day_off). Same keys in atrium/config_defaults.json \"live\" -> \"focus\", laid under these.",

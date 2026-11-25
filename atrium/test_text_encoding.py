@@ -84,7 +84,9 @@ class RenderedTextTest(BoardBase):
 
     def test_headings_read_as_the_config_wrote_them(self):
         seen = read(self.page())
-        on_page = {c["id"] for c in BOARD["cards"]} - {"lanes"}  # a lane card's heading is its agent's label
+        # a lane card's heading is its agent's label; the Dive card is drawn only while config turns
+        # it on (live.board.dive.on; atrium/test_dive.py reads its heading)
+        on_page = {c["id"] for c in BOARD["cards"]} - {"lanes", "dive"}
         self.assertTrue(on_page)
         for cid in on_page:
             self.assertIn(" ".join(BOARD["headings"][cid].split()), seen.chunks, cid)
