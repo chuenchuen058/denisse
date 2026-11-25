@@ -473,6 +473,21 @@ def lane_limits(st: dict, now: dt.datetime | None = None) -> dict[str, dt.dateti
     return out
 
 
+def reset_after(text: str, after: dt.datetime) -> dt.datetime | None:
+    """The reset a provider's limit message gives ("try again at 8:55 PM"), as the first time at
+    that clock time after `after` (when its log was written: 1:00 AM written at 23:00 is tomorrow).
+    Formats: config snapshot.limit_reset.formats (over config_defaults.json). None: not one."""
+    c = conf.layered(("snapshot", "limit_reset"), ("snapshot", "limit_reset"), ())
+    for fmt in c.get("formats") or []:
+        try:
+            t = dt.datetime.strptime(" ".join(str(text).split()), fmt).time()
+        except ValueError:
+            continue
+        when = dt.datetime.combine(after.date(), t)
+        return when if when >= after else when + dt.timedelta(days=1)
+    return None
+
+
 def _credits() -> list[dict]:
     try:
         from orchestra.credits import load_config, ledger_path, read_ledger, totals_by_slug
@@ -619,7 +634,8 @@ def _usage(running: list[dict]) -> list[dict]:
             p["cost"] += _cost_num(h.get("spent", ""))
             p["last"] = max(p["last"], str(h.get("end", ""))[11:16])
     # last limit message seen in each lane's most recent logs
-    limits = {}
+    limits, said = {}, {}  # said: lane -> the reset its limit message gives, still ahead
+    now = dt.datetime.now()
     for log in sorted((REVIEW / "reports").glob("*.lane.log"), key=lambda p: p.stat().st_mtime)[-c["lane_logs"]:]:
         try:
             tail = tail_chars(log, c["lane_log_chars"])
@@ -631,11 +647,25 @@ def _usage(running: list[dict]) -> list[dict]:
         # the end of its log: task text that merely talks about limits must not trip this
         if last.get("result") not in c["limit_results"]:
             continue
-        m = limit_re.search(tail[-c["lane_log_tail_chars"]:])
-        if m and (dt.datetime.now().timestamp() - log.stat().st_mtime) < c["limit_fresh_hours"] * 3600:
+        # the match that gives the reset, if any: "hit your usage limit ... try again at 8:55 PM"
+        # matched "usage limit" first and lost the time (25 Nov 2026)
+        found = list(limit_re.finditer(tail[-c["lane_log_tail_chars"]:]))
+        m = next((f for f in reversed(found) if f.group(2)), found[-1] if found else None)
+        written = log.stat().st_mtime
+        if m and (now.timestamp() - written) < c["limit_fresh_hours"] * 3600:
             lane = last.get("lane")
-            if lane:
-                limits[lane] = words["until"].format(time=m.group(2).strip()) if m.group(2) else m.group(1)
+            if not lane:
+                continue
+            reset = reset_after(m.group(2), dt.datetime.fromtimestamp(written)) if m.group(2) else None
+            if reset and reset <= now:  # "try again at 8:55 PM" and it is later than that: lifted
+                limits.pop(lane, None)
+                said.pop(lane, None)
+                continue
+            if reset:
+                said[lane] = reset
+            else:
+                said.pop(lane, None)
+            limits[lane] = words["until"].format(time=m.group(2).strip()) if m.group(2) else m.group(1)
     # the runner's own record (orchestra: "LIMITED <slug> lane=<lane> until <time>")
     try:
         for l in tail_lines(REVIEW / "runner.log", c["runner_log_lines"]):
@@ -643,11 +673,15 @@ def _usage(running: list[dict]) -> list[dict]:
             if m and m.group(1)[:10] == today:
                 day = (m.group(3) or today).strip()
                 try:
-                    if dt.datetime.fromisoformat(f"{day} {m.group(4)}") <= dt.datetime.now():
-                        limits.pop(m.group(2), None)  # that limit has already lifted
-                        continue
+                    when = dt.datetime.fromisoformat(f"{day} {m.group(4)}")
                 except ValueError:
-                    pass
+                    when = None
+                if when and when <= now:
+                    limits.pop(m.group(2), None)  # that limit has already lifted
+                    said.pop(m.group(2), None)
+                    continue
+                if when:
+                    said[m.group(2)] = when
                 limits[m.group(2)] = words["until"].format(time=m.group(4))
     except OSError:
         pass
@@ -692,7 +726,10 @@ def _usage(running: list[dict]) -> list[dict]:
                      "passed_today": p["pass"], "minutes_today": round(p["minutes"]),
                      "est_cost_today": round(p["cost"], 2), "last_run": p["last"],
                      "exam_pass_rate": exam_rates.get(lane),
-                     "limited_until": _iso_local(resets[lane]) if lane in resets and not u.get("status") else "",
+                     # the runner's record, else the reset the limit message gave (live: the lane's until)
+                     "limited_until": (_iso_local(resets[lane]) if lane in resets
+                                       else _iso_local(said[lane]) if lane in said and lane in limits
+                                       else "") if not u.get("status") else "",
                      "allowance_left_pct": (plan.get(lane) or {}).get("left_pct"),
                      "allowance_window": (plan.get(lane) or {}).get("window"),
                      "allowance_resets": (plan.get(lane) or {}).get("resets"),

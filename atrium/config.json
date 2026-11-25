@@ -872,7 +872,9 @@
           {"agent": "codex", "label": "Codex", "lanes": ["codex"], "loops": []},
           {"agent": "claude", "label": "Claude", "lanes": ["claude"], "loops": ["roblox", "atrium"]}
         ],
-        "stale_min": 90, "min_samples": 3, "min_span_min": 15, "fit_h": 5
+        "stale_min": 90, "min_samples": 3, "min_span_min": 15, "fit_h": 5,
+        "_limit_left_pct": "A lane of a group whose provider reports a window at or below this % left (not yet reset) is Limited until that window resets: its lane card, the verdict, the Agents ready ring and the Limits card all read it from one place (live._collect via board.allowance_limits; 25 Nov 2026 Codex at 1% left said 'not limited' and 'Free'). Beside the reset: words.lane_out. No samples: no limit from this.",
+        "limit_left_pct": 2
       },
       "_idle": "Why a card about today's runs is empty (Today, Credits per task, a lane's Finished today), instead of 'no data yet' (Chuen, 18 Nov 2026: they said that all day while game mode had Orchestra paused). atrium/board.py idle_reason, first that applies: game mode on (orchestra/gamemode.py's state) -> words.gamemode; the runner's control_file says paused -> words.paused; the runner's uptime_file last_tick older than tick_stale_min minutes -> words.not_ticking; on battery while orchestra/config.json's battery_key is false -> words.battery; else words.no_runs. {last} = words.last_run with the newest run's end, or words.never. A limited lane's own card says words.lane_limited unless Orchestra is paused. time_today / time_other: strftime for those times. While game mode is on the board is not rebuilt, so live.dress swaps the game mode reason into the idle lines of the board it already has.",
       "idle": {

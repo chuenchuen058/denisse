@@ -453,6 +453,8 @@ def _lane_card(a: dict, x: dict, runs: list[dict]) -> str:
     elif a["until"]:
         state = w["state_limited"]
         meta.append(w["resets"].format(time=_until(_dt(a["until"]), x["now"])))
+        if a.get("limit_note"):
+            meta.append(a["limit_note"])
     elif a.get("quota"):
         state = w["state_limited"]
         meta.append(a["quota"])
@@ -1059,7 +1061,8 @@ def allowance_rows(x: dict) -> str:
                 continue
             users.append(w["user_lane"].format(label=ag["label"]))
             until = _dt(ag.get("until"))
-            if until and until > now:
+            # a limit read off the allowance itself is the rows above, not a record of the lane's
+            if until and until > now and ag.get("limit_source") != "allowance":
                 records.append((until, w["lane_limited"].format(who=ag["label"], time=_until(until, now))))
             plan = ((x.get("usage") or {}).get(lane) or {}).get("allowance_left_pct")
             if isinstance(plan, (int, float)) and not isinstance(plan, bool):
@@ -1078,10 +1081,9 @@ def allowance_rows(x: dict) -> str:
                 records.append((st["until"], w["loop_sleeping"].format(who=who, time=_until(st["until"], now))))
             elif st["state"] in a["limit_states"]:
                 records.append((None, w["loop_limit"].format(who=who)))
-        mine = [v for v in quota.values() if isinstance(v, dict) and v.get("agent") == g["agent"] and v.get("samples")]
-        windows = sorted((f for f in (tokens.forecast(v, now, a) for v in mine) if f), key=lambda f: f["minutes"])
+        windows = _windows(quota, g, now, a)
         for f in windows:
-            name = a["window_names"].get(str(f["minutes"])) or a["window_other"].format(h=round(f["minutes"] / 60))
+            name = _window_name(f, a)
             text, k = _allow_text(f, now, a)
             out.append(_allow_row(w["row_name"].format(label=g["label"], window=name), colour, f["left"], text, cls[k]))
         if not windows:
@@ -1099,6 +1101,46 @@ def allowance_rows(x: dict) -> str:
     return f'<div class="why allow">{e(w["heading"])}</div>' + "".join(out)
 
 
+def _windows(quota: dict, g: dict, now: dt.datetime, a: dict) -> list[dict]:
+    """The forecasts of one allowance group's windows (usage_ledger), shortest window first."""
+    mine = [v for v in quota.values() if isinstance(v, dict) and v.get("agent") == g.get("agent") and v.get("samples")]
+    return sorted((f for f in (tokens.forecast(v, now, a) for v in mine) if f), key=lambda f: f["minutes"])
+
+
+def _window_name(f: dict, a: dict) -> str:
+    return a["window_names"].get(str(f["minutes"])) or a["window_other"].format(h=round(f["minutes"] / 60))
+
+
+def allowance_limits(state: dict, now: dt.datetime) -> dict:
+    """lane -> {until, since, left, window} for each lane of an allowance group (config live.board.
+    allowance) whose provider reports a window at or below limit_left_pct % left that has not reset
+    yet (25 Nov 2026: Codex at 1% of its 5 h window showed "not limited" and "Free"). Held until
+    the latest such window resets; since = that window's start. A window last seen long ago
+    (stale) still counts: use only rises within a window. No samples (unknown): no limit here."""
+    a = allowance_cfg()
+    th = a.get("limit_left_pct")
+    if not a.get("on") or not a.get("groups") or not isinstance(th, (int, float)) or isinstance(th, bool):
+        return {}
+    quota = tokens.update(state, now).get("quota") or {}
+    out = {}
+    for g in a["groups"]:
+        hits = [f for f in _windows(quota, g, now, a) if f["state"] != "reset" and f["reset"] > now and f["left"] <= th]
+        if not hits:
+            continue
+        f = max(hits, key=lambda f: f["reset"])
+        hit = {"until": f["reset"], "since": f["reset"] - dt.timedelta(minutes=f["minutes"]),
+               "left": round(f["left"]), "window": _window_name(f, a)}
+        for lane in g.get("lanes") or []:
+            if lane not in out or out[lane]["until"] < hit["until"]:
+                out[lane] = hit
+    return out
+
+
+def allowance_note(hit: dict) -> str:
+    """What an allowance_limits() hit says beside its reset (allowance words.lane_out)."""
+    return allowance_cfg()["words"]["lane_out"].format(left=hit["left"], window=hit["window"])
+
+
 def _allow_row(name: str, colour: str, left: float, text: str, cls: str) -> str:
     return (f'<div class="reset" style="--c:{e(colour)}"><b>{e(name)}</b>'
             f'<div class="bar"><i style="width:{round(max(0, min(100, left)))}%"></i></div>'
@@ -1114,13 +1156,19 @@ def _lane_limits(x: dict) -> str:
     rows = []
     for a in x["agents"]:
         rec = lanes.get(a["lane"]) if isinstance(lanes.get(a["lane"]), dict) else {}
-        until, since = _dt(rec.get("limited_until")), _dt(rec.get("since"))
+        own = _dt(rec.get("limited_until"))
+        # the lane's own limit (live._collect: the runner's record, a provider's limit message or
+        # the allowance), the one its card and the verdict show; else the runner's past record
+        until = _dt(a.get("until")) or own
+        since = _dt(a.get("since")) or (_dt(rec.get("since")) if until == own else None)
         if until and until > now:
             span = (until - since).total_seconds() if since and since < until else 0
             pct = round(min(100, max(0, 100 * (now - since).total_seconds() / span))) if span else 0
             days = (until.date() - now.date()).days
             text = (w["limit_far"].format(time=_until(until, now), days=days) if days >= c["far_days"]
                     else w["limit_until"].format(time=_until(until, now)))
+            if a.get("limit_note"):
+                text = w["join"].join([text, a["limit_note"]])
             cls = "cd bad"
         elif a.get("quota"):
             pct, text, cls = 0, a["quota"], "cd bad"

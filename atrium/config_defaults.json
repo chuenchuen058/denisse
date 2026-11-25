@@ -3,7 +3,9 @@
   "snapshot": {
     "_tail": "atrium/snapshot.py tail(): config.json snapshot.tail laid over this, key by key (what each key means: there).",
     "tail": {"chunk_bytes": 65536, "max_bytes": 1048576, "cache_files": 32, "retries": 2,
-             "encoding": "utf-8-sig", "errors": "replace"}
+             "encoding": "utf-8-sig", "errors": "replace"},
+    "_limit_reset": "atrium/snapshot.py reset_after(): how the reset time in a provider's limit message (limit_pattern's second group, \"try again at 8:55 PM\") is read, the first strptime format that fits; the first such time after the log was written. A reset already past: the limit has lifted. config.json snapshot.limit_reset laid over this, key by key.",
+    "limit_reset": {"formats": ["%I:%M %p", "%I:%M%p", "%H:%M"]}
   },
   "suggest": {
     "_note": "atrium/suggest.py: the live page's Do next card, the 3 things to do now. Facts are read from the vault notes and plan files below plus Orchestra's needs-you items; the local model (through local_llm: the GPU lease, one num_ctx, a timeout) ranks them as strict JSON; Ollama down, the lease held, or a reply that is not valid JSON = the rules ranking (soonest deadline, then behind, then oldest waiting) under the words.mode_rules label. The model runs in the background and only while Ollama answers; the page never waits on it, and a result is kept for suggest_refresh_minutes or until a fact changes (hot.md, the queue, a note). Done/snooze state: state_file (inside .review), written only by the card's buttons. Same keys in atrium/config_defaults.json. Source roots: vault (vault-relative), repo (repo-relative) or home (home-relative); {today} = YYYY-MM-DD.",
@@ -477,6 +479,7 @@
       "on": false,
       "groups": [],
       "stale_min": 90, "min_samples": 3, "min_span_min": 15, "fit_h": 5,
+      "limit_left_pct": 2,
       "colour": "var(--sub)",
       "sleep_states": ["sleeping"], "limit_states": ["limit"],
       "window_names": {"300": "5 h", "10080": "week"}, "window_other": "{h} h",
@@ -497,6 +500,7 @@
         "no_quota": "its logs report no allowance",
         "no_samples": "no allowance seen in its logs yet",
         "lane_limited": "{who} lane limited until {time}",
+        "lane_out": "{left}% left in the {window} window",
         "lane_plan": "Orchestra estimates {left}% left for the {who} lane",
         "loop_sleeping": "{who} loop asleep until {time} for the reset",
         "loop_limit": "{who} loop stopped at a usage limit",
