@@ -204,3 +204,9 @@ One entry per Claude Code session working through atrium/ROADMAP.md, newest last
 - One small change: suggest used to keep `_` note keys from the defaults. They are dropped now, like everywhere else. Nothing reads them.
 - Tests: 8 new in test_atrium_config (all pass). test_tail, test_freshness and test_needs now point at conf. Whole atrium suite: 710 of 711 pass. The one failure is test_context, from another session's uncommitted context-pack work.
 - Chuen to check: restart the Atrium app (Restart hub). Nothing on the page should look different. config.json was not touched. `.claude-scratch-overlay-*` are scratch files you can delete.
+
+## 2026-11-25 16:50 - Preserve plateau evidence in quota forecasts (commit c17ba25)
+- Bug fixed: the token ledger kept only the first sighting of each Codex usage level. So after a climb followed by an hour at one level, the Limits card still forecast at the climb's rate and could say the allowance would run out when it would not.
+- `usage_ledger._tidy_quota` now keeps a run of one level as its first and last sighting, and that end moves forward while the level holds, across saves and restarts. The same observation reported by two sessions is kept once. `forecast()` also counts the flat stretch up to "at" for a ledger saved before this change. Allowance grouping and reset snapping are unchanged, and config.json was not touched.
+- Tests: new test_tokens AllowancePlateau tests go from session logs through the ledger to the forecast (climb then flat, three duplicate sessions, a plateau alone, an older ledger). AllowanceLedger also has plateau and duplicate tests. The whole atrium suite passes: 703 tests.
+- Chuen to check: restart the Atrium app (Restart hub). A long flat Codex stretch should read "lasts to the reset" and not "runs out". Note: this session could not stage part of a file, so the roadmap commit also includes the `[~]` claim markers other sessions had left uncommitted on 8 Codex review 3 items.
