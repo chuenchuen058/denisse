@@ -20,8 +20,11 @@ or an expired one, it exits nonzero at once with `run python -m keats login`
 (23 Nov 2026: a pull with no saved session opened a sign-in window nobody saw and
 waited ten minutes, so the command looked hung).
 
-One command, bounded: `browser.budget_s` caps the whole pull and each request waits
-at most `timeout_ms` or what is left of the budget. Each run rewrites `pull.log`
+One command, bounded: `browser.budget_s` caps the whole pull from its start —
+Chrome's launch, the sign-in check, each request, each download from asking for it
+to its last byte (`download_timeout_ms` for one), and cancelling a stalled transfer
+(`cancel_timeout_ms`). Each wait is at most its own timeout or what is left of the
+budget. Each run rewrites `pull.log`
 (a line per course, file and note) and `pull-state.json` (running / done / failed /
 login) in the profile folder; the Atrium hub's Loop card shows both and has a
 Pull KEATS button when `live.board.keats.on` is true in `atrium/config.json`.

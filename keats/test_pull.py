@@ -367,14 +367,56 @@ class OneCommandTests(unittest.TestCase):
         self.assertEqual(self.state()["state"], "failed")
 
     def test_budget_caps_each_browser_request(self):
-        clock, inner = Clock(), Mock()
+        clock, inner = Clock(), Mock(spec=["fetch", "download"])
         self.config["browser"]["budget_s"] = 30
-        budget = pull.Budget(inner, self.config, clock, clock())
-        self.assertEqual(inner.deadline, clock() + 30)
+        deadline = pull.Deadline(self.config, clock, clock())
+        budget = pull.Budget(inner, deadline)
+        self.assertIs(inner.deadline, deadline)  # a browser made without it still gets it
+        self.assertEqual(deadline.end, clock() + 30)
         clock.now += 31
         with self.assertRaises(TimeoutError):
             budget.fetch("https://moodle.invalid/x")
         inner.fetch.assert_not_called()
+
+    def test_the_session_starts_under_the_pulls_own_deadline(self):
+        # 25 Nov 2026: Chrome's start and the sign-in check came before the budget. The session
+        # now gets the pull's Deadline, counted from the pull's start; time spent starting counts.
+        clock, seen = Clock(), {}
+        self.config["browser"]["budget_s"] = 25
+
+        @contextmanager
+        def slow_start(config, **kwargs):
+            seen.update(kwargs)
+            clock.now += 30  # Chrome and the sign-in check took longer than the whole budget
+            yield self.browser
+        with self.assertRaisesRegex(TimeoutError, "time budget 25s"):
+            pull.run(self.config, self.vault, browser_factory=slow_start, recorder=self.recorder,
+                     notifier=self.notifier, ingester=self.ingester, checker=self.checker,
+                     say=lambda text: None, clock=clock)
+        self.assertEqual(seen["deadline"].end, 1000.0 + 25)
+        self.assertEqual(self.browser.fetched, [])
+        self.assertEqual(self.state()["state"], "failed")
+
+    def test_a_stalled_transfer_keeps_what_was_filed_before_it(self):
+        stalled = []
+
+        def download(url, destination):
+            if self.browser.downloaded:  # the second file starts, stalls, and is cancelled
+                Path(destination).write_bytes(b"%PD")
+                stalled.append(Path(destination))
+                raise TimeoutError(self.config["output"]["budget"].format(seconds=240, budget=240))
+            self.browser.downloaded.append(url)
+            Path(destination).write_bytes(self.browser.body)
+        self.browser.download = download
+        with self.assertRaisesRegex(TimeoutError, "time budget 240s"):
+            self.run_pull()
+        data = json.loads(self.manifest.read_text())
+        self.assertEqual(len(data["captured"]), 1)  # the first file is filed and captured
+        self.assertEqual(data["last_sync"], "2000-01-01")
+        self.assertFalse(stalled[0].exists())  # the partial file went with the staging folder
+        filed = [p for p in tree(self.vault) if not p.endswith((".json", ".md"))]
+        self.assertEqual(len(filed), 1)
+        self.assertIsInstance(self.recorder.call_args.args[6], TimeoutError)
 
     def test_week_offset_from_manifest_and_config(self):
         self.data["week_offsets"] = {"101": [{"from": 2, "add": 1}]}

@@ -57,7 +57,8 @@
     "settle_s": 20,
     "snapshot_retries": 20,
     "budget_s": 240,
-    "_budget": "23 Nov 2026: a pull hung for minutes. budget_s caps the whole pull; each request waits at most timeout_ms or what is left of the budget, whichever is less. Past it the pull stops with output.budget, files filed before it are kept and recorded, last_sync does not advance."
+    "_budget": "23 Nov 2026: a pull hung for minutes. budget_s caps the whole pull from its start: Chrome's launch, the sign-in check, every request, each download's start and finish and its cancelling (25 Nov 2026: before, save_as() waited for a started transfer with no limit, and Chrome's start and sign-in came before the budget). Each wait is at most timeout_ms (download_timeout_ms for one download, asking to last byte) or what is left of the budget, whichever is less. A transfer that stalls is cancelled (cancel_timeout_ms at most). Past it the pull stops with output.budget (output.download_stalled for one download's limit), files filed before it are kept and recorded, last_sync does not advance.",
+    "cancel_timeout_ms": 5000
   },
   "scan": {
     "main": [
@@ -217,6 +218,8 @@
     "error": "KEATS: {error}",
     "missing_playwright": "Install the Python dependency: python -m pip install playwright (no browser download needed).",
     "budget": "KEATS: stopped after {seconds:.0f}s (time budget {budget}s); later files were not filed",
+    "download_stalled": "KEATS: download did not finish within {seconds:g}s and was cancelled: {url}",
+    "download_unbounded": "KEATS: this Playwright cannot put a time limit on a download, so none was waited on; update keats/browser.py save_within for it",
     "not_magic": "Not a {suffix} file (starts with {start!r}): {original}; not filed",
     "contract": "vault contract: {errors} errors",
     "contract_failed": "vault contract could not run: {why}",

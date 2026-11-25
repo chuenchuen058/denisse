@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from . import conf
-from .browser import session
+from .browser import Deadline, session
 from .scan import discover, eligible
 
 
@@ -129,22 +129,20 @@ def start_ingest(vault, profile, modules, config):
 
 
 class Budget:
-    """The browser, under the pull's total time budget (browser.budget_s): checked before every
-    request, and handed to the browser so no single request waits past it (Chrome._ms)."""
+    """The browser, under the pull's Deadline (browser.budget_s from the pull's start): checked
+    before every request. The same Deadline is handed to the session, so Chrome's start, the
+    sign-in check and every wait inside a request (a download's start and finish) stop at it too."""
 
-    def __init__(self, inner, config, clock, started):
-        self.inner, self.config, self.clock, self.started = inner, config, clock, started
-        self.budget = float(config["browser"]["budget_s"])
-        self.end = started + self.budget
-        try:
-            inner.deadline, inner.clock = self.end, clock
-        except AttributeError:
-            pass
+    def __init__(self, inner, deadline):
+        self.inner, self.deadline = inner, deadline
+        if getattr(inner, "deadline", None) is None:  # a browser made without it still gets it
+            try:
+                inner.deadline = deadline
+            except AttributeError:
+                pass
 
     def check(self):
-        if self.clock() >= self.end:
-            raise TimeoutError(self.config["output"]["budget"].format(
-                seconds=self.clock() - self.started, budget=int(self.budget)))
+        self.deadline.check()
 
     def fetch(self, url):
         self.check()
@@ -462,8 +460,10 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
                            if week is None or e["week"] == week]
                 cache = load_cache(profile, config)
                 try:
-                    with browser_factory(config, unattended=unattended, say=say) as raw:
-                        browser = Budget(raw, config, clock, started)
+                    deadline = Deadline(config, clock, started)
+                    with browser_factory(config, unattended=unattended, say=say,
+                                         deadline=deadline) as raw:
+                        browser = Budget(raw, deadline)
                         # Discover all courses before writing, so parser/login errors cannot
                         # make a partially scanned run appear complete.
                         resources = list(discover(browser, manifest, config, cache=cache, log=log.line))
