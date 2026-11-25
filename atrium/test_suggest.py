@@ -421,6 +421,90 @@ class TxnTest(Base):
         self.assertIn(fid, [i["id"] for i in self.s.current(FRI, [], model_up=False)["facts"]])  # the item stays
         self.assertEqual([p for p in self.vault.rglob("*") if p.name.endswith(self.T["tmp_suffix"])], [])
 
+    def asides(self):
+        return [p for p in self.vault.rglob("*") if p.name.endswith(self.s._c()["txn"]["aside_suffix"])
+                or p.name.endswith(self.T["tmp_suffix"])]
+
+    def test_an_edit_after_the_comparison_is_kept(self):
+        """The window the old code had: the note compared equal, then Obsidian saved, then the
+        struck text was swapped in over his save."""
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        real, edits = self.s._read_now, []
+
+        def compare_then_edit(p):
+            out = real(p)  # what the comparison sees ...
+            if not edits:
+                edits.append(1)
+                p.write_bytes(p.read_bytes() + b"- Saved just after the comparison\n")  # ... then he saves
+            return out
+        with mock.patch.object(self.s, "_read_now", side_effect=compare_then_edit):
+            out = self.act("done", fid)
+        self.assertTrue(out["struck"])
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Saved just after the comparison", text)
+        self.assertEqual(text.count("~~Renew the library books~~"), 1)
+        self.assertIn(fid, self.state()["done"])
+        self.assertEqual(self.asides(), [])
+
+    def test_an_edit_while_the_note_is_moved_aside_is_kept(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        his = HOT + "- Saved while the hub was writing\n"
+        n = []
+
+        def save(p):  # the note is aside: his save makes a new file
+            if not n:
+                n.append(1)
+                self.assertFalse(p.exists())
+                p.write_bytes(his.encode("utf-8"))
+        with mock.patch.object(self.s, "_moved", side_effect=save):
+            out = self.act("done", fid)
+        self.assertTrue(out["struck"])  # read again and struck on top of his version
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Saved while the hub was writing", text)
+        self.assertEqual(text.count("~~Renew the library books~~"), 1)
+        self.assertEqual(self.asides(), [])
+
+    def test_a_failed_state_save_after_the_strike_puts_the_note_back(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        before = self.hot.read_bytes()
+        for fail in (self.s.Conflict("disk full"), PermissionError("held open")):
+            with self.subTest(fail=type(fail).__name__):
+                with mock.patch.object(self.s, "_save_state", side_effect=fail), \
+                        self.assertRaises(self.s.Conflict) as e:
+                    self.act("done", fid)
+                self.assertIn(str(fail), str(e.exception))
+                self.assertEqual(self.hot.read_bytes(), before)  # nothing changed: the failure is true
+                self.assertFalse(self.path.exists())
+                self.assertIn(fid, [i["id"] for i in self.s.current(FRI, [], model_up=False)["facts"]])
+                self.assertEqual(self.asides(), [])
+        self.assertTrue(self.act("done", fid)["struck"])  # and the next press works
+        self.assertIn(fid, self.state()["done"])
+
+    def test_a_failed_state_save_after_he_edited_keeps_the_strike_and_says_so(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+
+        def edit_then_fail(s, c=None):
+            self.hot.write_bytes(self.hot.read_bytes() + b"- Saved after the strike\n")
+            raise self.s.Conflict("disk full")
+        with mock.patch.object(self.s, "_save_state", side_effect=edit_then_fail), \
+                self.assertRaises(self.s.Conflict) as e:
+            self.act("done", fid)
+        self.assertEqual(str(e.exception), self.s._c()["words"]["struck_not_saved"].format(
+            source="hot.md", why="disk full"))
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Saved after the strike", text)  # his edit is never undone
+        self.assertIn("~~Renew the library books~~", text)
+        self.assertEqual(self.asides(), [])
+
+    def test_a_note_left_aside_by_a_stopped_hub_is_put_back(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        t = self.s._c()["txn"]
+        left = self.hot.with_name(t["tmp_prefix"] + self.hot.name + ".abc123" + t["aside_suffix"])
+        os.replace(self.hot, left)  # the hub stopped between moving it aside and putting it back
+        self.assertTrue(self.act("done", fid)["struck"])
+        self.assertIn("~~Renew the library books~~", self.hot.read_text(encoding="utf-8"))
+        self.assertFalse(left.exists())
+
     def test_a_swap_that_keeps_failing_is_a_conflict_and_keeps_the_old_state(self):
         a, b = [f["id"] for f in self.facts_.values() if not f["line"]][:2]
         self.act("done", a)

@@ -12,9 +12,10 @@
     "suggest_refresh_minutes": 30,
     "busy_retry_minutes": 5,
     "snooze_minutes": 120,
-    "_txn": "Done / Snooze as one transaction (atrium/suggest.py act): state_lock (a file in lock_dir inside .review, + lock_suffix) is held for the read, the hot.md strike and the write, so presses at once never overwrite each other; lock_wait_s for it (polled every lock_poll_ms), else words.busy_state. Each write goes through its own temporary file (tmp_prefix + name + random + tmp_suffix, same folder) and the swap is tried replace_tries times, replace_wait_ms apart, else words.save_failed. hot.md is written only if it is byte for byte what was read; one that changed meanwhile is read again up to note_tries times, else words.note_changed. Nothing saved = HTTP conflict_status, the item stays on the card with the reason under it.",
+    "_txn": "Done / Snooze as one transaction (atrium/suggest.py act): state_lock (a file in lock_dir inside .review, + lock_suffix) is held for the read, the hot.md strike and the write, so presses at once never overwrite each other; lock_wait_s for it (polled every lock_poll_ms), else words.busy_state. Each write goes through its own temporary file (tmp_prefix + name + random + tmp_suffix, same folder) and the swap is tried replace_tries times, replace_wait_ms apart, else words.save_failed. hot.md is written only if it is byte for byte what was read; one that changed meanwhile is read again up to note_tries times, else words.note_changed. The note is never written over: it is moved aside first (tmp_prefix + name + random + aside_suffix, one rename), the moved copy compared, and the struck text put in place only where no file appeared meanwhile, so a save during the write is kept (a copy that cannot go back is left beside the note, words.note_kept); a note left aside by a stopped hub is put back at the next strike. A Done whose state cannot be saved after its strike puts the note back as it was (only if it is still exactly the struck text), else words.struck_not_saved. Nothing saved = HTTP conflict_status, the item stays on the card with the reason under it.",
     "txn": {"state_lock": "suggestions_state", "lock_dir": "hub/locks", "lock_suffix": ".lock", "lock_wait_s": 5, "lock_poll_ms": 25,
-            "tmp_prefix": ".", "tmp_suffix": ".tmp", "replace_tries": 5, "replace_wait_ms": 40, "note_tries": 3, "conflict_status": 409},
+            "tmp_prefix": ".", "tmp_suffix": ".tmp", "replace_tries": 5, "replace_wait_ms": 40, "note_tries": 3, "conflict_status": 409,
+            "aside_suffix": ".aside"},
     "state_file": "hub/suggestions_state.json",
     "http_path": "/suggest",
     "kinds": [
@@ -248,6 +249,8 @@
       "busy_state": "Another Done / Snooze is still being saved - not saved, try again",
       "save_failed": "Could not save ({why}) - not saved, try again",
       "note_changed": "{source} changed while saving - not struck or saved, try again",
+      "note_kept": "{source} changed twice while saving - not struck or saved; the other version is kept beside it as {copy}",
+      "struck_not_saved": "{source}: line struck, but the Done could not be recorded ({why}) and the note changed since, so the strike stays",
       "already_done": "Already done today"
     }
   },

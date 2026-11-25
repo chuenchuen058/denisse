@@ -526,27 +526,153 @@ def _read_now(p: Path) -> bytes | None:
         return None
 
 
-def strike(fact: dict, now: dt.datetime, c: dict | None = None) -> bool:
-    """Strike the fact's line in its note, only when the note still holds exactly that line.
-    The note is written only if it is byte for byte what was read (Obsidian or Chuen may save it
-    meanwhile); a note that changed is read again, txn.note_tries times, then Conflict."""
+def _tries(fn, c: dict):
+    """fn() tried txn.replace_tries times, txn.replace_wait_ms apart, while Windows says the file
+    is in use (PermissionError); FileExistsError / FileNotFoundError are answers, not retried."""
+    t = c["txn"]
+    n_max = max(1, int(t["replace_tries"]))
+    for n in range(n_max):
+        try:
+            return fn()
+        except (FileExistsError, FileNotFoundError):
+            raise
+        except OSError as e:
+            why = e
+            if n + 1 < n_max:
+                time.sleep(t["replace_wait_ms"] / 1000)
+    raise Conflict(c["words"]["save_failed"].format(why=f"{type(why).__name__}: {why}"))
+
+
+def _place(src: Path, dst: Path) -> None:
+    """Move src to dst, never over a dst that is there (FileExistsError instead): rename on
+    Windows refuses an existing target; elsewhere a hard link does, then src goes."""
+    if os.name == "nt":
+        os.rename(src, dst)
+    else:
+        os.link(src, dst)
+        os.unlink(src)
+
+
+def _asides(p: Path, c: dict) -> list[Path]:
+    t = c["txn"]
+    return sorted(p.parent.glob(_glob.escape(t["tmp_prefix"] + p.name + ".") + "*" + _glob.escape(t["aside_suffix"])),
+                  key=lambda q: q.stat().st_mtime_ns)
+
+
+def _recover(p: Path, c: dict) -> None:
+    """A note left moved aside (the hub stopped between the two steps of _swap_note): put the
+    newest copy back when the note itself is gone. Copies beside a note that is there are kept."""
+    if p.exists():
+        return
+    for q in reversed(_asides(p, c)):
+        try:
+            _place(q, p)
+            return
+        except FileExistsError:
+            return
+        except OSError:
+            continue
+
+
+def _swap_note(p: Path, got: bytes, data: bytes, c: dict, label: str) -> bool:
+    """p becomes data only if it is still byte for byte got, with no moment in which another
+    program's save can be written over: the note is first moved aside (one rename; a save after
+    it makes a new file and is never touched), the moved copy is compared, and data is put in
+    place only where no file has appeared meanwhile. False (p as the other program left it) when
+    it changed; Conflict when it cannot be done or a copy had to be kept (txn.aside_suffix)."""
+    t = c["txn"]
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=t["tmp_prefix"] + p.name + ".", suffix=t["tmp_suffix"])
+    tmp = Path(tmp)
+    aside = Path(str(tmp)[: -len(t["tmp_suffix"])] + t["aside_suffix"]) if t["tmp_suffix"] else \
+        Path(str(tmp) + t["aside_suffix"])
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        if _read_now(p) != got:  # changed since it was read: no need to move it
+            return False
+        try:
+            _tries(lambda: os.replace(p, aside), c)  # aside is our own fresh name: nothing there
+        except FileNotFoundError:
+            return False
+        _moved(p)
+        held = aside.read_bytes()
+        if held != got:  # saved between the comparison and the move: put his version back
+            try:
+                _tries(lambda: _place(aside, p), c)
+            except FileExistsError:  # and saved again since: the newest stays, the other is kept
+                raise Conflict(c["words"]["note_kept"].format(source=label, copy=aside.name))
+            return False
+        try:
+            _tries(lambda: _place(tmp, p), c)
+        except FileExistsError:  # a save landed while it was aside: his stays, ours is not written
+            _unlink(aside)  # what was moved aside is exactly what was read (got): nothing lost
+            return False
+        except Conflict:
+            try:
+                _place(aside, p)  # could not put ours in: the note goes back as it was
+            except OSError:
+                raise Conflict(c["words"]["note_kept"].format(source=label, copy=aside.name))
+            raise
+        _unlink(aside)
+        return True
+    finally:
+        _unlink(tmp)  # still there only when ours was not put in place
+
+
+def _unlink(p: Path) -> None:
+    try:
+        os.unlink(p)
+    except OSError:
+        pass
+
+
+def _moved(p: Path) -> None:
+    """Called once the note is moved aside, before the comparison (a test saves the note here)."""
+
+
+def _strike(fact: dict, now: dt.datetime, c: dict) -> tuple | None:
+    """strike(), returning (path, bytes before, bytes after, label) when it struck, else None."""
     if not fact.get("line"):
-        return False
-    c = c or _c()
+        return None
     p = _root(fact["root"]) / fact["rel"]
+    label = fact.get("label") or p.name
+    with _held("note-" + _fid(p.resolve()), c):
+        _recover(p, c)
     for _ in range(max(1, int(c["txn"]["note_tries"]))):
         try:
             got = p.read_bytes()
             new = _struck(got.decode("utf-8"), fact, now, c)
         except (OSError, UnicodeDecodeError):
-            return False
+            return None
         if new is None:
-            return False
+            return None
+        new = new.encode("utf-8")
         with _held("note-" + _fid(p.resolve()), c):
-            if _read_now(p) == got:
-                _replace(p, new.encode("utf-8"), c)
-                return True
-    raise Conflict(c["words"]["note_changed"].format(source=fact.get("label") or p.name))
+            if _swap_note(p, got, new, c, label):
+                return p, got, new, label
+    raise Conflict(c["words"]["note_changed"].format(source=label))
+
+
+def strike(fact: dict, now: dt.datetime, c: dict | None = None) -> bool:
+    """Strike the fact's line in its note, only when the note still holds exactly that line.
+    The note is written only if it is byte for byte what was read (Obsidian or Chuen may save it
+    meanwhile, even during the write: see _swap_note); a note that changed is read again,
+    txn.note_tries times, then Conflict."""
+    return _strike(fact, now, c or _c()) is not None
+
+
+def _unstrike(done: tuple, why: Conflict, c: dict) -> None:
+    """The Done could not be recorded after its line was struck: put the note back as it was
+    (only if it is still exactly what the strike wrote), so a failure leaves nothing changed.
+    A note edited since keeps its strike and the reason says so."""
+    p, before, after, label = done
+    try:
+        with _held("note-" + _fid(p.resolve()), c):
+            if _swap_note(p, after, before, c, label):
+                return
+    except Conflict:
+        pass
+    raise Conflict(c["words"]["struck_not_saved"].format(source=label, why=why))
 
 
 def act(action: str, fid: str, now: dt.datetime, facts: dict | None = None) -> dict:
@@ -563,13 +689,24 @@ def act(action: str, fid: str, now: dt.datetime, facts: dict | None = None) -> d
         s = _load_for_write(now, c)
         if fid in s["done"]:
             return dict(out, already=True, said=c["words"]["already_done"])
+        struck = None
         if action == "done":
             f = facts.get(fid)
-            out["struck"] = bool(f) and strike(f, now, c)  # a Conflict here records nothing
+            struck = _strike(f, now, c) if f else None  # a Conflict here records nothing
+            out["struck"] = struck is not None
             s["done"][fid] = now.isoformat(timespec="seconds")
         else:
             s["snoozed"][fid] = (now + dt.timedelta(minutes=c["snooze_minutes"])).isoformat(timespec="seconds")
-        _save_state(s, c)
+        try:
+            _save_state(s, c)
+        except (Conflict, OSError) as e:
+            why = e if isinstance(e, Conflict) else \
+                Conflict(c["words"]["save_failed"].format(why=f"{type(e).__name__}: {e}"))
+            if struck:
+                _unstrike(struck, why, c)  # the note back as it was, else a reason naming the strike
+            if why is e:
+                raise
+            raise why from e
     return out
 
 
