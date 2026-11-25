@@ -1145,7 +1145,16 @@
           "failed": "The loop button failed: {why}",
           "busy": "{action}: asked for, waiting for the hub",
           "off": "The loop buttons are off (config: live.board.loop.buttons.on)",
-          "none": "No loop listed (config: live.board.loop.projects)"
+          "none": "No loop listed (config: live.board.loop.projects)",
+          "where": "Where",
+          "where_line": "{folder} · {branch}",
+          "where_no_branch": "{folder} · no branch",
+          "where_copy": "worktree copy",
+          "lane_task": "Loop: {name}",
+          "lane_where": "{folder} · {branch}",
+          "lane_since": "since {time} · {dur}",
+          "lane_more": "+{n} more",
+          "join": " · "
         }
       },
       "_markets": "Tickers from snapshot paths.hub/<markets_file>. With no ticker to show the card says why: none_missing (the file was never written; 18 Nov 2026: nothing schedules `python -m markets snapshot`, and it still prices from sample data, so the card must not pretend), words.cant_read for a broken file, none_empty for a file with no tickers. Tickers from a file older than stale_hours get the stale line under them. time_today / time_other: strftime for the file's time.",
