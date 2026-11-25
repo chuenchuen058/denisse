@@ -180,7 +180,7 @@ function cards() {
     order.push(el);
     guard(card, el, c);  // a card that fails keeps what it showed; the others are drawn
   }
-  for (const el of [...grid.children]) if (!order.includes(el)) el.remove();
+  for (const el of [...grid.children]) if (!order.includes(el)) { if (sizes) sizes.unobserve(el); el.remove(); }
   // only touch the document order when it changed: moving a card would restart its pointers
   if (order.some((el, i) => grid.children[i] !== el)) grid.append(...order);
   for (const el of fresh) guard(grow, el, []);  // a card new to the page: its bars fill once, from empty
@@ -421,7 +421,7 @@ function setFocus(on) {
       for (const d of reopen) if (d.isConnected) d.open = true;
       reopen = [];
     }
-    return;
+    return guard(pack);
   }
   const grid = $("grid"), keep = f.cards || [];
   const card = k => grid.querySelector(`:scope > [data-key="${CSS.escape(k)}"]`);
@@ -447,6 +447,116 @@ function setFocus(on) {
     if (!was && d.open) reopen.push(d);
     d.open = false;
   }
+  guard(pack);  // fewer cards and rows: packed again (the grid's columns may be fewer too)
+}
+
+// -- packing: every card as tall as what it holds and as wide as it needs (config "layout") ----------
+// 25 Nov 2026, "too much blank stuff in the hub": a card one line long stretched to the height of
+// the tall card beside it, a card with one task spanned the page, Focus mode's three cards left a
+// column empty. Now the grid is "packed": its columns are the config's for the window's width
+// name (fewer when the cards on show need fewer: fill), each card spans what its class asks, what
+// its items need (count: the suggestions card, one column a task) or, when it holds little text (light), less;
+// and it takes as many rows of row_px as its own height needs, so the next card moves up under it
+// and a later one fills a hole (dense). It runs after every redraw, focus change and resize, and
+// when a card changes size by itself (a row or fold opened, the filter): a ResizeObserver asks.
+const LY = () => (D && D.board.layout) || {};
+const shows = el => el.getClientRects().length > 0;
+function widthName(cols) {  // of the window's width names, the narrowest the map has; else the default
+  const px = (D.board.compact && D.board.compact.widths) || {};
+  const on = (root.dataset.width || "").split(" ").filter(n => cols && n in cols).sort((a, b) => px[a] - px[b]);
+  return on[0] || LY().default_width;
+}
+function put(style, prop, v) { if (style[prop] !== v) style[prop] = v; }
+function ownText(el, skip) {  // the card's text a reader sees, without its heading and the skip parts
+  const len = n => n.innerText.replace(/\s+/g, " ").trim().length;
+  let n = len(el);
+  if (skip) for (const s of el.querySelectorAll(skip)) {
+    const outer = s.parentElement && s.parentElement.closest(skip);
+    if (!(outer && el.contains(outer)) && shows(s)) n -= len(s);
+  }
+  return n;
+}
+function classSpan(el, L) {
+  let s = 1;
+  for (const [cls, n] of Object.entries(L.spans || {})) if (el.classList.contains(cls)) s = Math.max(s, Number(n) || 1);
+  return s;
+}
+let sizes = null, packing = false, packAsked = false;  // the ResizeObserver; pack running; one asked for
+function unpack(grid) {
+  if (!grid.classList.contains("packed")) return;
+  grid.classList.remove("packed");
+  for (const p of ["grid-template-columns", "grid-auto-rows"]) grid.style.removeProperty(p);
+  for (const el of grid.children) for (const p of ["grid-column", "grid-row"]) el.style.removeProperty(p);
+  for (const c of Object.values(LY().count || {})) for (const n of c.inner ? grid.querySelectorAll(c.inner) : []) n.style.removeProperty("grid-template-columns");
+  const box = $("rings");
+  if (box) { box.style.removeProperty("grid-template-columns"); for (const n of box.children) n.style.removeProperty("grid-column"); }
+}
+function ringCols(L) {  // the stat tiles side by side, and the line the quiet ones collapsed into
+  const box = $("rings"), R = L.rings;
+  if (!box || !R) return;
+  const tiles = box.querySelectorAll(":scope > [data-ring]").length, q = box.querySelector(":scope > [data-ring-quiet]");
+  const most = Math.max(1, Number((R.columns || {})[widthName(R.columns)]) || 1);
+  const qs = q ? Math.max(1, Number(q.dataset.span) || 1) : 0;
+  const cols = Math.max(1, Math.min(most, tiles + qs));
+  put(box.style, "gridTemplateColumns", `repeat(${cols}, minmax(0, 1fr))`);
+  if (!q) return;
+  const left = cols - tiles % cols;  // what is left of the tiles' last row; too little: a row of its own
+  put(q.style, "gridColumn", `span ${left >= Math.min(qs, cols) ? left : cols}`);
+}
+// A tooltip hangs from its element's left; one that would run past the window's right edge (it
+// counts there even while hidden: the page scrolled sideways) hangs from its right instead.
+function tipsFit() {
+  const edge = root.clientWidth;
+  const px = v => parseFloat(v) || 0;
+  for (const el of document.querySelectorAll("[data-tip]")) {
+    el.removeAttribute("data-tip-end");  // measured where it hangs by default
+    const r = el.getBoundingClientRect(), a = getComputedStyle(el, "::after"), at = px(a.left);
+    const width = px(a.width) + px(a.paddingLeft) + px(a.paddingRight) + px(a.borderLeftWidth) + px(a.borderRightWidth);
+    if (r.left + at + width > edge && r.right - at - width >= 0) el.setAttribute("data-tip-end", "");
+  }
+}
+function pack() {
+  const L = LY(), grid = $("grid");
+  if (!grid || !D) return;
+  if (!L.on) { unpack(grid); return tipsFit(); }
+  packing = true;
+  try {
+    grid.classList.add("packed");
+    ringCols(L);
+    const base = Math.max(1, Number((L.columns || {})[widthName(L.columns)]) || 1);
+    const cards = [...grid.children].filter(shows), want = new Map(), counted = new Map();
+    for (const el of cards) {
+      const sec = el.dataset.section, c = (L.count || {})[sec], light = L.light;
+      let s = classSpan(el, L);
+      if (c) {
+        const n = [...el.querySelectorAll(c.items)].filter(shows).length, per = Number(c.per) || 1;
+        s = Math.min(Math.max(n * per, Number(c.min) || 1), Number(c.max) || base);
+        counted.set(el, {c, n, per});
+      } else if (light && !(light.except || []).includes(sec) && s > light.span && ownText(el, light.skip) <= light.chars) s = light.span;
+      want.set(el, Math.max(1, s));
+    }
+    const total = [...want.values()].reduce((a, b) => a + b, 0);
+    const cols = L.fill && total > 0 && total < base ? total : base, row = Math.max(1, Number(L.row_px) || 1);
+    put(grid.style, "gridTemplateColumns", `repeat(${cols}, minmax(0, 1fr))`);
+    put(grid.style, "gridAutoRows", `${row}px`);
+    for (const el of cards) {
+      const s = Math.min(want.get(el), cols), k = counted.get(el);
+      put(el.style, "gridColumn", `span ${s}`);
+      const inner = k && k.c.inner && el.querySelector(k.c.inner);
+      if (inner) put(inner.style, "gridTemplateColumns", `repeat(${Math.max(1, Math.min(k.n, Math.floor(s / k.per)))}, minmax(0, 1fr))`);
+    }
+    // the rows once every width is in: a card's own height, and the gap under it
+    const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+    for (const el of cards) put(el.style, "gridRow", `span ${Math.max(1, Math.ceil((el.getBoundingClientRect().height + gap) / row))}`);
+  } finally { packing = false; }
+  tipsFit();
+  if (typeof ResizeObserver !== "function") return;
+  sizes = sizes || new ResizeObserver(() => {
+    if (packing || packAsked) return;
+    packAsked = true;
+    requestAnimationFrame(() => { packAsked = false; guard(pack); });
+  });
+  for (const el of grid.children) if (!el.sized) { sizes.observe(el); el.sized = true; }
 }
 addEventListener("storage", e => { if (D && e.key === FC().storage_key) { hand = undefined; guard(focus, true); } });  // another tab
 

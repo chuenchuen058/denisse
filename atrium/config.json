@@ -671,12 +671,13 @@
                   "radius": 19, "stroke": 6, "dot": 6},
       "clock": {"locale": "en-GB", "date": {"weekday": "long", "day": "numeric", "month": "long"},
                 "time": {"hour": "2-digit", "minute": "2-digit"}, "join": " · ", "tick_ms": 1000},
-      "_rings": "The four rings, in order. key = a figure atrium/board.py computes (pass, slots, ready, spend); colour = a theme variable or an agent's lane (its colour). value/label are filled with v (the count), m (out of), pct; empty = shown when m is 0 (nothing to measure).",
+      "_rings": "The stat tiles, in order. key = a figure atrium/board.py computes (pass, slots, ready, spend; loops = the Claude Code loops of loop.projects running now, as the Loop card saw them); colour = a theme variable or an agent's lane (its colour). value/label are filled with v (the count), m (out of), pct; empty = shown when m is 0 (nothing to measure); cant = shown when the figure could not be read. quiet: when a tile would say nothing it is no tile but a phrase in one short line after the others (layout.rings, 25 Nov 2026): empty = m is 0, zero = v is 0, paused_zero = v is 0 while Orchestra is paused (game mode or the runner's pause).",
       "rings": [
-        {"key": "pass", "colour": "ok", "value": "{pct}%", "label": "pass rate today · {v} of {m}", "empty": "no runs finished today"},
-        {"key": "slots", "colour": "lane:codex", "value": "{v} of {m}", "label": "slots in use", "empty": "no slots configured"},
-        {"key": "ready", "colour": "lane:copilot", "value": "{v} of {m}", "label": "agents ready", "empty": "no agents configured"},
-        {"key": "spend", "colour": "lane:claude", "value": "${v:.0f}", "label": "of ${m:.0f} today · notional", "empty": "no spend cap set"}
+        {"key": "pass", "colour": "ok", "value": "{pct}%", "label": "pass rate today · {v} of {m}", "empty": "no runs finished today", "quiet": ["empty"]},
+        {"key": "loops", "colour": "lane:claude", "value": "{v} of {m}", "label": "Claude Code loops running", "empty": "no loops configured", "cant": "loops could not be read", "quiet": ["empty"]},
+        {"key": "slots", "colour": "lane:codex", "value": "{v} of {m}", "label": "slots in use", "empty": "no slots configured", "quiet": ["empty", "paused_zero"]},
+        {"key": "ready", "colour": "lane:copilot", "value": "{v} of {m}", "label": "agents ready", "empty": "no agents configured", "quiet": ["empty"]},
+        {"key": "spend", "colour": "lane:claude", "value": "${v:.0f}", "label": "of ${m:.0f} today · notional", "empty": "no spend cap set", "quiet": ["empty", "paused_zero"]}
       ],
       "ring": {"radius": 15, "stroke": 4, "box": 36},
       "_runner_log": "The runner's own line format (.review/runner.log: '<ISO time> <rest>'); each regex is matched against <rest>. start_line gives a running task's timeout; merged_line counts today's merges; consult_line is Don's consult.",
@@ -1220,6 +1221,18 @@
         "storage_key": "atrium-opened",
         "vars": {"tap": "44px"},
         "words": {"activity": "The last {n} events"}
+      },
+      "_layout": "How the cards pack (25 Nov 2026, 'too much blank stuff in the hub'; app.js pack, board.layout_cfg). on: false = the grid as it was (every row as tall as its tallest card, spans from the card classes). columns: the grid's columns for each width name of compact.widths (the narrowest the window is at or under), default_width = the name used above them all. row_px: the packing unit in CSS px: each card is as tall as its content (never stretched to a neighbour) and takes as many of these rows as that needs, so the next card moves up under a short one; the grid packs dense (a later card may fill a hole left before it). fill: when the cards on show need fewer columns than the grid has (Focus mode's three), the grid has only that many, so no column stays empty. spans: the columns a card class asks for (other classes: 1). count: a card whose span follows how many of its items show (do_next: per columns for each of items, between min and max, the grid's columns at most; inner = its list, laid out with as many side by side as fit). light: a card whose own text (without its heading and the parts in skip) is at most chars characters takes at most span columns, so one calm line does not stretch over half the page; except = cards that keep their span. rings: the stat tiles: columns = the most side by side per width name; the tiles that would say nothing (each ring's quiet rules) collapse into one line quiet_span columns wide: each as text ({value} {label}; a tile with nothing to count says its empty words), joined by join, after lead ({idle} = why Orchestra is paused) while it is paused. Same keys in atrium/config_defaults.json \"live\" -> \"layout\", laid under these.",
+      "layout": {
+        "on": true,
+        "default_width": "wide",
+        "columns": {"wide": 4, "narrow": 2, "phone": 1},
+        "row_px": 4,
+        "fill": true,
+        "spans": {"span2": 2, "span4": 4},
+        "count": {"do_next": {"items": "ul.do-next > li", "inner": "ul.do-next", "per": 1, "min": 1, "max": 4}},
+        "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors"]},
+        "rings": {"columns": {"wide": 5, "narrow": 2, "phone": 1}, "quiet_span": 2, "join": " · ", "text": "{value} {label}", "lead": "{idle}"}
       },
       "_focus": "Study focus view (Codex review 2, 23 Nov 2026; board.focus_page, app.js focus*). An opt-in way of showing the page: inside one of his study slots (slots, else suggest.study_slots, HH:MM local, from in, to out; none on a day off: days_off, else suggest.days_off) it comes on by itself; the header's Focus button (and interactive.keys.focus) switches it by hand, and that choice lasts until override: boundary = the next start or end of a slot (else midnight), day = midnight; then the slots decide again. The choice is kept in the browser (storage_key), so a reload or a restarted hub keeps it. While on: only the cards in cards show, in that order; inside each, its rows (rows, by card key) that do not match keep are hidden. keep: the selected study task (data-focus-pick: the first pick in pick_card, else the first pick_fallback, '' = none), its deadline (data-focus-due: the due rows of due_card whose due_attr is the pick's id, else the first due_fallback due rows) and urgent failures (a failed Today row, a Needs row of an alert kind). Every fold and source line (folds) is shut, and nothing moves (numbers, bars, rings and pointers stand still; CSS transitions and animations off). Ending it puts the page back as it was: the other cards, their order, the folds and what was opened. Focus sends nothing to the server: no loop, KEATS, game mode or Orchestra request. words: the button (label_on, {to} = when the slot or the choice ends, midnight past the last edge) and its title ({slots} = each slot as words.slot, joined by slots_join; no_slots; day_off). Same keys in atrium/config_defaults.json \"live\" -> \"focus\", laid under these.",
       "focus": {

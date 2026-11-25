@@ -333,7 +333,20 @@ def _ring_figures(x: dict) -> dict:
     return {"pass": (n["passed"], n["runs"]),
             "slots": (sum(u.get("busy", 0) for u in usage), sum(u.get("slots", 0) for u in usage)),
             "ready": (sum(a["state"] != "bad" for a in x["agents"]), len(x["agents"])),
-            "spend": (spend.get("cost_usd", 0) or 0, spend.get("cap_usd", 0) or 0)}
+            "spend": (spend.get("cost_usd", 0) or 0, spend.get("cap_usd", 0) or 0),
+            "loops": _loops_running(x)}
+
+
+def _loops_running(x: dict):
+    """(Claude Code loops running, loops configured) as this build observed them (the Loop card's
+    own look, loop.Observations), or None when the loops could not be read."""
+    from . import loop  # atrium/loop.py imports this module
+    try:
+        ob = loop.observed(x)
+        projects = [p for p in ob.cfg.get("projects") or [] if isinstance(p, dict)]
+        return sum(bool(ob.of(p).get("live")) for p in projects), len(projects)
+    except Exception:  # noqa: BLE001 -- the tile says it could not count, the others are drawn
+        return None
 
 
 def _colour(name: str, x: dict) -> str:
@@ -418,16 +431,35 @@ def dress_header(header: str, gm: dict, running: int) -> str:
     return header + (f'<div class="gm-line" id="gm-line" data-section="gamemode">{e(line)}</div>' if line else "")
 
 
+def _quiet(r: dict, v, m, x: dict) -> bool:
+    """Whether a stat tile would say nothing (its config "quiet" rules): "empty" = nothing to
+    count, "zero" = nothing counted, "paused_zero" = nothing counted while Orchestra is paused."""
+    rules = r.get("quiet") or []
+    return (("empty" in rules and not m) or ("zero" in rules and bool(m) and not v)
+            or ("paused_zero" in rules and bool(m) and not v and bool(x.get("idle_paused"))))
+
+
 def _rings(x: dict) -> str:
+    """The stat tiles. The ones that would say nothing (no data, a paused source: their "quiet"
+    rules) are not tiles: they collapse into one short line after the others (layout.rings)."""
     b = _b()
-    g, figures, out = b["ring"], _ring_figures(x), []
+    g, figures, out, hushed = b["ring"], _ring_figures(x), [], []
+    try:
+        lay = layout_cfg().get("rings") or {}
+    except Exception:  # noqa: BLE001 -- a broken layout block: every tile drawn, as before
+        lay = {}
     labels = b["counts"]["labels"]
     circ = 2 * math.pi * g["radius"]
     for r in b["rings"]:
-        v, m = figures.get(r["key"], (0, 0))
+        got = figures.get(r["key"], (0, 0))
+        v, m = got if got is not None else (0, 0)
         pct = min(100, round(100 * v / m)) if m else 0
         value = r["value"].format(v=v, m=m, pct=pct) if m else x["words"]["dash"]
-        label = labels.get(f'ring_{r["key"]}', r["label"]).format(v=v, m=m, pct=pct) if m else r["empty"]
+        label = (labels.get(f'ring_{r["key"]}', r["label"]).format(v=v, m=m, pct=pct) if m
+                 else r.get("cant", r["empty"]) if got is None else r["empty"])
+        if lay and _quiet(r, v, m, x):
+            hushed.append(lay["text"].format(value=value, label=label) if m else label)
+            continue
         circle = (f'<circle cx="{g["box"] / 2}" cy="{g["box"] / 2}" r="{g["radius"]}" fill="none" '
                   f'stroke-width="{g["stroke"]}"')
         out.append(f'<div class="w rg" data-ring="{e(r["key"])}"><svg viewBox="0 0 {g["box"]} {g["box"]}">'
@@ -435,6 +467,11 @@ def _rings(x: dict) -> str:
                    + (f'{circle} stroke="{e(_colour(r["colour"], x))}" stroke-linecap="round" '
                       f'stroke-dasharray="{circ * pct / 100:.1f} {circ:.1f}"/>' if pct else "")
                    + f'</svg><div><div class="v">{e(value)}</div><div class="l">{e(label)}</div></div></div>')
+    if hushed:
+        lead = lay.get("lead", "").format(idle=x.get("idle") or "") if x.get("idle_paused") else ""
+        text = lay["join"].join([t for t in [lead] if t] + hushed)
+        out.append(f'<div class="rg-quiet" data-ring-quiet data-span="{int(lay.get("quiet_span", 1))}">'
+                   f'<span class="sd idle"></span><span class="t">{e(text)}</span></div>')
     return "".join(out)
 
 
@@ -1403,6 +1440,16 @@ def compact_cfg() -> dict:
     return conf.layered(("live", "compact"), ("live", "board", "compact"), ("widths", "folds", "vars", "words"))
 
 
+LAYOUT_PAGE_KEYS = ("on", "default_width", "columns", "row_px", "fill", "spans", "count", "light", "rings")
+
+
+def layout_cfg() -> dict:
+    """ "live" -> "board" -> "layout": how the cards pack on the page (app.js pack; ROADMAP 'too
+    much blank space', 25 Nov 2026) and how the stat tiles that say nothing collapse. config.json's
+    block laid over atrium/config_defaults.json "live" -> "layout" dict by dict."""
+    return conf.layered(("live", "layout"), ("live", "board", "layout"))
+
+
 FOCUS_PAGE_KEYS = ("storage_key", "override", "cards", "rows", "keep", "pick", "pick_card", "pick_fallback",
                    "due", "due_card", "due_attr", "due_fallback", "folds", "words")
 
@@ -2028,7 +2075,12 @@ def build(x: dict) -> dict:
         focus = focus_page(x["now"])
     except Exception:  # noqa: BLE001 -- a broken focus block: no focus view, never no data
         focus = {}
-    return {"compact": compact, "focus": focus, "title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
+    try:
+        lay = layout_cfg()
+        layout = {k: lay[k] for k in LAYOUT_PAGE_KEYS if k in lay} if lay.get("on") else {}
+    except Exception:  # noqa: BLE001 -- a broken layout block: the grid as it was, never no data
+        layout = {}
+    return {"compact": compact, "focus": focus, "layout": layout, "title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
             "rings": guard(_rings, x), "cards": cards,
             "look": {"vars": look.get("vars") or {}, "bars": look.get("bars", "")}, "legend": guard(legend, look),
             "theme": theme, "theme_storage_key": b["theme_storage_key"], "clock": b["clock"],

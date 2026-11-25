@@ -207,10 +207,14 @@ class BoardFixtureTest(BoardBase):
         self.assertIn(d["board"]["verdict"]["text"], seen.chunks)
         self.assertIn(d["board"]["verdict"]["pill"], seen.chunks)
         self.assertIn('id="state"', page)  # Live / Reconnecting goes here
-        # 3 four rings: pass rate, slots, agents ready, spend against the cap
-        self.assertEqual(re.findall(r'data-ring="(\w+)"', page), [r["key"] for r in BOARD["rings"]])
-        rings = dict(zip([r["key"] for r in BOARD["rings"]], re.findall(r'<div class="v">(.*?)</div>', page)))
+        # 3 the rings: pass rate, slots, agents ready, spend against the cap; no loop configured here,
+        # so the loops tile would say nothing and is a phrase in the quiet line (test_layout)
+        drawn = [r["key"] for r in BOARD["rings"] if r["key"] != "loops"]
+        self.assertEqual(re.findall(r'data-ring="(\w+)"', page), drawn)
+        rings = dict(zip(drawn, re.findall(r'<div class="v">(.*?)</div>', page)))
         self.assertEqual(rings, {"pass": "50%", "slots": "1 of 3", "ready": "1 of 4", "spend": "$17"})
+        loops = next(r for r in BOARD["rings"] if r["key"] == "loops")
+        self.assertIn(loops["empty"], page.split('id="grid"')[0].split("data-ring-quiet")[1])
         self.assertIn(BOARD["counts"]["labels"]["ring_pass"].format(v=1, m=2), seen.chunks)  # runs, and says so
         self.assertIn("of $58 today · notional", seen.chunks)
         # 4 one card per configured lane
@@ -501,10 +505,11 @@ class BoardEmptyTest(BoardBase):
         self.assertEqual(seen.sections.count("lane"), len(SHIPPED["live"]["agents"]))
         self.assertIn(f'>{words["state_free"]}', section(page, "lane:claude"))
         self.assertIn(words["no_task"], section(page, "lane:claude"))
-        rings = dict(zip([r["key"] for r in BOARD["rings"]], re.findall(r'<div class="v">(.*?)</div>', page)))
-        self.assertEqual(rings["pass"], words["dash"])
-        self.assertIn(BOARD["rings"][0]["empty"], seen.chunks)
-        self.assertNotIn("stroke-dasharray", page.split('id="grid"')[0].split('data-ring="slots"')[0])  # no arc drawn
+        # nothing to count: no tile and no invented figure, the empty words in the one quiet line
+        tiles = page.split('id="grid"')[0]
+        self.assertNotIn('data-ring="pass"', tiles)
+        self.assertIn(BOARD["rings"][0]["empty"], tiles.split("data-ring-quiet")[1])
+        self.assertNotIn("stroke-dasharray", tiles.split('data-ring="slots"')[0])  # no arc drawn
         loc = section(page, "local")
         lo = BOARD["local"]["words"]
         self.assertIn(lo["ollama_down"], loc)

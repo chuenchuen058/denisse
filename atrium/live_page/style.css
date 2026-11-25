@@ -43,6 +43,12 @@ button.theme#focus[aria-pressed=true]{background:var(--accent,var(--text));color
 /* cards: one padding, one gap, one corner */
 .grid,.rings{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--sp-4)}
 .rings{margin-bottom:var(--sp-4)}
+/* packed (app.js pack, config "layout"): a card is as tall as what it holds, never its row's; the
+   grid's columns, each card's span and its rows (of layout.row_px) arrive inline; no gap between
+   rows (a card's rows hold its gap below it), and a later card fills a hole left before it */
+.grid.packed{grid-auto-flow:row dense;align-items:start;row-gap:0}
+/* the stat tiles that would say nothing: one short grey line after the others, no tile */
+.rg-quiet{display:flex;align-items:center;gap:var(--sp-2);min-width:0;min-height:var(--row-h);padding:0 var(--sp-2);color:var(--sub);font-size:var(--fs-sm);overflow-wrap:anywhere}
 .w{background:var(--card);border:1px solid var(--card-border,var(--line));-webkit-backdrop-filter:blur(var(--blur,0px));backdrop-filter:blur(var(--blur,0px));border-radius:var(--rad-card);padding:var(--sp-5);box-shadow:0 1px 2px var(--shadow);min-width:0}
 .w h3{font-size:var(--fs-sm);line-height:var(--sp-5);color:var(--sub);font-weight:var(--fw-mid);margin-bottom:var(--sp-3)}
 .span2{grid-column:span 2}.span4{grid-column:span 4}.tall{grid-row:span 2}.first{order:-1}
@@ -325,6 +331,9 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
 /* tooltips */
 [data-tip]{position:relative}
 [data-tip]::after{content:attr(data-tip);position:absolute;left:var(--sp-4);top:calc(100% + var(--sp-2));width:max-content;max-width:min(280px,80vw);padding:var(--sp-2) var(--sp-3);border-radius:var(--rad-row);background:var(--panel,var(--card));color:var(--text);border:1px solid var(--card-border,var(--line));box-shadow:0 8px 24px var(--shadow-float,var(--shadow));font-size:var(--fs-xs);font-weight:var(--fw);line-height:var(--lh);letter-spacing:0;white-space:normal;pointer-events:none;z-index:5;opacity:0;visibility:hidden;transform:translateY(calc(-1*var(--sp-1)));transition:opacity var(--ix-tip) var(--ease),transform var(--ix-tip) var(--ease),visibility 0s var(--ix-tip)}
+/* a tip that would run past the window's right edge (app.js tipsFit) hangs from its element's right
+   instead: hidden, it still counted, and the page scrolled sideways (25 Nov 2026) */
+[data-tip][data-tip-end]::after{left:auto;right:var(--sp-4)}
 [data-tip]:hover::after{opacity:1;visibility:visible;transform:none;transition-delay:var(--ix-tip-wait)}
 /* the drawer: one task, its last run, what was written about it and its reviewer */
 .scrim{position:fixed;inset:0;background:var(--scrim,transparent);z-index:20;opacity:0;visibility:hidden;transition:opacity var(--ix-drawer) var(--ease),visibility 0s var(--ix-drawer)}
