@@ -238,3 +238,10 @@ One entry per Claude Code session working through atrium/ROADMAP.md, newest last
 - Config is in config_defaults.json `live.loop.worktrees` and `live.loop.lane`. The words are in both files. The header pill ("N working") and the stat tiles still count Orchestra runs only. The stat tiles belong to the blank-space item.
 - Fixed a test-isolation bug: test_cursors read the real loop config, because it did not clear `loop.projects`. Atrium suite 732/732 pass.
 - Chuen to check: restart the Atrium app (Restart hub), then look at the Loop card and the Claude lane.
+
+## 2026-11-25 - Keep browser assets compatible with the running backend (commit ecf6581)
+- The hub now reads its page files (index.html, app.js, style.css) once, when it starts, and serves that copy from memory for the whole run (`live.Assets`). A hub running old Python can no longer give a fresh tab the new app.js. An open tab also can't reload into it during the `check_s` gap, because the page stamp now only changes when the hub restarts.
+- If page files change on disk after the hub started, the restart notice names them the same way it names changed Python. So a CSS-only or app.js-only edit now needs Restart hub; before, it reached the page by itself (and could be the wrong version). If the files keep changing while the hub reads them at start (`live.assets.read_tries`, 3), every page path shows one restart-only line (`live.assets.words.restart_only`, 503). /data keeps working.
+- Fixed a bug in app.js: it refused to reload while the new hub reported stale code, so a hub restarted mid-update kept the old app.js against the new Python. It now reloads into any new run's page.
+- Tests: 7 new in atrium/test_backend.py. They run a real server, change the page files while it serves, and run the served app.js under node as an open tab through the update. Checked that the node test fails with the old app.js. Atrium suite 738/738 pass.
+- Chuen to check: press Restart hub once so it serves the new code, then reload the tab once.
