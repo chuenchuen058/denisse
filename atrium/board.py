@@ -1669,11 +1669,34 @@ def work_status(repo: Path, paths: list | None = None) -> dict:
     key = f"work:{repo}:{list(paths or [])}"
     hit = _cache.get(key)
     age = time.monotonic() - hit[0] if hit else None
+    if hit and age < wk["min_s"] and hit[1][0] != marks:
+        # moved too soon after the last read: the old answer now, and a read owed at hit + min_s.
+        # The Hub has already taken the new fingerprint, so without this nothing asks again until
+        # its refresh_s (Codex review 3, 25 Nov 2026); work_due() tells it when.
+        _work_due[key] = hit[0] + wk["min_s"]
+        return hit[1][1]
     if hit and (age < wk["min_s"] or (hit[1][0] == marks and age < wk["cache_s"])):
         return hit[1][1]
     value = _git_status(repo, list(paths or []), g, wk)
     _cache[key] = (time.monotonic(), (marks, value))
+    _work_due.pop(key, None)
     return value
+
+
+_work_due: dict[str, float] = {}  # work_status key -> the monotonic time its deferred read is owed
+
+
+def work_due() -> float | None:
+    """The earliest monotonic time a working-tree read deferred by min_s is owed (None: none is)."""
+    return min(_work_due.values(), default=None)
+
+
+def work_settle(now: float) -> None:
+    """Forget the deferred reads owed by now: the caller is about to build, which reads each of
+    them again (past min_s), or, for a project no longer shown, never will, so it must not stay
+    owed and rebuild the board on every poll."""
+    for k in [k for k, t in _work_due.items() if t <= now]:
+        _work_due.pop(k, None)
 
 
 def work_line(p: dict, c: dict) -> tuple[str, str]:

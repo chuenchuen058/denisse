@@ -128,6 +128,8 @@ class BoardBase(LiveBase):
         super().setUp()
         board._cache.clear()
         self.addCleanup(board._cache.clear)
+        board._work_due.clear()
+        self.addCleanup(board._work_due.clear)
         # read_roadmap: the tree's roadmap group reads a real project's ROADMAP.md (test_roadmap_tree covers it)
         for name, value in (("_gpu_line", ""), ("_ollama", None),
                             ("read_roadmap", {"items": [], "error": None, "why": ""})):

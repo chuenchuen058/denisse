@@ -530,8 +530,13 @@ class Hub:
                 except Exception:  # noqa: BLE001 -- unknown: rebuild on the clock, as if unchanged
                     fp = self.fp
                 self.unwatched = miss
+                # a working tree that moved inside its min_s gave the last build its old answer, under
+                # the new fingerprint: build again once that read is owed (board.work_status)
+                now = time.monotonic()
+                due = _safe(board.work_due, None)
                 if (self.data is None or fp != self.fp or self.day != today
-                        or time.monotonic() - self.at >= _c()["refresh_s"]):
+                        or now - self.at >= _c()["refresh_s"] or (due is not None and now >= due)):
+                    _safe(board.work_settle, None, now)
                     try:
                         self.data = collect()
                         self.fp, self.at, self.built, self.day = fp, time.monotonic(), self.built + 1, today
