@@ -366,10 +366,58 @@ class WeeklyDigestTest(unittest.TestCase):
         self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
         (self.v / self.cfg["digest"]["weekly"]["state_file"]).unlink()  # the state lost: the marker still holds
         out = self.weekly(now=self.now + dt.timedelta(hours=2))
-        self.assertIn("already in today's note", out)
+        self.assertIn("already in the chat note of 2026-11-25", out)
         self.assertEqual(self.note().read_text(encoding="utf-8").count("atrium-weekly p1 2026-11-16"), 1)
         self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
         self.assertEqual(self.state()["done"]["p1"], {"2026-11-16": "written"})
+
+    def test_a_lost_state_the_next_day_still_finds_the_entry(self):
+        late = self.now.replace(hour=23, minute=50)
+        self.assertIn("saved", self.weekly(now=late))
+        head = git(self.v, "rev-parse", "HEAD")
+        sp = self.v / self.cfg["digest"]["weekly"]["state_file"]
+        for bad in (None, "{not json"):  # the state gone, then unreadable
+            with self.subTest(state=bad):
+                sp.unlink(missing_ok=True)
+                if bad is not None:
+                    sp.write_text(bad, encoding="utf-8")
+                after = late + dt.timedelta(minutes=20)  # past midnight: a new day's note, the week still due
+                out = self.weekly(now=after)
+                self.assertIn("already in the chat note of 2026-11-25", out)
+                self.assertFalse(self.note(after).exists())
+                self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
+                self.assertEqual(self.state()["done"]["p1"], {"2026-11-16": "written"})
+        sp.unlink()
+        out = self.weekly(now=dt.datetime(2026, 11, 29, 22, 0))  # the week's last due day, days later
+        self.assertIn("already in the chat note of 2026-11-25", out)
+        self.assertEqual(git(self.v, "rev-parse", "HEAD"), head)
+
+    def test_the_search_reads_only_the_chat_notes_of_the_weeks_days(self):
+        start = dt.datetime(2026, 11, 16)
+        self.assertEqual(self.d._note_days(start, dt.datetime(2026, 11, 26, 0, 10), False),
+                         [f"2026-11-{d:02d}" for d in range(26, 15, -1)])
+        self.assertEqual(self.d._note_days(start, dt.datetime(2026, 11, 26, 0, 10), True), ["2026-11-26"])
+        self.weekly()
+        sp = self.v / self.cfg["digest"]["weekly"]["state_file"]
+        sp.unlink()
+        read = []
+        real = self.d.chatlog.note_path
+        with mock.patch.object(self.d.chatlog, "note_path", side_effect=lambda v, d: read.append(d) or real(v, d)):
+            out = self.weekly(now=dt.datetime(2026, 11, 26, 9, 0))
+        self.assertIn("already in the chat note of 2026-11-25", out)
+        self.assertEqual(read, ["2026-11-26", "2026-11-25"])  # newest first, stopping where it is found
+
+    def test_the_lock_is_tried_the_configured_number_of_times(self):
+        c = self.cfg["digest"]["weekly"]
+        c["lock_attempts"] = 1  # one try: a stale lock is removed but not taken in that run
+        self.write_cfg()
+        lock = (self.v / c["state_file"]).with_suffix(c["lock_suffix"])
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("123")
+        old = time_now() - c["lock_stale_s"] - 5
+        os.utime(lock, (old, old))
+        self.assertEqual(self.weekly(), c["words"]["busy"])
+        self.assertIn("saved", self.weekly())
 
     def test_a_second_run_at_once_leaves_and_a_dead_ones_lock_is_taken_over(self):
         c = self.cfg["digest"]["weekly"]
@@ -471,6 +519,48 @@ class WeeklyDigestTest(unittest.TestCase):
         self.assertIn("weekly digest for Proj (week of 16 Nov 2026): saved", out)
         self.assertNotIn("bad", self.state()["done"])  # tried again next hour
         self.assertIn("p1", self.state()["done"])
+
+    def test_a_git_failure_is_not_an_idle_week_and_the_week_is_retried(self):
+        # git really fails (exit code, through _wgit), not an injected exception; with no loop
+        # and no Orchestra tasks the roadmap and commits are the week's only sources
+        del self.cfg["live"]["board"]["roadmaps"]["projects"][0]["loop"]
+        self.cfg["digest"]["weekly"]["projects"] = {}
+        g = self.cfg["digest"]["weekly"]["git"]
+        good = list(g["argv"])
+        g["argv"] = [*good, "--no-such-option"]
+        for write_idle in (False, True):  # not idle, so not written as idle either
+            self.cfg["digest"]["weekly"]["write_idle"] = write_idle
+            self.write_cfg()
+            out = self.weekly()
+            self.assertIn("not known to be idle", out)
+            self.assertNotIn("idle week", out)
+            self.assertFalse(self.note().exists())
+            sp = self.v / self.cfg["digest"]["weekly"]["state_file"]
+            self.assertFalse(sp.exists() and "p1" in self.state()["done"])
+        self.cfg["digest"]["weekly"]["write_idle"] = False
+        g["argv"] = good
+        self.write_cfg()
+        later = self.now + dt.timedelta(hours=1)
+        out = self.weekly(now=later)  # git back: the week is found active and written
+        self.assertIn("weekly digest for Proj (week of 16 Nov 2026): saved", out)
+        text = self.note().read_text(encoding="utf-8")
+        self.assertEqual(self.section(text, "Completed"),
+                         [f"- Alpha item · work `abc1234`, ticked in `{self.v2}`"])
+        self.assertEqual(self.section(text, "Commits")[0], "- 2 commit(s)")
+        self.assertNotIn("Not known", text)
+        self.assertEqual(self.state()["done"]["p1"], {"2026-11-16": "written"})
+
+    def test_an_unretried_history_reason_still_counts_as_idle(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        w(other, "ROADMAP.md", ROADMAP_V1)  # never committed: known, not a failure
+        self.cfg["live"]["board"]["roadmaps"]["projects"].append(
+            {"key": "o", "name": "Other", "roadmap": str(other / "ROADMAP.md"), "repo": str(other)})
+        self.write_cfg()
+        out = self.weekly()
+        self.assertIn("weekly digest for Other (week of 16 Nov 2026): idle week, nothing written", out)
+        self.assertEqual(self.state()["done"]["o"], {"2026-11-16": "idle"})
 
     def test_off_and_an_older_config_without_the_block(self):
         self.cfg["digest"]["weekly"]["on"] = False
