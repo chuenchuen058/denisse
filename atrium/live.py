@@ -26,7 +26,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import backend, board, conf, context, cursors, loop, snapshot, usage_ledger
+from . import backend, board, conf, context, cursors, loop, markets_job, snapshot, usage_ledger
 
 HERE = Path(__file__).resolve().parent
 
@@ -229,6 +229,7 @@ def _markets_read() -> tuple[list, dict | None, dict]:
         info["why"] = why or "not_object"
         return [], None, info
     tickers = data.get("tickers") if isinstance(data.get("tickers"), list) else []
+    info["scope"] = str(data.get("scope") or "")  # markets/config.json "scope": sample data says so
     return tickers, (data.get("insiders") if isinstance(data.get("insiders"), dict) else None), info
 
 
@@ -318,9 +319,11 @@ def _collect() -> dict:
                          "pct": round(min(100, 100 * v["v"] / v["m"]), 1) if v["m"] else 0,
                          "text": labels.get(f'progress_{b["key"]}', b["text"]).format(**v)})
     markets, insiders, markets_info = _safe(_markets_read, ([], None, {}))
+    markets_run = _safe(markets_job.view, None, now)  # the hub's own snapshot job (atrium/markets_job.py)
     mission = board.build({"now": now, "t": t, "state": state, "agents": agents, "usage": usage, "where": where,
                            "timeline": timeline, "progress": progress, "markets": markets, "insiders": insiders,
-                           "markets_info": markets_info, "gamemode": gamemode_view(), "power": pw,
+                           "markets_info": markets_info, "markets_job": markets_run,
+                           "gamemode": gamemode_view(), "power": pw,
                            "live_words": words, "titles": titles, "counts": counts, "failed": failed})
     return {"title": c["title"], "subtitle": c["subtitle"], "panels": c["panels"], "headings": c["headings"],
             "board": mission,
@@ -923,6 +926,7 @@ def serve(port: int | None = None, open_browser: bool = False, browser: str | No
     # a page build waits on neither the catch-up through the session logs nor git in the worktrees
     usage_ledger.background(True)
     cursors.background(True)
+    _safe(markets_job.start, None)  # the Markets card's snapshot, on its own interval (off: nothing)
     where = url(srv.server_address[1])
     print(where, flush=True)
     if open_browser:

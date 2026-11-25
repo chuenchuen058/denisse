@@ -1853,15 +1853,21 @@ def _markets(x: dict) -> str:
             cls = "ok" if pct >= 0 else "bad"
         except (TypeError, ValueError):
             change, cls = "", ""
-        items.append(f'<li><b>{e(r["ticker"])}</b><span class="t">{e(r.get("price", ""))}</span>'
+        price = next((r[k] for k in c.get("price_keys") or ["price"] if r.get(k) not in (None, "")), "")
+        items.append(f'<li><b>{e(r["ticker"])}</b><span class="t">{e(price)}</span>'
                      f'<span class="why {cls}">{e(change)}</span></li>')
     info = x.get("markets_info") or {}
+    job = x.get("markets_job")  # atrium/markets_job.view: None while the hub's own job is off
     stamp = lambda t: _when(t, x["now"], c["time_today"], c["time_other"])  # noqa: E731
     written = info.get("written")
     if items:
         html = f'<ul>{"".join(items)}</ul>'
         if written and (x["now"] - written).total_seconds() > c["stale_hours"] * 3600:
             html += f'<div class="none cant">{e(c["stale"].format(time=stamp(written)))}</div>'
+        if job and info.get("scope") in (job.get("sample_scopes") or []):  # sample prices: never pretend
+            html += f'<div class="none cant">{e(job["sample"].format(scope=info["scope"]))}</div>'
+    elif info.get("why") == "missing" and job:  # never written, but the hub's job will write it
+        html = f'<div class="none">{e(job["none_missing"].format(file=info.get("file", "")))}</div>'
     elif info.get("why") == "missing":  # never written: say so, and what would write it
         html = f'<div class="none">{e(c["none_missing"].format(file=info.get("file", "")))}</div>'
     elif info.get("why"):
@@ -1871,6 +1877,8 @@ def _markets(x: dict) -> str:
         html = f'<div class="none">{e(c["none_empty"].format(file=info.get("file", ""), time=stamp(written)))}</div>'
     else:
         html = _none(x["words"])
+    if job:  # when the snapshot last ran, or why it failed, and when the next is due
+        html += f'<div class="none{" " + e(job["cls"]) if job.get("cls") else ""}">{e(job["text"])}</div>'
     return html + _insiders(x.get("insiders"), c)
 
 

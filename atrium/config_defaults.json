@@ -681,6 +681,37 @@
         "off": "Pull KEATS is off (live.board.keats.on in atrium/config.json)."
       }
     },
+    "_markets_job": "atrium/markets_job.py lays config.json's \"live\" -> \"markets_job\" over this one (words key by key). on: while python -m atrium live runs, a background thread runs argv ({python} = the hub's own interpreter; python -m markets snapshot, read-only market data, no broker, no sign-in, no keys) from the repo with no console window: first_delay_s after the hub starts, then checking every check_s whether interval_min (retry_min after a failure) has passed since the last start. timeout_s bounds one run; a run whose hub went away is taken as ended after timeout_s + stale_run_grace_s. Each run is recorded in state_file under .review/hub; the Markets card shows the last run, why it failed (why_chars of the command's last error line) and when the next is due. sample_scopes: markets/config.json \"scope\" values that mean the prices are sample data, not live quotes (the card says so under the tickers).",
+    "markets_job": {
+      "on": true,
+      "argv": ["{python}", "-m", "markets", "snapshot"],
+      "interval_min": 60,
+      "retry_min": 15,
+      "first_delay_s": 20,
+      "check_s": 60,
+      "timeout_s": 600,
+      "stale_run_grace_s": 120,
+      "why_chars": 200,
+      "state_file": "markets_job.json",
+      "time_today": "%H:%M",
+      "time_other": "%d %b %H:%M",
+      "sample_scopes": ["offline fixture"],
+      "words": {
+        "never": "Markets snapshot: not run yet · the hub runs it by itself while it is open",
+        "running": "Markets snapshot running since {time}",
+        "ok": "Markets snapshot ran {time} · next {next}",
+        "failed": "Markets snapshot failed {time}: {why} · retry {next}",
+        "ended": "Markets snapshot from {time} stopped without finishing · next {next}",
+        "next_soon": "soon",
+        "why_timeout": "took longer than {s} s and was stopped",
+        "why_launch": "could not start ({why})",
+        "why_exit": "exit {code}: {said}",
+        "why_silent": "no error message",
+        "why_not_written": "finished but {file} was not written",
+        "none_missing": "No markets data yet · {file} is written by the first snapshot",
+        "sample": "Sample prices ({scope}), not live quotes: markets/ has no live price source yet"
+      }
+    },
     "_freshness": "atrium/freshness.py lays config.json's \"live\" -> \"board\" -> \"freshness\" over this one, dict by dict, so a config copy older than the cards' source lines still gets them; see _freshness there.",
     "freshness": {
       "class": "src",

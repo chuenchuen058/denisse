@@ -457,6 +457,8 @@
     "page_dir": "live_page",
     "_markets_file": "The Markets card's data, in snapshot paths.hub under the served .review (markets/ writes it).",
     "markets_file": "markets.json",
+    "_markets_job": "The Markets card fills itself (Chuen, 25 Nov 2026): while the hub runs it runs `python -m markets snapshot` every interval_min (retry_min after a failure) with no window, and the card says when it last ran and why it failed. Read-only market data only. Every other key and word: atrium/config_defaults.json live.markets_job (laid under this one). on: false stops it.",
+    "markets_job": {"on": true, "interval_min": 60, "retry_min": 15, "timeout_s": 600},
     "tables": [
       "tasks",
       "waiting",
@@ -477,7 +479,9 @@
         "parked",
         "archive",
         "exams/scores.json",
-        "hub/suggestions_state.json"
+        "hub/suggestions_state.json",
+        "hub/markets.json",
+        "hub/markets_job.json"
       ],
       "vault": [
         "hot.md"
@@ -1150,8 +1154,8 @@
           "none": "No loop listed (config: live.board.loop.projects)"
         }
       },
-      "_markets": "Tickers from snapshot paths.hub/<markets_file>. With no ticker to show the card says why: none_missing (the file was never written; 18 Nov 2026: nothing schedules `python -m markets snapshot`, and it still prices from sample data, so the card must not pretend), words.cant_read for a broken file, none_empty for a file with no tickers. Tickers from a file older than stale_hours get the stale line under them. time_today / time_other: strftime for the file's time.",
-      "markets": {"row_change": "{sign}{pct:.1f}%", "up": "+", "down": "",
+      "_markets": "Tickers from snapshot paths.hub/<markets_file>. With no ticker to show the card says why: none_missing (the file was never written; 18 Nov 2026: nothing schedules `python -m markets snapshot`, and it still prices from sample data, so the card must not pretend), words.cant_read for a broken file, none_empty for a file with no tickers. Tickers from a file older than stale_hours get the stale line under them. time_today / time_other: strftime for the file's time. price_keys: a ticker's price is the first of these it has (markets/ writes last_price; until 25 Nov 2026 the card read only price and showed none). Since 25 Nov 2026 the hub runs the snapshot itself (live.markets_job): the card's last line says when it last ran or why it failed, none_missing is the job's own words while it is on, and sample-data prices say so.",
+      "markets": {"row_change": "{sign}{pct:.1f}%", "up": "+", "down": "", "price_keys": ["price", "last_price"],
                   "none_missing": "No markets data · {file} has never been written (nothing runs `python -m markets snapshot`)",
                   "none_empty": "No tickers in {file} · written {time}",
                   "stale": "markets job last ran {time}",

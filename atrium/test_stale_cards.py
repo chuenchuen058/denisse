@@ -271,6 +271,8 @@ class MarketsTest(Base):
         return text(section(self.page(), "markets"))
 
     def test_a_file_never_written_says_so(self):
+        # the hub's own snapshot job off: nothing writes it, and the card says what would
+        self.edit(lambda live: live["markets_job"].update(on=False))
         card = self.card()
         self.assertIn(self.M["none_missing"].format(file=self.FILE), card)
         self.assertNotIn(WORDS["empty"], card)
