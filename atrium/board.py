@@ -864,7 +864,9 @@ def _tree(x: dict) -> str:
     if not branches:
         return _none(x["words"])
     legend = "".join(_node(l["class"], l["text"]) for l in c["legend"])
-    return (f'{interact.filter_bar()}<div class="tree">{"".join(branches)}</div>'
+    # the branches flow down balanced columns (style.css .tree), no more columns than branches,
+    # so a short branch leaves no hole under it (25 Nov 2026: Roblox far left, Parked far right)
+    return (f'{interact.filter_bar()}<div class="tree" style="--tree-n:{len(branches)}">{"".join(branches)}</div>'
             f'{interact.filter_empty(x["words"])}<div class="leg">{legend}</div>')
 
 
@@ -1440,7 +1442,7 @@ def compact_cfg() -> dict:
     return conf.layered(("live", "compact"), ("live", "board", "compact"), ("widths", "folds", "vars", "words"))
 
 
-LAYOUT_PAGE_KEYS = ("on", "default_width", "columns", "row_px", "fill", "spans", "count", "light", "rings")
+LAYOUT_PAGE_KEYS = ("on", "default_width", "columns", "row_px", "fill", "spans", "count", "light", "fit", "rings")
 
 
 def layout_cfg() -> dict:
@@ -2026,6 +2028,10 @@ def build(x: dict) -> dict:
         seen = freshness.gather(x, b, fc)
     except Exception:  # noqa: BLE001 -- no source lines: the cards themselves still render
         fc, seen = {}, {}
+    try:  # Orchestra paused: its old sources said once, under the header, not on every card
+        header += freshness.paused_notice(seen, x["now"], x.get("idle") or "", fc) if seen else ""
+    except Exception:  # noqa: BLE001 -- no notice; the cards' own lines still say paused
+        pass
 
     def src(cid):
         try:

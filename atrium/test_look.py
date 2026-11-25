@@ -58,7 +58,7 @@ class ConfigTest(unittest.TestCase):
         css = (PAGE / "style.css").read_text(encoding="utf-8")
         asked = set(re.findall(r"var\(--([a-z][\w-]*)", css))
         optional = {"bg-image", "blur", "ok-text", "warn-text", "bad-text"}  # the stylesheet has a fallback for each
-        own = {"c", "gm", "gm-text", "i-empty", "i-alert"}  # set inline per agent, by the switch, or drawn in the file
+        own = {"c", "gm", "gm-text", "i-empty", "i-alert", "tree-n"}  # set inline per agent, by the switch, by the tree (its branch count), or drawn in the file
         themed = {k for k in asked if k not in LOOK["vars"] and not k.startswith(("ix-", "cur-", "cx-"))} - own - optional
         self.assertEqual(set(BOARD["theme_cycle"]), set(BOARD["theme"]))
         for name, t in BOARD["theme"].items():

@@ -103,6 +103,53 @@ def _deadline(text: str, today: dt.date, c: dict) -> dt.date | None:
     return min(ahead) if ahead else None
 
 
+def _due_points(line: str, now: dt.datetime, c: dict) -> list[dt.datetime]:
+    """The moments a line says something is due: each date of dates.patterns with a word of
+    overdue.due_words just before it (within overdue.window characters), at the time written
+    right after it (overdue.time) or else at overdue.day_end. A date with no due word before it
+    (a log entry, a lecture) is no deadline."""
+    o = c.get("overdue") or {}
+    if not o.get("due_words"):
+        return []
+    out = []
+    for pat in c["dates"]["patterns"]:
+        for m in re.finditer(pat, line):
+            if not re.search(o["due_words"], line[max(0, m.start() - int(o.get("window", 0))):m.start()]):
+                continue
+            got = _dates(m.group(0), now.date(), c)
+            if not got:
+                continue
+            t = re.match(o["time"], line[m.end():]) if o.get("time") else None
+            at = dt.time(int(t.group("h")), int(t.group("mi"))) if t else _hm(o.get("day_end", "23:59"))
+            out.append(dt.datetime.combine(got[0], at))
+    return out
+
+
+def _overdue(text: str, now: dt.datetime, c: dict) -> dt.datetime | None:
+    """When the text's last deadline was, if every deadline it gives is already past; else None."""
+    points = [p for l in text.splitlines() for p in _due_points(l, now, c)]
+    return max(points) if points and all(p < now for p in points) else None
+
+
+def _subjects(text: str, c: dict) -> set[str]:
+    """The numbered things a text names ('coursework 1', 'CW1', 'coursework1.pdf' are one:
+    finished.subject, with finished.aliases), as keys."""
+    f = c.get("finished") or {}
+    if not f.get("subject"):
+        return set()
+    alias = {k.lower(): v.lower() for k, v in (f.get("aliases") or {}).items()}
+    out = set()
+    for m in re.finditer(f["subject"], text):
+        name = re.sub(r"\s+", " ", m.group("name").lower())
+        out.add(alias.get(name, name) + "#" + str(int(m.group("n"))))
+    return out
+
+
+def _finished(line: str, c: dict) -> bool:
+    """Whether a line says its thing is done: submitted, handed in, ticked (finished.line)."""
+    return any(re.search(p, line) for p in (c.get("finished") or {}).get("line") or [])
+
+
 def _behind(text: str, c: dict) -> bool:
     return any(re.search(p, text) for p in c["behind_patterns"])
 
@@ -139,19 +186,65 @@ def _files(src: dict, today: str) -> list[tuple[Path, str]]:
     return out
 
 
-def _fact(c, src, path, rel, title, text, today, *, order, line="", deadline=None) -> dict:
+def _fact(c, src, path, rel, title, text, today, *, order, line="", deadline=None, overdue=None) -> dict:
     text = _cut(text, c["fact_chars"])
     return {"id": _fid(src["id"], rel, line or title), "source": src["id"],
             "label": src.get("label", src["id"]).format(stem=path.stem if path else "", today=today.isoformat()),
             "root": src.get("root", "vault"), "rel": rel, "kind": src.get("kind", c["kinds"][0]),
             "title": title, "text": text, "line": line if src.get("strike") else "",
-            "deadline": (deadline or _deadline(text, today, c)), "behind": _behind(text, c),
-            "rank": src.get("rank", True), "order": order}
+            "deadline": None if overdue else (deadline or _deadline(text, today, c)), "behind": _behind(text, c),
+            "rank": src.get("rank", True) and not overdue, "order": order, "overdue": overdue}
 
 
 def gather(now: dt.datetime, needs: list[dict] | None = None) -> list[dict]:
-    """Every fact the sources and Orchestra give, in source order (= oldest first within one)."""
+    """Every fact the sources and Orchestra give, in source order (= oldest first within one).
+    What is finished is left out (Chuen, 25 Nov 2026: coursework already handed in was still
+    suggested): a line that says so (finished.line), and every line, anywhere, naming the same
+    numbered thing (finished.subject). A one-line fact whose deadlines are all past is overdue:
+    kept, marked, never among the 3 (the card's 'still relevant?' line) until overdue.keep_days
+    after it, then left out; inside a note such a line is left out of the note's text."""
     c = _c()
+    done: set = set()
+    facts = _gather(now, needs, c, done)
+    keep_days = (c.get("overdue") or {}).get("keep_days")
+    out = []
+    for f in facts:
+        lines, fixed = f.pop("_lines", None), f.pop("_fixed", None)
+        if lines is not None:  # a note: its open lines, without those naming a finished thing
+            text = "\n".join(l for l in lines if not (_subjects(l, c) & done)).strip()
+            if not text:
+                continue
+            f = dict(f, text=_cut(text, c["fact_chars"]), behind=_behind(text, c),
+                     deadline=fixed or _deadline(text, now.date(), c))
+        elif _subjects(f["title"] + "\n" + f["text"], c) & done:
+            continue
+        if f["overdue"] and keep_days is not None and (now - f["overdue"]).total_seconds() > keep_days * 86400:
+            continue
+        out.append(dict(f, order=len(out)))
+    return out
+
+
+def _open_lines(text: str, now: dt.datetime, c: dict, done: set) -> list[str]:
+    """A note's lines without the finished ones (their subjects go into done) and the past-due ones."""
+    out = []
+    for l in text.splitlines():
+        if _finished(l, c):
+            done |= _subjects(l, c)
+        elif not _overdue(l, now, c):
+            out.append(l)
+    return out
+
+
+def _line_fact(c, src, path, rel, text, now, facts, done, line="") -> None:
+    """One line as a fact: none when it says it is finished (its subjects go into done)."""
+    if _finished(text, c):
+        done |= _subjects(text, c)
+        return
+    facts.append(_fact(c, src, path, rel, text, text, now.date(), order=len(facts), line=line,
+                       overdue=_overdue(text, now, c)))
+
+
+def _gather(now: dt.datetime, needs, c: dict, done: set) -> list[dict]:
     today = now.date()
     facts: list[dict] = []
     for src in c["sources"]:
@@ -174,16 +267,17 @@ def gather(now: dt.datetime, needs: list[dict] | None = None) -> list[dict]:
                         continue
                     text = re.sub(r"^\s*[-*]\s*", "", l).strip()
                     if text:
-                        facts.append(_fact(c, src, path, rel, text, text, today, order=len(facts), line=l.rstrip()))
+                        _line_fact(c, src, path, rel, text, now, facts, done, line=l.rstrip())
             elif mode == "note":
                 parts = [context._section(body, s) for s in src.get("sections") or []]
                 text = "\n".join(p for p in parts if p) or body
                 if src.get("last_lines"):
                     text = "\n".join([l for l in text.splitlines() if l.strip()][-src["last_lines"]:])
-                text = text.strip()
+                lines = _open_lines(text.strip(), now, c, done)
+                text = "\n".join(lines).strip()
                 if text:
-                    facts.append(_fact(c, src, path, rel, src.get("title", "{name}").format(name=name, stem=path.stem),
-                                       text, today, order=len(facts)))
+                    facts.append(dict(_fact(c, src, path, rel, src.get("title", "{name}").format(name=name, stem=path.stem),
+                                            text, today, order=len(facts)), _lines=lines))
             elif mode == "sections":
                 upcoming = []
                 for heading, sec in _sections(body):
@@ -191,15 +285,16 @@ def gather(now: dt.datetime, needs: list[dict] | None = None) -> list[dict]:
                     if ends and max(ends) >= today:
                         upcoming.append((heading, sec, max(ends)))
                 for heading, sec, end in upcoming[:1]:
-                    facts.append(_fact(c, src, path, rel, src.get("title", "{heading}").format(heading=heading, name=name),
-                                       heading + "\n" + sec, today, order=len(facts), deadline=end))
+                    lines = [heading, *_open_lines(sec, now, c, done)]
+                    facts.append(dict(_fact(c, src, path, rel, src.get("title", "{heading}").format(heading=heading, name=name),
+                                            "\n".join(lines), today, order=len(facts), deadline=end), _lines=lines, _fixed=end))
     o = c.get("orchestra") or {}
     if o.get("use"):
         src = {"id": o["id"], "label": o["label"], "kind": o["kind"], "root": "repo"}
         for n in needs if needs is not None else _needs():
             text = str(n.get("item") or "").strip()
             if text:
-                facts.append(_fact(c, src, None, "", text, text, today, order=len(facts)))
+                _line_fact(c, src, None, "", text, now, facts, done)
     return facts
 
 
@@ -213,7 +308,11 @@ def _needs() -> list[dict]:
 
 
 def fingerprint(facts: list[dict], now: dt.datetime) -> str:
-    return _fid(now.date().isoformat(), *[f["id"] + f["text"] for f in facts])
+    """What the ranking depends on: the day, whether this is a study slot or a day off (the
+    prompt and the rules both say so) and every fact as read (an overdue one marked)."""
+    c = _c()
+    return _fid(now.date().isoformat(), f"slot={in_slot(now, c)} off={day_off(now, c)}",
+                *[f["id"] + f["text"] + ("|late" if f.get("overdue") else "") for f in facts])
 
 
 # -- his rules --------------------------------------------------------------------------
@@ -279,6 +378,8 @@ def prompt(facts: list[dict], now: dt.datetime, c: dict) -> str:
     m = c["model"]
     lines, used = [], 0
     for f in facts:
+        if f.get("overdue"):  # past its deadline: the card's 'still relevant?' line, never a pick
+            continue
         line = json.dumps({"id": f["id"], "from": f["label"], "kind": f["kind"],
                            "due": f["deadline"].isoformat() if f["deadline"] else None, "text": f["text"]},
                           ensure_ascii=False)
@@ -721,7 +822,7 @@ def pick(ranked: list[dict], facts: list[dict], now: dt.datetime, state: dict, c
     out, seen = [], set()
     for it in [*ranked, *(fill or [])]:
         f = by.get(it["fact"])
-        if not f or f["id"] in seen or f["id"] in gone:
+        if not f or f["id"] in seen or f["id"] in gone or f.get("overdue"):
             continue
         if off and (it["kind"] == c["study_kind"] or f["kind"] == c["study_kind"]
                     or not (f["deadline"] and f["deadline"] <= urgent)):
@@ -755,11 +856,46 @@ def _remember(facts: list[dict]) -> None:
     _last = {f["id"]: f for f in facts}
 
 
+def _kept_path(c: dict) -> Path | None:
+    return snapshot.REVIEW / c["keep_file"] if c.get("keep_file") else None
+
+
+def _kept(fp: str, c: dict) -> dict | None:
+    """The model's ranking for these inputs as last saved (keep_file), so a restarted hub shows
+    the same 3 and does not ask again; None when it was for other inputs or is unreadable."""
+    p = _kept_path(c)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8")) if p else None
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("fp") != fp or not isinstance(data.get("ranked"), list):
+        return None
+    return {"at": time.monotonic(), "mode": "model", "ranked": data["ranked"], "tried": time.monotonic()}
+
+
+def _keep(fp: str, ranked: list[dict], c: dict) -> None:
+    p = _kept_path(c)
+    if not p:
+        return
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _replace(p, json.dumps({"fp": fp, "ranked": ranked}, ensure_ascii=False).encode("utf-8"), c)
+    except (Conflict, OSError):
+        pass  # kept in memory only: a restart asks the model once more
+
+
 def _background(fp: str, facts: list[dict], now: dt.datetime, ask) -> None:
     try:
-        mode, ranked = rank(facts, now, ask)
+        c = _c()
+        mode, ranked = rank(facts, now, ask, c)
         with _lock:
-            _mem[fp] = {"at": time.monotonic(), "mode": mode, "ranked": ranked, "tried": time.monotonic()}
+            had = _mem.get(fp)
+            if mode != "model" and had and had["mode"] == "model":
+                had["tried"] = time.monotonic()  # a busy model never takes back the answer it gave
+            else:
+                _mem[fp] = {"at": time.monotonic(), "mode": mode, "ranked": ranked, "tried": time.monotonic()}
+        if mode == "model":
+            _keep(fp, ranked, c)
     finally:
         with _lock:
             _running.discard(fp)
@@ -767,19 +903,25 @@ def _background(fp: str, facts: list[dict], now: dt.datetime, ask) -> None:
 
 def current(now: dt.datetime, needs: list[dict] | None = None, *, model_up: bool = True, ask=None,
             wait: bool = False) -> dict:
-    """The card's data: {"mode", "items", "facts", "day_off"}. The model's ranking for these facts
-    when one is fresh; else the rules now, and (model_up, model enabled) one background ranking,
-    or with wait=True the model's answer before returning (the CLI)."""
+    """The card's data: {"mode", "items", "overdue", "facts", "day_off"}. The model's ranking for
+    these facts when there is one; else the rules now, and (model_up, model enabled) one
+    background ranking, or with wait=True the model's answer before returning (the CLI).
+    stable (Chuen, 25 Nov 2026: a different 3 on each reload): the model's answer stands, saved
+    in keep_file, until the facts change, and is not asked again meanwhile; without it, it is
+    asked again after suggest_refresh_minutes. A failed ask never replaces an answer."""
     c = _c()
     facts = gather(now, needs)
     _remember(facts)
     fp = fingerprint(facts, now)
     state = load_state(now)
     base = rules(facts, now, c)
+    kept = None if fp in _mem else _kept(fp, c)
     with _lock:
+        if kept and fp not in _mem:
+            _mem[fp] = kept
         hit = _mem.get(fp)
         fresh = bool(hit and hit["mode"] == "model"
-                     and time.monotonic() - hit["at"] < c["suggest_refresh_minutes"] * 60)
+                     and (c.get("stable") or time.monotonic() - hit["at"] < c["suggest_refresh_minutes"] * 60))
         retry = not hit or time.monotonic() - hit["tried"] >= (
             c["suggest_refresh_minutes"] if hit["mode"] == "model" else c["busy_retry_minutes"]) * 60
         start = (not fresh and retry and model_up and c["model"]["enabled"] and fp not in _running
@@ -795,7 +937,11 @@ def current(now: dt.datetime, needs: list[dict] | None = None, *, model_up: bool
         hit = _mem.get(fp)
     mode, ranked = (hit["mode"], hit["ranked"]) if hit and hit["mode"] == "model" else ("rules", base)
     items = pick(ranked, facts, now, state, c, fill=base)
-    return {"mode": mode, "items": items, "facts": facts, "day_off": day_off(now, c)}
+    gone = hidden(state, now)
+    late = sorted((f for f in facts if f.get("overdue") and f["id"] not in gone), key=lambda f: f["overdue"])
+    overdue = [{"id": f["id"], "title": f["title"], "source": f["label"], "link": link(f), "was": f["overdue"]}
+               for f in late[:int((c.get("overdue") or {}).get("max", len(late)))]]
+    return {"mode": mode, "items": items, "overdue": overdue, "facts": facts, "day_off": day_off(now, c)}
 
 
 def card(data: dict) -> str:
@@ -821,6 +967,16 @@ def card(data: dict) -> str:
         body = f'<ul class="do-next">{"".join(items)}</ul>'
     else:
         body = f'<div class="none">{_e(w["day_off"] if data["day_off"] else w["none"])}</div>'
+    o = c.get("overdue") or {}
+    late = []
+    for it in data.get("overdue") or []:
+        text = o["row"].format(title=it["title"], date=it["was"].strftime(c["why"]["date"]))
+        name = f'<a href="{_e(it["link"])}">{_e(text)}</a>' if it["link"] else _e(text)
+        late.append(f'<li data-id="{_e(it["id"])}"><span class="t">{name}</span>'
+                    f'<button type="button" data-suggest="done" data-id="{_e(it["id"])}" data-url="{url}">{_e(o["done"])}</button>'
+                    f'<span class="sg-said" role="status" data-sg-said="{_e(it["id"])}" data-busy="{_e(w["busy"])}"></span></li>')
+    if late:
+        body += f'<div class="sg-late"><span class="sg-late-h">{_e(o["heading"])}</span><ul>{"".join(late)}</ul></div>'
     given = "".join(f'<li><b>{_e(f["label"])}</b> {_e(_cut(f["text"], 160))}</li>' for f in data["facts"])
     facts = (f'<details class="why-these"><summary>{_e(w["why_toggle"])}</summary>'
              f'<ul>{given or "<li>" + _e(w["no_facts"]) + "</li>"}</ul></details>')
@@ -837,6 +993,9 @@ def show(data: dict) -> str:
         out.append(f'   {it["why"]}')
     if not data["items"]:
         out.append(w["day_off"] if data["day_off"] else w["none"])
+    o = c.get("overdue") or {}
+    for it in data.get("overdue") or []:
+        out.append(f'{o["heading"]} ' + o["row"].format(title=it["title"], date=it["was"].strftime(c["why"]["date"])))
     return "\n".join(out)
 
 

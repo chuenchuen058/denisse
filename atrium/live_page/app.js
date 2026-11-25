@@ -482,6 +482,16 @@ function classSpan(el, L) {
   for (const [cls, n] of Object.entries(L.spans || {})) if (el.classList.contains(cls)) s = Math.max(s, Number(n) || 1);
   return s;
 }
+function overflows(card) {  // whether anything in the card reaches past its inner edges
+  const r = card.getBoundingClientRect(), s = getComputedStyle(card);
+  const left = r.left + (parseFloat(s.borderLeftWidth) || 0), right = r.right - (parseFloat(s.borderRightWidth) || 0);
+  if (card.scrollWidth > card.clientWidth + 1) return true;
+  for (const el of card.querySelectorAll("*")) {
+    const b = el.getBoundingClientRect();
+    if (b.width && (b.right > right + 1 || b.left < left - 1)) return true;
+  }
+  return false;
+}
 let sizes = null, packing = false, packAsked = false;  // the ResizeObserver; pack running; one asked for
 function unpack(grid) {
   if (!grid.classList.contains("packed")) return;
@@ -525,7 +535,7 @@ function pack() {
     grid.classList.add("packed");
     ringCols(L);
     const base = Math.max(1, Number((L.columns || {})[widthName(L.columns)]) || 1);
-    const cards = [...grid.children].filter(shows), want = new Map(), counted = new Map();
+    const cards = [...grid.children].filter(shows), want = new Map(), counted = new Map(), narrowed = new Map();
     for (const el of cards) {
       const sec = el.dataset.section, c = (L.count || {})[sec], light = L.light;
       let s = classSpan(el, L);
@@ -533,7 +543,10 @@ function pack() {
         const n = [...el.querySelectorAll(c.items)].filter(shows).length, per = Number(c.per) || 1;
         s = Math.min(Math.max(n * per, Number(c.min) || 1), Number(c.max) || base);
         counted.set(el, {c, n, per});
-      } else if (light && !(light.except || []).includes(sec) && s > light.span && ownText(el, light.skip) <= light.chars) s = light.span;
+      } else if (light && !(light.except || []).includes(sec) && s > light.span && ownText(el, light.skip) <= light.chars) {
+        narrowed.set(el, s);  // its own span, for when the narrow one is too tight for it
+        s = light.span;
+      }
       want.set(el, Math.max(1, s));
     }
     const total = [...want.values()].reduce((a, b) => a + b, 0);
@@ -545,6 +558,11 @@ function pack() {
       put(el.style, "gridColumn", `span ${s}`);
       const inner = k && k.c.inner && el.querySelector(k.c.inner);
       if (inner) put(inner.style, "gridTemplateColumns", `repeat(${Math.max(1, Math.min(k.n, Math.floor(s / k.per)))}, minmax(0, 1fr))`);
+    }
+    // a card narrowed for having little text whose rows then run past its edge (fixed name and
+    // value columns, 25 Nov 2026) widens again, a column at a time, up to its own span
+    if (L.fit) for (const [el, own] of narrowed) {
+      for (let s = want.get(el); s < Math.min(own, cols) && overflows(el); s++) put(el.style, "gridColumn", `span ${s + 1}`);
     }
     // the rows once every width is in: a card's own height, and the gap under it
     const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
