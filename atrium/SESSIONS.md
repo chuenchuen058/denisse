@@ -204,3 +204,9 @@ One entry per Claude Code session working through atrium/ROADMAP.md, newest last
 - One small change: suggest used to keep `_` note keys from the defaults. They are dropped now, like everywhere else. Nothing reads them.
 - Tests: 8 new in test_atrium_config (all pass). test_tail, test_freshness and test_needs now point at conf. Whole atrium suite: 710 of 711 pass. The one failure is test_context, from another session's uncommitted context-pack work.
 - Chuen to check: restart the Atrium app (Restart hub). Nothing on the page should look different. config.json was not touched. `.claude-scratch-overlay-*` are scratch files you can delete.
+
+## 2026-11-25 - Retry KEATS note reconciliation after filing succeeds (commit 9729b10)
+- A pull now records the week-note links it still owes in the KEATS manifest (`pending_notes`), in the same write that saves `captured`. Before, a note that failed to write (or a pull that stopped before the notes) left files captured but never linked, and every later pull skipped them.
+- Every pull retries the owed links from the vault alone, with no download, even when KEATS cannot be reached (login, timeout). Each entry is cleared once its note has the link, or once its file is gone (moved away by hand: no link added, said in the log). Handwritten note text is kept. Links already in a note are not added twice. A `--week` pull retries that week only. A dry run writes nothing.
+- Config: `note.pending_key` and four new `output.log` lines in keats/config.json. Tests: 7 new in keats/test_pull.py (PendingNoteTests). KEATS suite 55/55 pass, atrium suite 697/697 pass.
+- Chuen to check: nothing to restart; the next scheduled KEATS pull uses it. A failed note now shows in the pull log as "its links are retried next pull".
