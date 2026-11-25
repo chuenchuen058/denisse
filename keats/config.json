@@ -57,7 +57,8 @@
     "settle_s": 20,
     "snapshot_retries": 20,
     "budget_s": 240,
-    "_budget": "23 Nov 2026: a pull hung for minutes. budget_s caps the whole pull; each request waits at most timeout_ms or what is left of the budget, whichever is less. Past it the pull stops with output.budget, files filed before it are kept and recorded, last_sync does not advance."
+    "_budget": "23 Nov 2026: a pull hung for minutes. budget_s caps the whole pull from its start: Chrome's launch, the sign-in check, every request, each download's start and finish and its cancelling (25 Nov 2026: before, save_as() waited for a started transfer with no limit, and Chrome's start and sign-in came before the budget). Each wait is at most timeout_ms (download_timeout_ms for one download, asking to last byte) or what is left of the budget, whichever is less. A transfer that stalls is cancelled (cancel_timeout_ms at most). Past it the pull stops with output.budget (output.download_stalled for one download's limit), files filed before it are kept and recorded, last_sync does not advance.",
+    "cancel_timeout_ms": 5000
   },
   "scan": {
     "main": [
@@ -198,7 +199,9 @@
     "files_heading": "## Files",
     "note_match": " Week {week}\\.md$",
     "_note_match": "A week folder's note: the configured paths.note name, else the one .md whose name matches this (week filled in). New files in a week that has a note are added as links under files_heading (or a new such section at the end); nothing in the note is replaced.",
-    "offset_callout": "> [!note]\n> KEATS calls this Week {keats}; the vault numbers it Week {week} (weeks.offsets).\n"
+    "offset_callout": "> [!note]\n> KEATS calls this Week {keats}; the vault numbers it Week {week} (weeks.offsets).\n",
+    "pending_key": "pending_notes",
+    "_pending_key": "Manifest key (25 Nov 2026): files filed and captured whose week-note link is not written yet, saved in the same write as captured. Every pull (even one that cannot reach KEATS) retries them without a download and removes each once its note has the link, or its file is no longer there. A week-only pull retries that week's only."
   },
   "output": {
     "login_required": "KEATS session needs sign-in: run `python -m keats login`",
@@ -215,6 +218,8 @@
     "error": "KEATS: {error}",
     "missing_playwright": "Install the Python dependency: python -m pip install playwright (no browser download needed).",
     "budget": "KEATS: stopped after {seconds:.0f}s (time budget {budget}s); later files were not filed",
+    "download_stalled": "KEATS: download did not finish within {seconds:g}s and was cancelled: {url}",
+    "download_unbounded": "KEATS: this Playwright cannot put a time limit on a download, so none was waited on; update keats/browser.py save_within for it",
     "not_magic": "Not a {suffix} file (starts with {start!r}): {original}; not filed",
     "contract": "vault contract: {errors} errors",
     "contract_failed": "vault contract could not run: {why}",
@@ -227,6 +232,10 @@
       "planned": "would file {path}",
       "note_new": "wrote {path}",
       "note_added": "added {n} links to {path}",
+      "note_retry": "retrying week-note links for {n} files filed by an earlier pull",
+      "note_pending": "{module} Week {week}: note not written ({error}); its links are retried next pull",
+      "note_gone": "{path} is no longer there; no link added",
+      "note_skipped": "{path} is not in its week folder; its pending link is left for you",
       "done": "done: {count} new files{dry}; {seconds:.1f}s",
       "failed": "failed: {error}",
       "contract": "{text}"
