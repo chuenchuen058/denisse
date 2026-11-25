@@ -472,6 +472,48 @@ class WeeklyDigestTest(unittest.TestCase):
         self.assertNotIn("bad", self.state()["done"])  # tried again next hour
         self.assertIn("p1", self.state()["done"])
 
+    def test_a_git_failure_is_not_an_idle_week_and_the_week_is_retried(self):
+        # git really fails (exit code, through _wgit), not an injected exception; with no loop
+        # and no Orchestra tasks the roadmap and commits are the week's only sources
+        del self.cfg["live"]["board"]["roadmaps"]["projects"][0]["loop"]
+        self.cfg["digest"]["weekly"]["projects"] = {}
+        g = self.cfg["digest"]["weekly"]["git"]
+        good = list(g["argv"])
+        g["argv"] = [*good, "--no-such-option"]
+        for write_idle in (False, True):  # not idle, so not written as idle either
+            self.cfg["digest"]["weekly"]["write_idle"] = write_idle
+            self.write_cfg()
+            out = self.weekly()
+            self.assertIn("not known to be idle", out)
+            self.assertNotIn("idle week", out)
+            self.assertFalse(self.note().exists())
+            sp = self.v / self.cfg["digest"]["weekly"]["state_file"]
+            self.assertFalse(sp.exists() and "p1" in self.state()["done"])
+        self.cfg["digest"]["weekly"]["write_idle"] = False
+        g["argv"] = good
+        self.write_cfg()
+        later = self.now + dt.timedelta(hours=1)
+        out = self.weekly(now=later)  # git back: the week is found active and written
+        self.assertIn("weekly digest for Proj (week of 16 Nov 2026): saved", out)
+        text = self.note().read_text(encoding="utf-8")
+        self.assertEqual(self.section(text, "Completed"),
+                         [f"- Alpha item · work `abc1234`, ticked in `{self.v2}`"])
+        self.assertEqual(self.section(text, "Commits")[0], "- 2 commit(s)")
+        self.assertNotIn("Not known", text)
+        self.assertEqual(self.state()["done"]["p1"], {"2026-11-16": "written"})
+
+    def test_an_unretried_history_reason_still_counts_as_idle(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        w(other, "ROADMAP.md", ROADMAP_V1)  # never committed: known, not a failure
+        self.cfg["live"]["board"]["roadmaps"]["projects"].append(
+            {"key": "o", "name": "Other", "roadmap": str(other / "ROADMAP.md"), "repo": str(other)})
+        self.write_cfg()
+        out = self.weekly()
+        self.assertIn("weekly digest for Other (week of 16 Nov 2026): idle week, nothing written", out)
+        self.assertEqual(self.state()["done"]["o"], {"2026-11-16": "idle"})
+
     def test_off_and_an_older_config_without_the_block(self):
         self.cfg["digest"]["weekly"]["on"] = False
         self.write_cfg()

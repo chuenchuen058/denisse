@@ -375,9 +375,9 @@ def _cut(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n - len(ell)] + ell
 
 
-def _roadmap_parts(p: dict, start, end, c: dict, w: dict) -> tuple[dict, bool]:
-    """{section: lines} for completed / added / dropped / blockers / next, and whether the
-    roadmap changed in the week."""
+def _roadmap_parts(p: dict, start, end, c: dict, w: dict) -> tuple[dict, bool, str]:
+    """{section: lines} for completed / added / dropped / blockers / next, whether the
+    roadmap changed in the week, and why its history is not known ("" = it is)."""
     from . import board
     hist = _history(p, start, end, c)
     n, ref = c["title_chars"], re.compile(c["commit_ref"])
@@ -419,7 +419,7 @@ def _roadmap_parts(p: dict, start, end, c: dict, w: dict) -> tuple[dict, bool]:
     lines["blockers"] = [item(it, []) for it in end_items if it["status"] == c["blocked_status"]]
     nxt = next((it for it in end_items if it["status"] == c["todo_status"]), None)
     lines["next"] = [item(nxt, [])] if nxt else [w["next_none"] if end_items else w["no_items"]]
-    return lines, changed
+    return lines, changed, hist["why"]
 
 
 def _commit_lines(p: dict, start, end, c: dict, w: dict) -> list[str] | None:
@@ -517,18 +517,22 @@ def _link(name: str, path: Path, w: dict) -> str:
         return w["code"].format(name=name)
 
 
-def project_week(p: dict, start: dt.datetime, repo: Path, vault: Path) -> tuple[str, bool]:
-    """(markdown body, active) of one project's week [start, start + 7 days). p: a
-    live.board.roadmaps project, with digest.weekly.projects[its key] laid over it."""
+def project_week(p: dict, start: dt.datetime, repo: Path, vault: Path) -> tuple[str, bool, bool]:
+    """(markdown body, active, unavailable) of one project's week [start, start + 7 days). p: a
+    live.board.roadmaps project, with digest.weekly.projects[its key] laid over it. unavailable:
+    a source that may come back (git failing on the roadmap history, retry_history, or on the
+    commits) was not read, so a week that looks idle is not known to be idle."""
     from . import board
     c = _wc()
     w = c["words"]
     end = start + dt.timedelta(days=7)
     p = {**p, **(c["projects"].get(p.get("key")) or {})}
-    parts, changed = _roadmap_parts(p, start, end, c, w)
+    parts, changed, why = _roadmap_parts(p, start, end, c, w)
+    unavailable = why in c["retry_history"]
     commits = _commit_lines(p, start, end, c, w)
     if commits is None:
         parts["unknown"].append(w["commits_failed"])
+        unavailable = True
     parts["commits"] = commits or []
     parts["loop"], ran = _loop_lines(p, start, end, c, w)
     parts["orchestra"] = _orchestra_lines(p, start, end, c, repo, vault)
@@ -556,7 +560,7 @@ def project_week(p: dict, start: dt.datetime, repo: Path, vault: Path) -> tuple[
         if len(lines) > len(shown):
             shown.append(_c()["more"].format(n=len(lines) - len(shown)))
         blocks.append(w["section_heading"].format(title=w["titles"][name]) + "\n\n" + "\n".join(shown))
-    return "\n\n".join(blocks), active
+    return "\n\n".join(blocks), active, unavailable
 
 
 def _wstate_path(vault: Path) -> Path:
@@ -643,7 +647,7 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
                 if not week and wid in state["done"].get(key, {}):
                     continue
                 try:
-                    body, active = project_week(p, start, repo, vault)
+                    body, active, unavailable = project_week(p, start, repo, vault)
                 except Exception as exc:  # noqa: BLE001 -- one project's failure is its own line; the next hour tries again
                     msgs.append(w["failed"].format(why=f"{type(exc).__name__}: {exc}", **said))
                     continue
@@ -653,6 +657,9 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
                 if _in_note(vault, now, w["marker"].format(key=key, week=wid)):
                     msgs.append(w["already"].format(**said))
                     what = "written"
+                elif not active and unavailable:  # not known to be idle: nothing recorded, the next hour tries again
+                    msgs.append(w["unavailable"].format(**said))
+                    continue
                 elif not active and not c["write_idle"]:
                     msgs.append(w["idle_skip"].format(**said))
                     what = "idle"
