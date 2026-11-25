@@ -265,8 +265,8 @@ function stamp() {
 }
 
 // -- the hub's own code changed on disk since this server started (atrium/backend.py) ----------
-// A line under the header says so, with a button that restarts it. While it shows, this tab keeps the page
-// files it runs (see take): new app.js against the old server's /data is what went wrong.
+// A line under the header says so, with a button that restarts it. The server keeps serving the page
+// files it started with (see take): new app.js against the old server's /data is what went wrong.
 let loaded = null, restarting = false, hubSaid = "";  // the page files this tab runs; a Restart pressed
 function outdated() {
   const el = $("backend"), f = D && D.fresh, c = f && f.code, r = D && D.backend;
@@ -668,9 +668,10 @@ function live(on) {
 }
 
 // A full copy of the data. Another server run (it restarted) counts as new even when its version
-// number happens to match; page files other than the ones this tab runs mean it reloads itself,
-// but not while the server's own code is stale: its /data is the old version's, and so is this
-// tab's app.js, which is the pair that works (atrium/backend.py). The restarted hub reloads it.
+// number happens to match; page files other than the ones this tab runs mean it reloads itself.
+// f.page is the generation the server serves, read when it started (atrium/live.py Assets), so it
+// changes only with another run and always matches that run's Python: a stale hub keeps serving
+// this tab's app.js, and the restarted one's is the pair its /data needs (review 3, 25 Nov 2026).
 // Late answers (23 Nov 2026 review: a /data asked before an update but answered after it put the
 // older board back, old task states and buttons with it). Every answer has a number in the order
 // this tab met it: a /data its ask's (asked before an update arrives = smaller), a stream update
@@ -697,8 +698,7 @@ function take(d, n) {
   }
   lastAsk = Math.max(lastAsk, n);
   if (f && loaded === null) loaded = f.page;
-  const stale = !!(f && f.code && f.code.stale);
-  if (f && !ONCE && f.reload_on_new_page && f.page !== loaded && !stale) return location.reload();
+  if (f && !ONCE && f.reload_on_new_page && f.page !== loaded) return location.reload();
   if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
   else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }

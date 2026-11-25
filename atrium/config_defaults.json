@@ -324,7 +324,15 @@
         "draining": "The hub is restarting; this was not done. Try again once the page reconnects."
       }
     },
-    "_look": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
+    "_assets": "The page files one server run serves (atrium/live.py Assets; Codex review 3, 25 Nov 2026: a stale server read freshly changed app.js from disk, so a fresh tab, or an open one reloading, ran new page code against old Python). Read once when the server starts and served from memory for the whole run, so the page and /data are always one version; page files changed on disk since are named in the restart notice like changed Python. read_tries = how many times the start re-reads when a file changes while being read; when none gives one consistent set, every page path answers unavailable_status with words.restart_only. config.json \"live\" -> \"assets\" over this (words key by key).",
+    "assets": {
+      "read_tries": 3,
+      "unavailable_status": 503,
+      "words": {
+        "restart_only": "The Atrium hub could not read its page files when it started (they were changing). Restart the hub to load them."
+      }
+    },
+    "_look":"atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
     "look": {
       "vars": {
         "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",

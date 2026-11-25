@@ -455,6 +455,14 @@
       }
     },
     "page_dir": "live_page",
+    "_assets": "The page files one server run serves: read once at start, served from memory all run, so a stale hub never hands out newer app.js than its Python (atrium/live.py Assets; see config_defaults.json _assets).",
+    "assets": {
+      "read_tries": 3,
+      "unavailable_status": 503,
+      "words": {
+        "restart_only": "The Atrium hub could not read its page files when it started (they were changing). Restart the hub to load them."
+      }
+    },
     "_markets_file": "The Markets card's data, in snapshot paths.hub under the served .review (markets/ writes it).",
     "markets_file": "markets.json",
     "tables": [
