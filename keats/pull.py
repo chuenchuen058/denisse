@@ -328,6 +328,86 @@ def add_links(note, entries, config):
     return len(new)
 
 
+def pending_entries(manifest, config):
+    """The manifest's files still owed a week-note link (note.pending_key), well-formed ones only:
+    {"path": vault-relative file, "module": module folder, "week": vault week, "keats_week": n}."""
+    value = manifest.get(config["note"]["pending_key"])
+    if not isinstance(value, list):
+        return []
+    return [e for e in value if isinstance(e, dict) and isinstance(e.get("path"), str)
+            and isinstance(e.get("module"), str) and type(e.get("week")) is int
+            and (e.get("keats_week") is None or type(e.get("keats_week")) is int)]
+
+
+def set_pending(manifest, add, settled, config):
+    """The manifest's pending list with add appended (once per path) and settled paths removed;
+    entries this run does not understand are kept as they are. An empty list drops the key."""
+    key = config["note"]["pending_key"]
+    old = manifest.get(key)
+    rows = list(old) if isinstance(old, list) else []
+    have = {e.get("path") for e in rows if isinstance(e, dict)}
+    rows += [e for e in add if e["path"] not in have]
+    rows = [e for e in rows if not (isinstance(e, dict) and e.get("path") in settled)]
+    if rows:
+        manifest[key] = rows
+    else:
+        manifest.pop(key, None)
+
+
+def reconcile(vault, manifest_path, entries, now, config, log, touched):
+    """Give each entry's file its link in its week's note (added to an existing note, or a new note).
+    Returns (settled paths, notes written, first failure). Settled: linked, or the file is no longer
+    there (nothing to link). A note that fails leaves its entries pending for the next pull; the
+    others are still written. Links already in a note are not added twice (add_links)."""
+    groups = {}
+    for e in entries:
+        groups.setdefault((e["module"], e["week"]), []).append(e)
+    settled, wrote, failure = set(), 0, None
+    base = manifest_path.parent.relative_to(vault)
+    for (module_folder, number), group in groups.items():
+        try:
+            folder = conf.inside(vault, base / module_folder, config)
+            week_dir = conf.inside(vault, folder.relative_to(vault) /
+                                   config["paths"]["week"].format(week=number), config)
+            files, gone = [], []
+            for e in group:
+                path = conf.inside(vault, e["path"], config)
+                if path.parent != week_dir:  # not where a pull files it: left for a person
+                    log.line("note_skipped", path=e["path"])
+                elif path.is_file():
+                    files.append((e["path"], path))
+                else:
+                    gone.append(e["path"])
+            for rel in gone:
+                settled.add(rel)
+                log.line("note_gone", path=rel)
+            if not files:
+                continue
+            module = title(module_folder, config)
+            keats_number = next((e["keats_week"] for e in group if e.get("keats_week") is not None), None)
+            links = [(p.relative_to(vault).as_posix(), config["note"]["link"].format(
+                path=p.relative_to(vault).as_posix(), label=p.stem)) for _, p in files]
+            note, exists = find_note(week_dir, module, number, config)
+            conf.inside(vault, note.relative_to(vault), config)
+            if exists:
+                n = add_links(note, links, config)
+                if n:
+                    touched.append(note)
+                    wrote += 1
+                    log.line("note_added", n=n, path=note.relative_to(vault).as_posix())
+            else:
+                new_note(note, folder, module, number, keats_number,
+                         [link for _, link in links], now, config)
+                touched.append(note)
+                wrote += 1
+                log.line("note_new", path=note.relative_to(vault).as_posix())
+            settled.update(rel for rel, _ in files)
+        except Exception as exc:  # one note's trouble: said, kept pending, the others still written
+            failure = failure or exc
+            log.line("note_pending", module=module_folder, week=number, error=exc)
+    return settled, wrote, failure
+
+
 def contract(vault, config):
     """scripts/vault_contract.py on this vault: {"errors": n or None, "text": for the log}."""
     c = config.get("contract") or {}
@@ -360,7 +440,7 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
     vault, profile = Path(vault).resolve(), conf.profile(config)
     manifest_path = conf.inside(vault, config["paths"]["manifest"], config)
     o = config["output"]
-    added, planned, touched, reserved, weeks = [], [], [], set(), {}
+    added, planned, touched, reserved, owed, earlier = [], [], [], set(), [], []
     failure, checked = None, None
     with exclusive(profile, config):
         log = RunLog(profile, config)
@@ -376,6 +456,10 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
                         or not all(isinstance(n, str) for n in manifest["captured"])):
                     raise ValueError("Manifest needs courses mapping and captured filename list")
                 captured = set(manifest["captured"])
+                # Links an earlier pull filed the file for but could not write: retried below
+                # even when KEATS cannot be reached (no download needed). week: that week's only.
+                earlier = [e for e in pending_entries(manifest, config)
+                           if week is None or e["week"] == week]
                 cache = load_cache(profile, config)
                 try:
                     with browser_factory(config, unattended=unattended, say=say) as raw:
@@ -414,8 +498,9 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
                                             raise
                                 touched.append(target)
                                 added.append(resource.original)
-                                weeks.setdefault(week_dir, (folder, resource.module, resource.week,
-                                                            resource.keats_week, []))[4].append(target)
+                                owed.append({"path": target.relative_to(vault).as_posix(),
+                                             "module": resource.module, "week": resource.week,
+                                             "keats_week": resource.keats_week})
                                 log.line("file", path=target.relative_to(vault).as_posix())
                             captured.add(resource.original)
                 finally:
@@ -430,30 +515,29 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
                         # note that cannot be written never leaves filed files uncaptured.
                         latest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
                         latest["captured"] = list(dict.fromkeys([*latest["captured"], *added]))
+                        # The new files' links are owed in the same write that captures them: a
+                        # note that then fails (or a crash) is retried by the next pull.
+                        set_pending(latest, owed, set(), config)
                         if failure is None and week is None:
                             latest["last_sync"] = now.date().isoformat()
                         atomic_json(manifest_path, latest)
                         touched.append(manifest_path)
-                    for week_dir, (folder, module_folder, number, keats_number, files) in weeks.items():
-                        module = title(module_folder, config)
-                        entries = [(p.relative_to(vault).as_posix(), config["note"]["link"].format(
-                            path=p.relative_to(vault).as_posix(), label=p.stem)) for p in files]
-                        note, exists = find_note(week_dir, module, number, config)
-                        conf.inside(vault, note.relative_to(vault), config)
-                        try:
-                            if exists:
-                                n = add_links(note, entries, config)
-                                if n:
-                                    touched.append(note)
-                                    log.line("note_added", n=n, path=note.relative_to(vault).as_posix())
-                            else:
-                                new_note(note, folder, module, number, keats_number,
-                                         [link for _, link in entries], now, config)
-                                touched.append(note)
-                                log.line("note_new", path=note.relative_to(vault).as_posix())
-                        except Exception as exc:  # one note's trouble: said, the others still written
+                    if earlier:
+                        log.line("note_retry", n=len(earlier))
+                    have = {e["path"] for e in earlier}
+                    settled, wrote, trouble = reconcile(
+                        vault, manifest_path, [*earlier, *(e for e in owed if e["path"] not in have)],
+                        now, config, log, touched)
+                    failure = failure or trouble
+                    if settled:
+                        try:  # not cleared: the next pull finds the links there and adds none
+                            latest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+                            set_pending(latest, [], settled, config)
+                            atomic_json(manifest_path, latest)
+                            touched.append(manifest_path)
+                        except Exception as exc:
                             failure = failure or exc
-                    if added:
+                    if added or wrote:
                         checked = checker(vault, config)
                         if checked:
                             log.line("contract", text=checked["text"])

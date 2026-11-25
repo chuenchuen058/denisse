@@ -493,6 +493,140 @@ class OneCommandTests(unittest.TestCase):
         self.assertEqual((run.call_args.kwargs["dry"], run.call_args.kwargs["week"]), (True, 9))
 
 
+class PendingNoteTests(unittest.TestCase):
+    """Codex review 3 (25 Nov 2026): captured names were saved before the week notes, so a note
+    that failed was never retried (its files were already captured). Now the owed links are saved
+    with captured and every later pull retries them without downloading again."""
+    setUp, save_manifest, run_pull = PullTests.setUp, PullTests.save_manifest, PullTests.run_pull
+    week = OneCommandTests.week
+    log_text = OneCommandTests.log_text
+
+    def saved(self):
+        return json.loads(self.manifest.read_text(encoding="utf-8"))
+
+    def pending(self):
+        return {e["path"].rsplit("/", 1)[1] for e in self.saved().get("pending_notes", [])}
+
+    def fail_week(self, *weeks):
+        """new_note raising for those vault weeks only (the others still write)."""
+        real = pull.new_note
+
+        def flaky(note, module_dir, module, number, *args):
+            if number in weeks:
+                raise OSError("synthetic note failure")
+            return real(note, module_dir, module, number, *args)
+        return patch("keats.pull.new_note", flaky)
+
+    def test_failed_note_is_retried_next_pull_without_another_download(self):
+        with self.fail_week(1), self.assertRaisesRegex(OSError, "synthetic note failure"):
+            self.run_pull()
+        self.assertEqual(len(self.browser.downloaded), 5)
+        self.assertFalse((self.week(1) / "Example Module Week 1.md").exists())
+        self.assertTrue((self.week(2) / "Example Module Week 2.md").is_file())  # the other week written
+        self.assertIn("lecture source.pdf", self.saved()["captured"])
+        self.assertEqual(self.pending(), {"Lecture - Notes.pdf", "Tutorial - Questions.docx",
+                                          "Tutorial - Solutions (official).pdf", "solver.m"})
+        self.assertIn("its links are retried next pull", self.log_text())
+        self.assertEqual(self.run_pull()["count"], 0)
+        self.assertEqual(len(self.browser.downloaded), 5)  # nothing fetched again
+        text = (self.week(1) / "Example Module Week 1.md").read_text(encoding="utf-8")
+        for name in ["Lecture - Notes.pdf", "Tutorial - Questions.docx", "solver.m"]:
+            self.assertEqual(text.count(f"Week 1/{name}|"), 1)
+        self.assertNotIn("pending_notes", self.saved())
+        self.assertEqual(self.saved()["unknown"], "keep")
+        self.assertIn("retrying week-note links for 4 files", self.log_text())
+        touched = self.recorder.call_args.args[7]
+        self.assertIn(self.week(1) / "Example Module Week 1.md", touched)
+
+    def test_retry_adds_to_a_handwritten_note_and_keeps_its_text(self):
+        self.week(1).mkdir(parents=True)
+        note = self.week(1) / "Example Module Week 1.md"
+        note.write_text("# Mine\n\nMy write-up.\n", encoding="utf-8")
+        with patch("keats.pull.add_links", side_effect=RuntimeError("Week note changed")), \
+                self.assertRaisesRegex(RuntimeError, "Week note changed"):
+            self.run_pull()
+        self.assertEqual(note.read_text(encoding="utf-8"), "# Mine\n\nMy write-up.\n")
+        self.assertEqual(len(self.pending()), 4)
+        self.run_pull()
+        text = note.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# Mine\n\nMy write-up.\n"))
+        self.assertIn("Week 1/Lecture - Notes.pdf|", text)
+        self.assertEqual(self.pending(), set())
+        self.assertEqual((self.week(1) / "Lecture - Notes.pdf").read_bytes(), self.browser.body)
+
+    def test_retry_runs_when_keats_cannot_be_reached(self):
+        with self.fail_week(1), self.assertRaises(OSError):
+            self.run_pull()
+        self.browser.pages["/course/view.php?id=101"] = '<input type="password">'
+        with self.assertRaises(LoginRequired):
+            self.run_pull()
+        self.assertIn("Week 1/solver.m|", (self.week(1) / "Example Module Week 1.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.pending(), set())
+        self.assertEqual(self.saved()["last_sync"], dt.date.today().isoformat())  # from the first pull
+
+    def test_a_crash_after_capture_leaves_the_links_owed(self):
+        # the process stopping between the capture write and the notes (nothing after it runs)
+        with patch("keats.pull.reconcile", side_effect=RuntimeError("synthetic crash")), \
+                self.assertRaisesRegex(RuntimeError, "synthetic crash"):
+            self.run_pull()
+        self.recorder.assert_not_called()
+        self.assertFalse((self.week(1) / "Example Module Week 1.md").exists())
+        self.assertEqual(len(self.pending()), 5)  # saved with captured, before any note
+        self.assertEqual(self.run_pull()["count"], 0)
+        self.assertEqual(len(self.browser.downloaded), 5)
+        self.assertTrue((self.week(1) / "Example Module Week 1.md").is_file())
+        self.assertIn("Week 2/Lecture - Slides.pptx|",
+                      (self.week(2) / "Example Module Week 2.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.pending(), set())
+
+    def test_lost_clear_write_adds_no_link_twice(self):
+        real = pull.atomic_json
+        writes = []
+
+        def second_fails(path, data):
+            writes.append(path)
+            if path == self.manifest and len([p for p in writes if p == self.manifest]) == 2:
+                raise OSError("synthetic manifest failure")
+            return real(path, data)
+        with patch("keats.pull.atomic_json", second_fails), self.assertRaisesRegex(OSError, "manifest failure"):
+            self.run_pull()
+        self.recorder.assert_called_once()  # the filed files are still recorded
+        self.assertEqual(len(self.pending()), 5)
+        note = self.week(1) / "Example Module Week 1.md"
+        before = note.read_text(encoding="utf-8")
+        self.run_pull()
+        self.assertEqual(note.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.pending(), set())
+
+    def test_moved_file_and_week_option_and_odd_entries(self):
+        with self.fail_week(1, 2), self.assertRaises(OSError):
+            self.run_pull()
+        (self.week(1) / "solver.m").unlink()  # moved away by hand
+        self.run_pull(week=2)
+        self.assertIn("Week 2/Lecture - Slides.pptx|",
+                      (self.week(2) / "Example Module Week 2.md").read_text(encoding="utf-8"))
+        self.assertEqual(len(self.pending()), 4)  # week 1 untouched by a week 2 pull
+        data = self.saved()
+        data["pending_notes"].append({"path": "elsewhere/x.pdf", "module": self.module, "week": 1})
+        data["pending_notes"].append("not an entry")
+        self.manifest.write_text(json.dumps(data), encoding="utf-8")
+        self.run_pull()
+        text = (self.week(1) / "Example Module Week 1.md").read_text(encoding="utf-8")
+        self.assertNotIn("solver.m", text)
+        self.assertIn("Week 1/Lecture - Notes.pdf|", text)
+        self.assertIn("solver.m is no longer there", self.log_text())
+        self.assertIn("elsewhere/x.pdf is not in its week folder", self.log_text())
+        self.assertEqual(self.saved()["pending_notes"], [
+            {"path": "elsewhere/x.pdf", "module": self.module, "week": 1}, "not an entry"])
+
+    def test_dry_run_leaves_pending_alone(self):
+        with self.fail_week(1), self.assertRaises(OSError):
+            self.run_pull()
+        before = tree(self.vault)
+        self.run_pull(dry=True)
+        self.assertEqual(tree(self.vault), before)
+
+
 def benchmark():
     test = PullTests()
     test.setUp()
