@@ -348,8 +348,19 @@ function readKept() {
 // study task picked, its deadline, what failed); every fold shut; nothing moves. Off again: the page
 // as it was. It sends nothing to the server: no loop, KEATS, game mode or task runner request.
 let focusOn = false, hand;  // on now; the reader's own choice {on, until, to_h, day}, null = the slots decide
-let reopen = [];  // the folds that were open when focus came on: opened again when it ends
+// The folds that were open when focus came on, opened again when it ends: kept by who they are, not
+// as elements, because a live update replaces a card's HTML (and every fold in it) while focus is on.
+let reopen = new Set();
 const FC = () => (D && D.board.focus) || {};
+// Who a fold is across a redraw: its card's key, what it is (its data-fold, its data-src, else its
+// class) and which of that kind it is in the card.
+function foldId(d) {
+  const sel = FC().folds, scope = d.closest("[data-key]") || document;
+  const kind = x => x.dataset.fold !== undefined ? "fold:" + x.dataset.fold
+                  : x.dataset.src !== undefined ? "src:" + x.dataset.src : "class:" + x.className;
+  const k = kind(d), same = sel ? [...scope.querySelectorAll(sel)].filter(x => kind(x) === k) : [d];
+  return [scope.dataset ? scope.dataset.key : "", k, same.indexOf(d)].join("|");
+}
 function hhmm(h, w) {
   if (h >= 24) return w.midnight;
   const m = Math.round(h * 60);
@@ -418,8 +429,8 @@ function setFocus(on) {
   if (!on) {
     if (was) {  // the page as it was: card order and folds (fit), source lines, what was open
       guard(fit); guard(sources);
-      for (const d of reopen) if (d.isConnected) d.open = true;
-      reopen = [];
+      if (f.folds && reopen.size) for (const d of document.querySelectorAll(f.folds)) if (reopen.has(foldId(d))) d.open = true;
+      reopen = new Set();
     }
     return;
   }
@@ -444,7 +455,7 @@ function setFocus(on) {
     if (c) for (const r of c.querySelectorAll(sel)) if (!(f.keep && r.matches(f.keep))) r.setAttribute("data-focus-off", "");
   }
   if (f.folds) for (const d of document.querySelectorAll(f.folds)) {
-    if (!was && d.open) reopen.push(d);
+    if (!was && d.open) reopen.add(foldId(d));
     d.open = false;
   }
 }
