@@ -45,7 +45,7 @@ def build() -> str:
     out = [f"## STATE NOW", f"_generated {now.isoformat(sep=' ', timespec='minutes')} by orchestra/state_now.py — do not edit by hand_", ""]
 
     try:
-        line = R.campaign.campaign_line(R.REVIEW)
+        line = R.campaign.campaign_line(R.REVIEW, rules=R.C.get("standing_campaigns") if R.aftercare_on() else None)
     except Exception as e:  # a bad campaign file must not take STATE NOW down with it
         line = f"**Sprint:** (campaign line failed: {e})"
     if line:

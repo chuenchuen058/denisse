@@ -445,6 +445,157 @@ class RunnerCampaignTest(unittest.TestCase):
         self.assertIn("paused by Chuen", text)
 
 
+NIGHTLY = {"name": "nightly", "days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "from": "20:00",
+           "until": "09:00", "timezone": "Europe/London",
+           "overrides": {"daily_spend_cap_usd": 60, "lane_slots": {"claude": 2}}}
+SCFG = {**CFG, "standing_campaigns": [NIGHTLY]}
+NIGHT = dt.datetime(2026, 11, 15, 22, 0, tzinfo=UTC)   # Sun 22:00 GMT
+NOON = dt.datetime(2026, 11, 16, 12, 0, tzinfo=UTC)    # Mon 12:00 GMT
+IN_FORCE = {**SCFG, "daily_spend_cap_usd": 60.0, "lane_slots": {"claude": 2, "codex": 1}}
+
+
+class StandingRuleTest(unittest.TestCase):
+    """config.json standing_campaigns: the nightly allowance without a hand-written campaign.json."""
+
+    def setUp(self):
+        self.review = Path(tempfile.mkdtemp())
+        self.logged = []
+
+    def tearDown(self):
+        shutil.rmtree(self.review, ignore_errors=True)
+
+    def eff(self, now, cfg=SCFG):
+        return campaign.apply(cfg, self.review, now, self.logged.append)
+
+    def test_shipped_default_is_the_nightly_allowance(self):
+        for name in ("config.json", "config_defaults.json"):
+            rules = json.loads((HERE / name).read_text(encoding="utf-8"))["standing_campaigns"]
+            self.assertEqual(rules, [NIGHTLY], name)
+            self.assertEqual(campaign.validate_standing(rules[0]), [])
+            self.assertLessEqual(set(rules[0]["overrides"]), campaign.OVERRIDE_KEYS)
+
+    def test_inside_the_window_the_overrides_are_in_force(self):
+        self.assertEqual(self.eff(NIGHT), IN_FORCE)
+        self.assertEqual(self.eff(dt.datetime(2026, 11, 15, 20, 0, tzinfo=UTC)), IN_FORCE)  # from is inclusive
+        self.assertEqual(self.eff(dt.datetime(2026, 11, 16, 8, 59, 59, tzinfo=UTC)), IN_FORCE)  # past midnight
+        self.assertEqual(self.logged, [])
+
+    def test_outside_the_window_config_values_apply(self):
+        for t in (NOON, dt.datetime(2026, 11, 16, 9, 0, tzinfo=UTC), dt.datetime(2026, 11, 15, 19, 59, 59, tzinfo=UTC)):
+            self.assertEqual(self.eff(t), SCFG, t)
+        self.assertEqual(campaign.apply(SCFG, self.review, NIGHT, standing=False), SCFG)  # a test's temp repo
+
+    def test_days_are_the_day_a_window_starts(self):
+        fri = {**NIGHTLY, "days": ["Fri"]}
+        cfg = {**CFG, "standing_campaigns": [fri]}
+        self.assertEqual(self.eff(dt.datetime(2026, 11, 13, 21, 0, tzinfo=UTC), cfg)["daily_spend_cap_usd"], 60.0)
+        self.assertEqual(self.eff(dt.datetime(2026, 11, 14, 1, 0, tzinfo=UTC), cfg)["daily_spend_cap_usd"], 60.0)  # Sat early
+        self.assertEqual(self.eff(dt.datetime(2026, 11, 14, 21, 0, tzinfo=UTC), cfg), cfg)  # Sat evening
+        day = {**NIGHTLY, "from": "09:00", "until": "17:00"}  # a same-day window
+        cfg = {**CFG, "standing_campaigns": [day]}
+        self.assertEqual(self.eff(NOON, cfg)["daily_spend_cap_usd"], 60.0)
+        self.assertEqual(self.eff(NIGHT, cfg), cfg)
+
+    def test_an_explicit_campaign_wins(self):
+        (self.review / "campaign.json").write_text(json.dumps(sprint(
+            started_at="2026-11-15T18:00:00Z", stop_at="2026-11-16T06:00:00Z")))
+        e = self.eff(NIGHT)
+        self.assertEqual(e["daily_spend_cap_usd"], 400.0)
+        self.assertEqual(e["lane_slots"], {"claude": 3, "codex": 1})
+        self.assertEqual(campaign.in_force([NIGHTLY], self.review, NIGHT)[0], "campaign")
+        # once that campaign's stop_at has passed, the standing rule is what's left of the night
+        self.assertEqual(self.eff(dt.datetime(2026, 11, 16, 7, 0, tzinfo=UTC)), IN_FORCE)
+        # a disabled campaign is not in force either
+        (self.review / "campaign.json").write_text(json.dumps(sprint(
+            enabled=False, started_at="2026-11-15T18:00:00Z", stop_at="2026-11-16T06:00:00Z")))
+        self.assertEqual(self.eff(NIGHT), IN_FORCE)
+
+    def test_pause_wins(self):
+        campaign.pause(self.review, NIGHT)
+        self.assertEqual(campaign.dispatch_block(self.review), "paused by Chuen")
+        campaign.disable_schedule(self.review, NIGHT)
+        self.assertEqual(campaign.dispatch_block(self.review), "scheduled dispatch disabled by Chuen")
+        campaign.resume(self.review, NIGHT)
+        self.assertIsNone(campaign.dispatch_block(self.review))
+        self.assertEqual(self.eff(NIGHT), IN_FORCE)  # resume inside the window: the rule is still on
+
+    def test_stop_ends_this_window_only(self):
+        msg = campaign.stop(self.review, NIGHT, rules=[NIGHTLY])
+        self.assertIn("nightly", msg)
+        self.assertEqual(campaign.dispatch_block(self.review), "campaign ended")
+        self.assertEqual(self.eff(NIGHT), SCFG)
+        ok, _ = campaign.resume(self.review, NIGHT + dt.timedelta(minutes=5))
+        self.assertTrue(ok)
+        self.assertEqual(self.eff(NIGHT + dt.timedelta(hours=1)), SCFG)  # stays off tonight
+        self.assertIn("stopped by Chuen", campaign.in_force([NIGHTLY], self.review, NIGHT)[2])
+        self.assertEqual(self.eff(NIGHT + dt.timedelta(days=1)), IN_FORCE)  # back next night
+
+    def test_dst_boundaries_keep_the_wall_clock(self):
+        # Spring forward: Sat 27 Mar 2027 20:00 GMT -> Sun 28 Mar 09:00 BST = 08:00 UTC
+        self.assertEqual(self.eff(dt.datetime(2027, 3, 27, 20, 0, tzinfo=UTC)), IN_FORCE)
+        self.assertEqual(self.eff(dt.datetime(2027, 3, 28, 7, 59, tzinfo=UTC)), IN_FORCE)
+        self.assertEqual(self.eff(dt.datetime(2027, 3, 28, 8, 0, tzinfo=UTC)), SCFG)
+        self.assertEqual(self.eff(dt.datetime(2027, 3, 28, 19, 0, tzinfo=UTC)), IN_FORCE)  # 20:00 BST
+        self.assertEqual(self.eff(dt.datetime(2027, 3, 28, 18, 59, tzinfo=UTC)), SCFG)
+        # Fall back: Sat 24 Oct 2026 20:00 BST = 19:00 UTC -> Sun 25 Oct 09:00 GMT = 09:00 UTC
+        self.assertEqual(self.eff(dt.datetime(2026, 10, 24, 18, 59, tzinfo=UTC)), SCFG)
+        self.assertEqual(self.eff(dt.datetime(2026, 10, 24, 19, 0, tzinfo=UTC)), IN_FORCE)
+        self.assertEqual(self.eff(dt.datetime(2026, 10, 25, 8, 30, tzinfo=UTC)), IN_FORCE)
+        self.assertEqual(self.eff(dt.datetime(2026, 10, 25, 9, 0, tzinfo=UTC)), SCFG)
+        win = campaign.standing_window(NIGHTLY, dt.datetime(2026, 10, 25, 1, 30, tzinfo=UTC))
+        self.assertEqual(win[1] - win[0], dt.timedelta(hours=14))  # the long night
+
+    def test_a_bad_rule_is_ignored_whole_and_logged(self):
+        bad = [{**NIGHTLY, "overrides": {"timeout_s": 1}},
+               {**NIGHTLY, "overrides": {"lane_slots": {"claude": 0}}},
+               {**NIGHTLY, "from": "25:00"}, {**NIGHTLY, "days": ["Funday"]},
+               {**NIGHTLY, "timezone": "Mars/Olympus"}, {k: v for k, v in NIGHTLY.items() if k != "until"},
+               "nightly"]
+        for rule in bad:
+            self.logged.clear()
+            cfg = {**CFG, "standing_campaigns": [rule]}
+            self.assertEqual(self.eff(NIGHT, cfg), cfg, rule)
+            self.assertTrue(any("ignored" in m for m in self.logged), rule)
+        # a bad rule does not hide a good one after it
+        self.assertEqual(self.eff(NIGHT, {**SCFG, "standing_campaigns": [bad[0], NIGHTLY]})["daily_spend_cap_usd"], 60.0)
+
+    def test_state_now_line(self):
+        line = campaign.campaign_line(self.review, NIGHT, rules=[NIGHTLY])
+        self.assertTrue(line.startswith("**Standing:** nightly until Mon 09:00, 11 h 0 min left, Claude ×2, $60/day"), line)
+        self.assertIsNone(campaign.campaign_line(self.review, NOON, rules=[NIGHTLY]))
+        self.assertIsNone(campaign.campaign_line(self.review, NIGHT))  # no rules given: nothing
+
+
+class StandingRunnerTest(unittest.TestCase):
+    """The runner and `status` with the shipped standing rule (aftercare_on mocked: real repo only)."""
+
+    setUp, tearDown = RunnerCampaignTest.setUp, RunnerCampaignTest.tearDown  # its repo, not its tests
+
+    def test_temp_repo_ignores_the_standing_rule(self):
+        self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], 5.0)
+
+    def test_real_repo_follows_it_and_status_says_why(self):
+        from unittest import mock
+        with mock.patch.object(self.R, "aftercare_on", return_value=True):
+            self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], 60.0)
+            self.assertEqual(self.R.load_config(now_utc=NOON)["daily_spend_cap_usd"], 5.0)
+            text = campaign.status_text(self.R, NIGHT)
+            self.assertIn("In force: standing rule -- standing rule nightly: inside its window", text)
+            self.assertIn("Standing rule nightly:", text)
+            self.assertIn("(in force until Mon 16 Nov 09:00 GMT", text)
+            self.assertIn("Spend cap today: $60.00", text)
+            self.assertIn("claude 2: free", text)
+            self.assertIn("In force: config.json values", campaign.status_text(self.R, NOON))
+            (self.R.REVIEW / "campaign.json").write_text(json.dumps(sprint(
+                started_at="2026-11-15T18:00:00Z", stop_at="2026-11-16T06:00:00Z")))
+            text = campaign.status_text(self.R, NIGHT)
+            self.assertIn("In force: campaign.json -- .review/campaign.json sprint is in force", text)
+            self.assertIn("Spend cap today: $400.00", text)
+            (self.R.REVIEW / "campaign.json").unlink()
+            campaign.pause(self.R.REVIEW, NIGHT)
+            self.assertIn("nothing new starts", campaign.status_text(self.R, NIGHT))
+
+
 class GuardCampaignTest(unittest.TestCase):
     main = os.path.abspath("/x/GitHub/denisse")
     wt = os.path.abspath("/x/GitHub/denisse-wt/task-1")

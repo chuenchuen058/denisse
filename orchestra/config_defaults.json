@@ -78,6 +78,11 @@
   "credits_review_label": "review",
   "credits_usage_keys": ["in", "out", "cache_read", "cache_write"],
   "daily_spend_cap_usd": 5.0,
+  "standing_campaigns": [
+    {"name": "nightly", "days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "from": "20:00", "until": "09:00",
+     "timezone": "Europe/London", "overrides": {"daily_spend_cap_usd": 60, "lane_slots": {"claude": 2}}}
+  ],
+  "_standing_campaigns": "Campaign overrides on a weekly clock, so nobody hand-writes .review/campaign.json for an ordinary night (Chuen, 15 Nov 2026: 'use Claude tonight' made automatic). Each rule: name; days = the weekday(s) a window STARTS on; from / until = local HH:MM in timezone (until not after from = it ends the next day; DST moves the UTC length, not the wall-clock ends); overrides = only the keys campaign.OVERRIDE_KEYS allows, same limits as campaign.json. The first rule whose window contains now applies, and only while no .review/campaign.json is in force (a hand-written campaign wins). Pause / stop / schedule-off still block dispatch; `campaign.py stop` also ends the current window (the rule is back next window). A bad rule is ignored whole and logged. Real repo only: a test's temp repo never applies it. `campaign.py status` shows which is in force and why.",
   "unknown_cost_per_min_usd": 0.10,
   "tick_gap_counts_as_downtime_s": 900,
   "uptime_file": "uptime.json",

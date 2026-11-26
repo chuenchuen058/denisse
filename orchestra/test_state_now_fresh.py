@@ -6,6 +6,7 @@ The bug (runner.log 10 Nov 2026 06:48, 06:56): a tick that merged a change to ru
 state_now.py still held its old runner module, imported the new state_now.py, and failed on
 "module 'runner' has no attribute 'merge_waiting'". Temp ORCHESTRA_REPO; one real child process.
 """
+import importlib
 import json
 import os
 import shutil
@@ -33,6 +34,13 @@ def stale_write():
 
 class FreshProcessTest(unittest.TestCase):
     def setUp(self):
+        # Under `unittest discover` other modules reload runner against their own ORCHESTRA_REPO (or
+        # none: the checkout's real .review), and this module's import-time env is long gone. Pin
+        # runner to TMP again, so the fresh child (which inherits the env) and runner.REVIEW agree,
+        # and the rmtree below can only ever hit TMP (15 Nov 2026).
+        os.environ["ORCHESTRA_REPO"] = str(TMP)
+        importlib.reload(runner)
+        assert runner.REVIEW.is_relative_to(TMP), runner.REVIEW
         shutil.rmtree(runner.REVIEW, ignore_errors=True)
         runner.REVIEW.mkdir(parents=True)
         self.logged = []
