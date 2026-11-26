@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title></title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="dive.css">
+</head>
+<body>
+<!-- The Dive page (atrium/dive.py): every word, number, colour and creature here is put in by
+     dive.js from the settings the server writes into the boot element below
+     (atrium/config_defaults.json "live" -> "dive" -> "page"). -->
+<div class="sea" aria-hidden="true"><div class="rays"></div><div class="bubbles" id="bubbles"></div><div class="swim" id="swim"></div></div>
+<header class="hud"><a id="back"></a><span id="count"></span></header>
+<main class="deck"><section class="stage" id="stage"></section><p class="said" id="said" role="status"></p></main>
+<aside class="gauge" id="gauge" role="img"><div class="g-track"><i class="g-fill"></i><div class="g-mark"><span id="depth"></span><b></b></div></div><span class="g-max" id="depth-max"></span></aside>
+<script id="boot" type="application/json">__DIVE_BOOT__</script>
+<script src="dive.js"></script>
+</body>
+</html>

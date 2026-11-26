@@ -1,0 +1,107 @@
+/* The Dive page (atrium/dive.py, drawn by dive.js). Every colour, size, font and timing is a
+   variable dive.js sets from the config ("live" -> "dive" -> "page": vars, themes.<theme>.vars);
+   --sea-top / --sea-bottom / --depth follow the depth as the gauge sinks. Nothing here is a
+   width breakpoint: the layout wraps and clamps, from a phone on its side to a laptop. */
+*{box-sizing:border-box}
+html{height:100%}
+body{margin:0;min-height:100%;display:flex;flex-direction:column;padding-right:var(--gauge-w);overflow-x:hidden;
+  font:var(--fw) var(--fs-md)/var(--lh) var(--font);font-variant-numeric:tabular-nums;color:var(--text);
+  background:var(--sea-bottom) linear-gradient(to bottom,var(--sea-top),var(--sea-bottom)) fixed}
+h1,p,ol{margin:0;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+/* the water behind everything: light from above that fades with depth, bubbles, the creature */
+.sea{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.rays{position:absolute;left:0;right:0;top:0;height:var(--ray-h);background:linear-gradient(to bottom,var(--ray),transparent);
+  opacity:calc(1 - var(--depth,0)*var(--ray-fade))}
+.bb{position:absolute;left:var(--x);bottom:0;width:var(--s);height:var(--s);border-radius:50%;border:1px solid var(--bubble);
+  opacity:0;animation:rise var(--ms) var(--ease-tick) var(--delay) infinite}
+@keyframes rise{0%{transform:translate(0,100%);opacity:0}8%{opacity:var(--o)}50%{transform:translate(var(--sway),-52vh)}
+  92%{opacity:var(--o)}100%{transform:translate(0,-104vh);opacity:0}}
+.cr{position:absolute;left:0;top:var(--cr-top);width:var(--cr-w);opacity:var(--cr-o);animation:swim var(--cr-ms) var(--ease-tick) 1 both}
+.cr svg{display:block;width:100%;height:auto;overflow:visible;animation:bob var(--t-bob) var(--ease-bob) infinite alternate}
+@keyframes swim{from{transform:translateX(-110%)}to{transform:translateX(100vw)}}
+@keyframes bob{from{transform:translateY(calc(var(--cr-bob)*-1))}to{transform:translateY(var(--cr-bob))}}
+@keyframes glimpse{0%{opacity:0}20%{opacity:var(--cr-o)}80%{opacity:var(--cr-o)}100%{opacity:0}}
+
+/* the top line and the deck the screens are drawn in */
+.hud,.deck{position:relative;z-index:1;width:100%;max-width:calc(var(--deck-w) + var(--sp-4)*2);margin:0 auto;padding:0 var(--sp-4)}
+.hud{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-3);padding-top:var(--sp-3);
+  font-size:var(--fs-sm);color:var(--sub);min-height:var(--tap)}
+.hud a{text-decoration:none;padding:var(--sp-2) 0}
+.hud a:hover{color:var(--text);text-decoration:underline}
+.deck{flex:1;display:flex;flex-direction:column;justify-content:center;padding-top:var(--sp-3);padding-bottom:var(--sp-5)}
+.sc{display:flex;flex-direction:column;gap:var(--sp-3);animation:rise-in var(--t-slide) var(--ease) both}
+@keyframes rise-in{from{opacity:0;transform:translateY(var(--slide))}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.meta,.hint,.sub,.said{font-size:var(--fs-sm);color:var(--sub);overflow-wrap:anywhere}
+.said{min-height:calc(var(--fs-sm)*var(--lh));margin-top:var(--sp-3)}
+.said.busy{animation:pulse var(--t-pulse) var(--ease-bob) infinite alternate}
+@keyframes pulse{from{opacity:1}to{opacity:.45}}
+.hd{font-size:var(--fs-lg);font-weight:var(--fw-bold);line-height:var(--lh-tight)}
+.big{font-size:var(--fs-xl);font-weight:var(--fw-bold);line-height:var(--lh-tight);letter-spacing:var(--track-big)}
+.lead{font-size:var(--fs-md);overflow-wrap:anywhere}
+.stats{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-5);font-size:var(--fs-sm);color:var(--sub)}
+.btn{align-self:flex-start;display:inline-flex;align-items:center;justify-content:center;min-height:var(--tap);padding:0 var(--sp-5);
+  border:0;border-radius:var(--rad-ctl);background:var(--accent);color:var(--on-accent);font:inherit;font-weight:var(--fw-bold);
+  text-decoration:none;cursor:pointer;transition:opacity var(--t-fast) var(--ease)}
+.btn:disabled{opacity:.5;cursor:default}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+
+/* a prompt: its countdown ring, its words, the one answer box */
+.q-top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-3) var(--sp-4)}
+.q{flex:1 1 var(--q-min);min-width:0;font-size:var(--fs-lg);font-weight:var(--fw-mid);line-height:var(--lh-tight);overflow-wrap:anywhere;
+  animation:fade var(--t-fade) var(--ease) both}
+.ring{position:relative;flex:none;width:var(--ring-size);height:var(--ring-size);color:var(--ring)}
+.ring svg{display:block;width:100%;height:100%;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:var(--ring-stroke)}
+.rg-track{stroke:var(--ring-track)}
+.rg-arc{stroke:currentColor;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:var(--gone,0);
+  transition:stroke-dashoffset var(--t-tick) var(--ease-tick),stroke var(--t-fast) var(--ease-tick)}
+.rg-n{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:var(--fs-ring);font-weight:var(--fw-bold)}
+.ring[data-state=amber]{color:var(--warn)}
+.ring[data-state=red]{color:var(--bad)}
+.ans-row{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+.ans{flex:1 1 var(--q-min);min-width:0;height:var(--field-h);padding:0 var(--sp-4);border:1px solid var(--line);border-radius:var(--rad-ctl);
+  background:var(--field);color:var(--text);font:inherit;font-size:var(--fs-lg)}
+.ans::placeholder{color:var(--sub);opacity:.7}
+.ans:disabled{opacity:.6}
+.ans-row .btn{min-height:var(--field-h)}
+
+/* a mark, straight after its answer; the day at the end */
+.card{display:flex;flex-direction:column;gap:var(--sp-2);padding:var(--sp-5);border:1px solid var(--line);border-radius:var(--rad);background:var(--panel)}
+.card .btn{margin-top:var(--sp-3)}
+.mk-q{font-weight:var(--fw-mid);overflow-wrap:anywhere}
+.mk-tier{font-size:var(--fs-lg);font-weight:var(--fw-bold);line-height:var(--lh-tight);margin-top:var(--sp-2)}
+.mk-tier::first-letter,.row-o::first-letter{text-transform:uppercase}
+.mk-pts{font-weight:var(--fw-mid)}
+.mk-why{overflow-wrap:anywhere}
+.rows{list-style:none;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:var(--rad);background:var(--panel)}
+.row{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-3);padding:var(--sp-3) var(--sp-4);
+  animation:fade var(--t-fade) var(--ease) calc(var(--i,0)*var(--t-stagger)) both}
+.row+.row{border-top:1px solid var(--line)}
+.row-n{flex:none;width:var(--row-n);color:var(--sub)}
+.row-main{flex:1 1 var(--q-min);min-width:0;display:flex;flex-direction:column;overflow-wrap:anywhere}
+.row-t{font-weight:var(--fw-mid)}
+.row-o{font-weight:var(--fw-bold)}
+.row-m{color:var(--sub)}
+
+/* the depth gauge, down the right edge: the fill and the mark sink with --depth (0 to 1) */
+.gauge{position:fixed;z-index:1;top:0;bottom:0;right:0;width:var(--gauge-w);padding:var(--sp-6) var(--sp-4) var(--sp-3);
+  display:flex;flex-direction:column;align-items:flex-end;gap:var(--sp-2);font-size:var(--fs-xs);color:var(--sub);pointer-events:none}
+.g-track{position:relative;flex:1;width:var(--gauge-bar);border-radius:var(--gauge-bar);background:var(--gauge-track)}
+.g-fill{position:absolute;inset:0;border-radius:inherit;background:var(--gauge-fill);transform-origin:top;transform:scaleY(var(--depth,0))}
+.g-mark{position:absolute;right:calc((var(--gauge-bar) - var(--gauge-dot))/2);top:calc(var(--depth,0)*100%);transform:translateY(-50%);
+  display:flex;align-items:center;gap:var(--sp-2);white-space:nowrap;color:var(--text);font-weight:var(--fw-bold)}
+.g-mark b{width:var(--gauge-dot);height:var(--gauge-dot);border-radius:50%;background:var(--gauge-fill)}
+.g-max{white-space:nowrap}
+
+/* calm: nothing travels. Screens, marks and creatures only fade; the bubbles stand still. */
+@media (prefers-reduced-motion:reduce){
+  .sc,.q,.row{animation-name:fade}
+  .bb{animation:none;opacity:var(--o);bottom:var(--y)}
+  .cr{left:var(--sp-4);animation-name:glimpse}
+  .cr svg,.said.busy{animation:none}
+  .rg-arc,.btn{transition:none}
+}

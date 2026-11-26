@@ -626,6 +626,7 @@
         {"id": "roadmaps", "class": "span4"},
         {"id": "loop", "class": "span4"},
         {"id": "today", "class": "span2"},
+        {"id": "dive", "class": "span2"},
         {"id": "activity", "class": "span2"},
         {"id": "limits", "class": "span2"},
         {"id": "progress", "class": "span2"},
@@ -643,7 +644,7 @@
         "merged": "Merged today", "needs_look": "Needs a look", "up_next": "Up next", "tokens": "Tokens spent",
         "credits": "Credits per task · today", "limits": "Limits & resets", "activity": "Live activity",
         "today": "Today", "projects": "Active right now", "roadmaps": "Projects", "loop": "Claude Code loop", "progress": "Progress",
-        "markets": "Markets", "funds": "Who's trading what"
+        "markets": "Markets", "funds": "Who's trading what", "dive": "Don's dive"
       },
       "theme": {
         "light": {"bg": "#f4f4f5", "card": "#ffffff", "text": "#171717", "sub": "#525252", "line": "rgba(23,23,23,.08)",
@@ -1260,7 +1261,7 @@
         "fill": true,
         "spans": {"span2": 2, "span4": 4},
         "count": {"do_next": {"items": "ul.do-next > li", "inner": "ul.do-next", "per": 1, "min": 1, "max": 4}},
-        "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors"]},
+        "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors", "dive"]},
         "_fit": "fit: a card light narrowed whose rows then run past its edge (Progress's name and value columns at 1280 px, 25 Nov 2026) widens again, one column at a time, up to its own span.",
         "fit": true,
         "rings": {"columns": {"wide": 5, "narrow": 2, "phone": 1}, "quiet_span": 2, "join": " · ", "text": "{value} {label}", "lead": "{idle}"}

@@ -465,13 +465,13 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
-    from . import keats_pull, run_claude
+    from . import dive, keats_pull, run_claude
     f = _fresh()
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
     return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None),
                      loop=_safe(loop.page_cfg, None), backend=_safe(backend.page_cfg, None),
-                     keats=_safe(keats_pull.page_cfg, None),
+                     keats=_safe(keats_pull.page_cfg, None), dive=_safe(dive.page_cfg, None),
                      fresh=fresh, **_clock()))
 
 
@@ -547,6 +547,12 @@ def fingerprint(unwatched: list | None = None) -> tuple:
         for p in keats_pull.watch_files():
             stat(p)
     except Exception:  # noqa: BLE001 -- keats not set up here: the row says so, the stream goes on
+        pass
+    try:  # the Dive card's day file, while it is on (atrium/dive.py)
+        from . import dive
+        for p in dive.watch_files():
+            stat(p)
+    except Exception:  # noqa: BLE001 -- the tutor not set up here: the card says so, the stream goes on
         pass
     return tuple(seen)
 
@@ -718,6 +724,20 @@ class Handler(BaseHTTPRequestHandler):
             found, html_text = interact.task_detail(tid)
             return self._send(200 if found else 404, wire({"html": html_text}).encode("utf-8"),
                               "application/json; charset=utf-8")
+        from . import dive
+        dp = _safe(dive.page, None)  # the Dive page and today's dive for it (atrium/dive.py); None while off
+        if dp and path in (dp["path"], dp["data_path"]):
+            # both carry what a press needs (the token, the open prompt): for this laptop's own browser only
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+            if host not in _c()["loopback"]:
+                return self._send(403, b"forbidden", "text/plain; charset=utf-8")
+            try:
+                if path == dp["path"]:
+                    return self._send(200, dive.page_html().encode("utf-8"), TYPES[".html"])
+                return self._send(200, wire(dive.page_data()).encode("utf-8"), "application/json; charset=utf-8")
+            except Exception as exc:  # noqa: BLE001 -- the tutor not set up here: say why, not a dropped socket
+                why = _c()["board"]["words"]["cant_build"].format(why=type(exc).__name__)
+                return self._send(500, why.encode("utf-8"), "text/plain; charset=utf-8")
         # the page files this run read when it started (Assets), never the disk's newer ones
         assets = self.hub.assets
         name = "index.html" if path in ("/", "") else path.lstrip("/")
@@ -744,12 +764,13 @@ class Handler(BaseHTTPRequestHandler):
         Loop card's Start / Stop (atrium/loop.py; both also need the page's token). Only from this
         page: a loopback Host, a same-origin Origin when one is sent, a JSON body (which a
         cross-site form cannot send without a preflight this server never answers)."""
-        from . import keats_pull, run_claude, suggest
+        from . import dive, keats_pull, run_claude, suggest
         path = self.path.split("?", 1)[0]
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
         lb = _safe(loop.buttons, None)
         kb = _safe(keats_pull.page_cfg, None)
+        db = _safe(dive.page_cfg, None)
         hb = (_safe(backend.cfg, {}).get("restart") or {})
         if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
             act = lambda body: backend.request(body, self.server)  # noqa: E731
@@ -759,6 +780,8 @@ class Handler(BaseHTTPRequestHandler):
             act = loop.act  # the token too; starts the config's command or writes a STOP file
         elif kb and path == kb["http_path"]:
             act = keats_pull.act  # the token too; runs python -m keats pull with no window
+        elif db and path == db["http_path"]:
+            act = dive.act  # the token too; Don's daily dive, one prompt and one mark at a time (tutor/dive.py)
         elif path == suggest._c()["http_path"]:
             act = lambda body: suggest.act(body.get("action"), body.get("id"), dt.datetime.now())  # noqa: E731
         elif gmc and path == gmc["http_path"]:

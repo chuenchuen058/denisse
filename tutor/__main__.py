@@ -20,6 +20,9 @@
   [--module M] [--json]   sources, caveats, who answered -- grounded in the vault, recorded in
   [--notes-only]          the Don area. --json prints the structured opinion. Exit 1 = no answer.
                           --notes-only: no model call, the matching lines of the notes (not recorded).
+  dive [--module M]       the daily dive (tutor/dive.py): a few open prompts, a countdown on each, one
+  [--status]              answer each, marked straight away from the notes; deeper answers score
+                          more. One scored dive a day. --status: where today's stands, no prompt.
   learned [--days N]      the weekly report of the local model's corrected answers: top failure
                           reasons per job and model (tutor/learn.py). Reads only, no model call.
 
@@ -119,7 +122,7 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
     ap = argparse.ArgumentParser(prog="python -m tutor", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned") + CHAT_COMMANDS:
+    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive") + CHAT_COMMANDS:
         s = sub.add_parser(name)
         s.add_argument("--vault", default=None)
         s.add_argument("--state", default=None)
@@ -132,6 +135,9 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
             s.add_argument("--notes-only", action="store_true")
         elif name == "learned":
             s.add_argument("--days", type=int, default=None)
+        elif name == "dive":
+            s.add_argument("--module", default="")
+            s.add_argument("--status", action="store_true")
         elif name in ("anki-sync", "progress"):
             s.add_argument("module", nargs="?", default=None)
         elif name == "cards":
@@ -220,6 +226,10 @@ def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
                 print(CONFIG["say"]["not_committed"].format(why=exc), file=sys.stderr)
         print(json.dumps(result, ensure_ascii=False) if a.json else consult.render(result))
         return 0 if consult.answered(result) else 1
+    if a.cmd == "dive":
+        # The daily dive: interactive, marked answer by answer; its own file in the Don area.
+        from . import dive
+        return dive.run_cli(paths, a.module, status_only=a.status, calls=calls, core=learner_core)
     if a.cmd in CHAT_COMMANDS:
         # The chat tools, from the command line: the same functions Denisse calls,
         # a Claude job waited for rather than handed to the tray.
