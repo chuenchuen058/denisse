@@ -245,3 +245,9 @@ One entry per Claude Code session working through atrium/ROADMAP.md, newest last
 - Fixed a bug in app.js: it refused to reload while the new hub reported stale code, so a hub restarted mid-update kept the old app.js against the new Python. It now reloads into any new run's page.
 - Tests: 7 new in atrium/test_backend.py. They run a real server, change the page files while it serves, and run the served app.js under node as an open tab through the update. Checked that the node test fails with the old app.js. Atrium suite 738/738 pass.
 - Chuen to check: press Restart hub once so it serves the new code, then reload the tab once.
+
+## 2026-11-26 00:55 - Bring loop/loops-assets up to date with master (NOT done, needs Chuen)
+- Nothing was merged. This session may not run `git merge`: `git merge master`, `git merge master --no-commit --no-ff` and a `git merge-tree` preview were each refused with "This command requires approval", from Bash and from PowerShell. A headless loop session has nobody to approve it. I did not build the merge another way, because that would go around the refusal.
+- State: the branch and working tree are as they were (no merge in progress, no conflict markers). master is 21 commits ahead of this branch and this branch is 5 ahead of master. master's side touches 26 atrium files, among them live.py, board.py, backend.py, both config files, app.js and style.css.
+- Tests were not run, since no code changed. This worktree has no `.venv`; the suite needs `..\denisse\.venv\Scripts\python.exe`.
+- Chuen to do: run `git merge master` here by hand and set the item back to `- [ ]` so a session resolves the conflicts, or allow `Bash(git merge:*)` for the loop and set it back to `- [ ]`. The item is marked `- [!]` in ROADMAP.md.
