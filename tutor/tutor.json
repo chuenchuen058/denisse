@@ -124,7 +124,7 @@
     "config_entry": "chat",
     "_route_jobs": "Which model_routing.json job each local call belongs to, by operation. A job left null there keeps config_entry's model.",
     "route_jobs": {"extract": "don_extract", "cards": "don_cards", "check": "don_card_check",
-                   "teach": "don_teach", "consult": "don_consult"},
+                   "teach": "don_teach", "consult": "don_consult", "dive": "don_consult"},
     "temperature": 0.2,
     "keep_alive": "10m",
     "chars_per_token": 2.5,
@@ -669,7 +669,8 @@
       "teach": "{tutor}: lessons for {module}",
       "practice": "{tutor}: practice for {module}",
       "progress": "{tutor}: study progress",
-      "consult": "{tutor}: consulted by the other agents"
+      "consult": "{tutor}: consulted by the other agents",
+      "dive": "{tutor}: the daily dive"
     }
   },
 
@@ -1056,7 +1057,7 @@
     "sync_after_cards": {
       "enabled": true,
       "file": "unsynced.json",
-      "not_before": ["consult", "topics", "anki-sync"],
+      "not_before": ["consult", "topics", "anki-sync", "dive"],
       "say_pending": "  anki         {n} module(s) left unsynced last time: syncing them first",
       "say_still": "  anki         {n} module(s) still unsynced (AnkiConnect not answering); tried again next run"
     },
@@ -1094,6 +1095,113 @@
       "all_modules": "all modules"
     },
     "weak_topics": {"enabled": true}
+  },
+  "_help_dive": [
+    "dive (tutor/dive.py): python -m tutor dive [--module M] [--status], and the Dive card on the Atrium live page (atrium/dive.py). Chuen, 25 Nov 2026: a daily test of open prompts, each with many valid answers, where a deeper or less obvious correct answer scores more. count prompts a day, seconds each (grace_s on top for the round trip); one scored attempt a day, the same prompts all day (kept in file in the Don data folder, with the history, the best depth and the review queue). A recall drill on his notes only: never_sources (regexes on the vault-relative path) are never read for it, so coursework is never set or marked here. sources_cache_s: how long one read of a module's notes is reused (reading them walks the whole vault; a dive needs them at every prompt and every mark).",
+    "pick: which topics, from each module's topic map (a topic needs the tutor note of one of its weeks and notes that cover it, the same test as ground below; an exam ahead keeps it to that exam's weeks, rules.exam_scope). The draw is seeded by seed and the date, so the same day gives the same set. weights: base for every topic; recent x how recent its latest week is among the module's last recent_weeks weeks; weak when the Anki stats or a learner-model belief (learner_areas) call it weak; review when it is due in the dive's own review queue. Fewer topics than count: topics come round again, with a different prompt.",
+    "options (in prompt and mark): Ollama options for that call, laid over the tutor's own (model.temperature); num_predict caps the reply, so a model that runs on is cut off in seconds (local_llm.py honours a caller's lower cap). prompt: the engine (a cards.engines name; null = the fallback line only) writes one open prompt on the topic from the notes, when the prompt is first shown; the text is then kept for the day. A model that fails, or an empty reply, gives the fallback line.",
+    "ground: the tutor's own grounding (consult.gather) on query. No note, or coverage under min_coverage, or a marker that says the notes do not state the answer: the answer is not marked (refused), scores nothing and counts as neither right nor wrong.",
+    "tiers: shallowest first. key = what the marker answers with, name and points = what he sees, describe = what the marker is told. A wrong answer, a timed-out one and a refused one score 0. Depth = points x metres_per_point. A marker's tier that is not one of these keys is the first tier.",
+    "mark: the marker's prompts. The marker quotes the sentence of the notes his answer matches (notes_say, asked for before the verdict so it looks before it judges; 25 Nov 2026: without it the local model marked 'it makes charges heavier' correct) and gives one of three verdicts (verdicts: the words it answers with): right, wrong, or unsupported = it may be true but the notes do not state it, which is not marked (25 Nov 2026: with only right/wrong the model called a true answer the notes lacked wrong, and invented a correction). Any other verdict word is unsupported. The rules note's text (rules.prompts) is deliberately not added to the dive's prompts: measured the same day, with its card-writing rules after the marking instructions the local model marked that nonsense answer right 4 times in 4, without them 0 in 4 (and 12 verdicts of 12 right); the note's Exams table still scopes the draw. A right answer whose quote is not really in the notes (the card check's backed_by rule) keeps its mark and gets the unbacked line after its explanation. An answer the model could not mark (it failed, no JSON) is kept unmarked and can be marked again (action mark); it is never guessed.",
+    "review: Anki-style. A missed topic (wrong or timed out) comes due after intervals_days[0] days; each later correct answer moves it one interval on, past the last it leaves the queue; another miss starts it again. learner: a missed topic is filed in the learner model (learner/) as a measured belief with the day's prompt as evidence; a later correct answer supersedes it."
+  ],
+  "dive": {
+    "count": 7,
+    "seconds": 25,
+    "grace_s": 3,
+    "metres_per_point": 10,
+    "seed": "dive",
+    "file": "dive.json",
+    "history_keep": 400,
+    "answer_chars": 600,
+    "never_sources": ["(?i)coursework"],
+    "sources_cache_s": 900,
+    "pick": {
+      "recent_weeks": 4,
+      "weights": {"base": 1.0, "recent": 2.0, "weak": 2.0, "review": 3.0},
+      "learner_areas": ["struggles"]
+    },
+    "prompt": {
+      "engine": "local",
+      "options": {"num_predict": 120},
+      "system": "You are {tutor}, a study tutor setting one quick-fire recall prompt for a university engineering student. The prompt must be OPEN: one short line that many different correct answers satisfy, each answerable in a few words from memory (name a property, give a condition, state one reason, give one example). It is a revision drill on his lecture notes, never a coursework or assignment question, and it never asks for a calculation or a derivation. Use only what the notes below teach. Answer with one JSON object and nothing else.",
+      "user": "Module: {module} ({code}). Topic: {topic}.{avoid}\n\nWrite ONE open prompt on this topic that the notes below can answer in several different correct ways.\n\nReply with JSON of exactly this shape:\n{schema}\n\nRules: one line, no sub-parts, no numbers to compute; only what the NOTES teach.\n\nNOTES:\n{text}",
+      "avoid": " Already asked today, so ask something else: {asked}.",
+      "avoid_sep": " | ",
+      "schema": "{\"prompt\": \"one open prompt, a single line\"}",
+      "chars": 240,
+      "fallback": "Name one thing your notes say about {topic} ({module})."
+    },
+    "ground": {
+      "query": "{topic}",
+      "min_coverage": 0.5
+    },
+    "tiers": [
+      {"key": "shallows", "name": "Shallows", "points": 10,
+       "describe": "correct, and the first answer a textbook or the notes give: the standard definition or the most obvious property"},
+      {"key": "reef", "name": "Reef", "points": 15,
+       "describe": "correct and standard, but not the very first thing: another well-known property or condition the notes state"},
+      {"key": "twilight", "name": "Twilight", "points": 30,
+       "describe": "correct and less obvious: a property, condition or case the notes give that most students would not say first"},
+      {"key": "midnight", "name": "Midnight", "points": 60,
+       "describe": "correct and uncommon: a subtle condition, an edge case or a consequence that takes a step of reasoning"},
+      {"key": "abyss", "name": "Abyss", "points": 85,
+       "describe": "correct, uncommon and explained: he says why it holds, not only that it does"},
+      {"key": "trench", "name": "Trench", "points": 100,
+       "describe": "correct and shows real understanding: it links this topic to another idea or topic, or states a deep result precisely with its condition"}
+    ],
+    "mark": {
+      "engine": "local",
+      "options": {"num_predict": 320},
+      "verdicts": {"right": "right", "wrong": "wrong", "unsupported": "not in notes"},
+      "system": "You are {tutor}, marking ONE short answer in a quick-fire revision drill for a university engineering student. The prompt is open: several different answers are right. Mark it only from the NOTES below, in this order. (1) notes_say: copy, word for word, the one sentence or equation of the NOTES that states the same fact as his answer; empty if no part of the NOTES states what he wrote. (2) verdict, one of three: \"{right}\" when his answer is a true statement that answers the prompt and the NOTES state it (the same idea in other words counts); \"{wrong}\" when it is false, contradicts the NOTES, is too vague to mean anything, or does not answer the prompt (never right just because it mentions the topic); \"{unsupported}\" when it answers the prompt and may well be true but the NOTES do not state it: then do not guess and do not call it false. (3) tier: only for a {right} answer, by how deep or uncommon it is, as the tiers describe: reward insight, not length. (4) explanation: one or two sentences to him (address him as you): why, and when it is {wrong} or shallow, one better answer taken from the NOTES. Equations in LaTeX between $ signs. Answer with one JSON object and nothing else.",
+      "user": "Module: {module} ({code}). Topic: {topic}.\n\nPrompt: {prompt}\n\nHis answer, as he typed it:\n{answer}\n\nTiers for a {right} answer, shallowest first:\n{tiers}\n\nReply with JSON of exactly this shape:\n{schema}\n\nRules: verdict is exactly one of: {verdicts}; tier is one of: {keys} (empty unless the verdict is {right}); only what the NOTES say.\n\nNOTES:\n{text}",
+      "tier_line": "- {key}: {describe}",
+      "keys_sep": ", ",
+      "schema": "{\"notes_say\": \"the sentence of the NOTES that states what he answered, word for word, or empty\", \"verdict\": \"right | wrong | not in notes\", \"tier\": \"one tier key, or empty\", \"explanation\": \"one or two sentences\"}",
+      "unbacked": " ({tutor} did not find this stated in your notes word for word, so check it against them.)",
+      "explanation_chars": 500
+    },
+    "review": {
+      "intervals_days": [1, 3, 7, 14, 30]
+    },
+    "learner": {
+      "enabled": true,
+      "area": "struggles",
+      "missed_claim": "Missed {topic} ({module}) in {tutor}'s daily dive",
+      "ok_claim": "Answers {topic} ({module}) in {tutor}'s daily dive now, after missing it",
+      "evidence": "{tutor}'s dive {date}: '{prompt}' -- {outcome}"
+    },
+    "say": {
+      "outcome": {"marked": "{tier} (+{points}, {metres} m)", "wrong": "wrong", "expired": "out of time",
+                  "refused": "not marked", "unmarked": "not marked yet"},
+      "expired": "Out of time: {seconds} s was the limit, so this one scores nothing.",
+      "empty": "No answer given, so this one scores nothing.",
+      "refused_no_notes": "{tutor} did not mark this: no note of yours covers '{topic}', so there is nothing to mark it against.",
+      "refused_thin": "{tutor} did not mark this: your notes barely cover '{topic}', so a mark would be a guess.",
+      "refused_unsupported": "{tutor} did not mark this: your notes do not state it, so it cannot be confirmed from them (it may still be true).",
+      "unmarked": "{tutor} could not mark this just now ({why}). Your answer is kept; mark it again.",
+      "no_explanation": "{tutor} gave no explanation.",
+      "no_topics": "{tutor}: nothing to dive on yet{module}: no topic map with a tutor note. Run python -m tutor ingest.",
+      "no_topics_module": " for {module}",
+      "no_module": "{tutor}: no module called '{text}' in the vault; the modules are: {modules}.",
+      "locked": "{tutor}: today's dive is done ({depth} m of {max} m). One scored dive a day; the next one opens tomorrow.",
+      "bad_prompt": "there is no open prompt {n} to answer",
+      "nothing_unmarked": "there is no unmarked answer",
+      "cli_intro": "{tutor}'s dive, {date}: {count} prompts, {seconds} s each, one answer each. Deeper answers score more; {max} m is the floor.",
+      "cli_prompt": "\n{n}/{count}  {module} · {topic}\n{prompt}",
+      "cli_ask": "({seconds} s) > ",
+      "cli_result": "  {outcome}. {explanation}",
+      "cli_sources": "  From: {sources}",
+      "cli_depth": "  Depth so far: {depth} m",
+      "cli_done": "\nDive done: {depth} m of {max} m ({points} points). Best: {best} m{best_on}.",
+      "cli_unmarked": "{n} answer(s) could not be marked; run the command again to mark them.",
+      "cli_status_none": "{tutor}: no dive yet today. Best: {best} m{best_on}.",
+      "cli_status_running": "{tutor}: today's dive is at prompt {n} of {count}, {depth} m so far.",
+      "cli_status_done": "{tutor}: today's dive is done: {depth} m of {max} m. Best: {best} m{best_on}.",
+      "best_on": " on {date}",
+      "list_sep": ", "
+    }
   },
   "_help_learn": "learn.py: corrections the local model learns from. When a local answer fails its check and Claude's is taken (teach self-check, consult fallback, card check), the pair goes into store_file in Don's data folder (private, outside the public repo), newest keep_per_job per job. shots: before a local call, up to max accepted examples whose input is like the query (embed.model's cosine >= embed.min_score when set and answering; else word overlap >= shots.min_score), within budget_chars, appended to the system prompt. embed.model empty = no GPU for similarity. report: python -m tutor learned [--days N]. docs/local_learning.md.",
   "learn": {

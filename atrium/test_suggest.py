@@ -13,8 +13,10 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -309,6 +311,280 @@ class StrikeTest(Base):
         self.assertEqual(tree(self.vault), before)
 
 
+class TxnTest(Base):
+    """Done / Snooze as transactions: presses at once, a note edited while it is struck, a swap
+    that fails, a state file that cannot be read, a lock that stays busy."""
+    def setUp(self):
+        super().setUp()
+        self.facts_ = {f["id"]: f for f in self.facts()}
+        self.T = SHIPPED["suggest"]["txn"]
+        self.W = SHIPPED["suggest"]["words"]
+        self.path = self.review / SHIPPED["suggest"]["state_file"]
+
+    def state(self):
+        return json.loads(self.path.read_text(encoding="utf-8"))
+
+    def act(self, action, fid):
+        return self.s.act(action, fid, FRI, self.facts_)
+
+    def slow_loads(self, delay=0.05):
+        """Every read of the state takes a while: without the lock, presses at once lose writes."""
+        real = self.s._load_for_write
+
+        def slow(now, c):
+            out = real(now, c)
+            time.sleep(delay)
+            return out
+        return mock.patch.object(self.s, "_load_for_write", side_effect=slow)
+
+    def run_at_once(self, calls):
+        errors, outs, gate = [], [None] * len(calls), threading.Barrier(len(calls))
+
+        def go(n, fn):
+            gate.wait()
+            try:
+                outs[n] = fn()
+            except Exception as e:  # noqa: BLE001
+                errors.append(e)
+        ts = [threading.Thread(target=go, args=(n, fn)) for n, fn in enumerate(calls)]
+        [t.start() for t in ts]
+        [t.join(30) for t in ts]
+        return outs, errors
+
+    def test_presses_on_different_items_at_once_all_kept(self):
+        ids = [f["id"] for f in self.facts_.values() if not f["line"]][:3]
+        ids += [f["id"] for f in self.facts_.values() if f["line"]][:2]
+        with self.slow_loads():
+            outs, errors = self.run_at_once([lambda i=i, n=n: self.act("done" if n % 2 else "snooze", i)
+                                             for n, i in enumerate(ids)])
+        self.assertEqual(errors, [])
+        st = self.state()
+        for n, i in enumerate(ids):
+            self.assertIn(i, st["done" if n % 2 else "snoozed"])
+        self.assertEqual(list(self.review.rglob("*" + self.T["tmp_suffix"])), [])  # no temporary file left
+
+    def test_done_and_snooze_on_one_item_at_once_end_done(self):
+        fid = self.by_title(list(self.facts_.values()), "Study: Mod A")["id"]
+        with self.slow_loads():
+            outs, errors = self.run_at_once([lambda: self.act("done", fid), lambda: self.act("snooze", fid)])
+        self.assertEqual(errors, [])
+        self.assertIn(fid, self.state()["done"])  # whichever went first, the Done is kept
+        later = FRI + dt.timedelta(minutes=SHIPPED["suggest"]["snooze_minutes"] + 1)
+        self.assertIn(fid, self.s.hidden(self.s.load_state(FRI), later))
+        before = self.path.read_bytes()
+        out = self.act("snooze", fid)  # a snooze after a done changes nothing
+        self.assertTrue(out["already"])
+        self.assertEqual(out["said"], self.W["already_done"])
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_two_dones_on_one_hot_line_at_once_strike_it_once(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        with self.slow_loads():
+            outs, errors = self.run_at_once([lambda: self.act("done", fid), lambda: self.act("done", fid)])
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(bool(o.get("already")) for o in outs), [False, True])
+        self.assertEqual(self.hot.read_text(encoding="utf-8").count("~~Renew the library books~~"), 1)
+
+    def test_a_note_edited_meanwhile_is_read_again_and_his_edit_kept(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        real, edits = self.s._read_now, []
+
+        def editor(p):  # Obsidian saves once, between our read and our write
+            if not edits:
+                edits.append(1)
+                p.write_bytes(p.read_bytes() + b"- Added in Obsidian\n")
+            return real(p)
+        with mock.patch.object(self.s, "_read_now", side_effect=editor):
+            out = self.act("done", fid)
+        self.assertTrue(out["struck"])
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Added in Obsidian", text)
+        self.assertIn("~~Renew the library books~~", text)
+        self.assertIn(fid, self.state()["done"])
+
+    def test_a_note_that_keeps_changing_is_a_conflict_and_nothing_is_saved(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        real, n = self.s._read_now, []
+
+        def editor(p):
+            n.append(1)
+            p.write_bytes(p.read_bytes() + f"- edit {len(n)}\n".encode())
+            return real(p)
+        with mock.patch.object(self.s, "_read_now", side_effect=editor), self.assertRaises(self.s.Conflict) as e:
+            self.act("done", fid)
+        self.assertEqual(len(n), self.T["note_tries"])
+        self.assertEqual(str(e.exception), self.W["note_changed"].format(source="hot.md"))
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn(f"- edit {self.T['note_tries']}", text)  # every edit of his kept
+        self.assertNotIn("~~Renew the library books~~", text)
+        self.assertFalse(self.path.exists())  # nothing recorded
+        self.assertIn(fid, [i["id"] for i in self.s.current(FRI, [], model_up=False)["facts"]])  # the item stays
+        self.assertEqual([p for p in self.vault.rglob("*") if p.name.endswith(self.T["tmp_suffix"])], [])
+
+    def asides(self):
+        return [p for p in self.vault.rglob("*") if p.name.endswith(self.s._c()["txn"]["aside_suffix"])
+                or p.name.endswith(self.T["tmp_suffix"])]
+
+    def test_an_edit_after_the_comparison_is_kept(self):
+        """The window the old code had: the note compared equal, then Obsidian saved, then the
+        struck text was swapped in over his save."""
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        real, edits = self.s._read_now, []
+
+        def compare_then_edit(p):
+            out = real(p)  # what the comparison sees ...
+            if not edits:
+                edits.append(1)
+                p.write_bytes(p.read_bytes() + b"- Saved just after the comparison\n")  # ... then he saves
+            return out
+        with mock.patch.object(self.s, "_read_now", side_effect=compare_then_edit):
+            out = self.act("done", fid)
+        self.assertTrue(out["struck"])
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Saved just after the comparison", text)
+        self.assertEqual(text.count("~~Renew the library books~~"), 1)
+        self.assertIn(fid, self.state()["done"])
+        self.assertEqual(self.asides(), [])
+
+    def test_an_edit_while_the_note_is_moved_aside_is_kept(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        his = HOT + "- Saved while the hub was writing\n"
+        n = []
+
+        def save(p):  # the note is aside: his save makes a new file
+            if not n:
+                n.append(1)
+                self.assertFalse(p.exists())
+                p.write_bytes(his.encode("utf-8"))
+        with mock.patch.object(self.s, "_moved", side_effect=save):
+            out = self.act("done", fid)
+        self.assertTrue(out["struck"])  # read again and struck on top of his version
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Saved while the hub was writing", text)
+        self.assertEqual(text.count("~~Renew the library books~~"), 1)
+        self.assertEqual(self.asides(), [])
+
+    def test_a_failed_state_save_after_the_strike_puts_the_note_back(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        before = self.hot.read_bytes()
+        for fail in (self.s.Conflict("disk full"), PermissionError("held open")):
+            with self.subTest(fail=type(fail).__name__):
+                with mock.patch.object(self.s, "_save_state", side_effect=fail), \
+                        self.assertRaises(self.s.Conflict) as e:
+                    self.act("done", fid)
+                self.assertIn(str(fail), str(e.exception))
+                self.assertEqual(self.hot.read_bytes(), before)  # nothing changed: the failure is true
+                self.assertFalse(self.path.exists())
+                self.assertIn(fid, [i["id"] for i in self.s.current(FRI, [], model_up=False)["facts"]])
+                self.assertEqual(self.asides(), [])
+        self.assertTrue(self.act("done", fid)["struck"])  # and the next press works
+        self.assertIn(fid, self.state()["done"])
+
+    def test_a_failed_state_save_after_he_edited_keeps_the_strike_and_says_so(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+
+        def edit_then_fail(s, c=None):
+            self.hot.write_bytes(self.hot.read_bytes() + b"- Saved after the strike\n")
+            raise self.s.Conflict("disk full")
+        with mock.patch.object(self.s, "_save_state", side_effect=edit_then_fail), \
+                self.assertRaises(self.s.Conflict) as e:
+            self.act("done", fid)
+        self.assertEqual(str(e.exception), self.s._c()["words"]["struck_not_saved"].format(
+            source="hot.md", why="disk full"))
+        text = self.hot.read_text(encoding="utf-8")
+        self.assertIn("- Saved after the strike", text)  # his edit is never undone
+        self.assertIn("~~Renew the library books~~", text)
+        self.assertEqual(self.asides(), [])
+
+    def test_a_note_left_aside_by_a_stopped_hub_is_put_back(self):
+        fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
+        t = self.s._c()["txn"]
+        left = self.hot.with_name(t["tmp_prefix"] + self.hot.name + ".abc123" + t["aside_suffix"])
+        os.replace(self.hot, left)  # the hub stopped between moving it aside and putting it back
+        self.assertTrue(self.act("done", fid)["struck"])
+        self.assertIn("~~Renew the library books~~", self.hot.read_text(encoding="utf-8"))
+        self.assertFalse(left.exists())
+
+    def test_a_swap_that_keeps_failing_is_a_conflict_and_keeps_the_old_state(self):
+        a, b = [f["id"] for f in self.facts_.values() if not f["line"]][:2]
+        self.act("done", a)
+        before = self.path.read_bytes()
+        with mock.patch.object(self.s.os, "replace", side_effect=PermissionError("held open")) as rep, \
+                self.assertRaises(self.s.Conflict) as e:
+            self.act("snooze", b)
+        self.assertEqual(rep.call_count, self.T["replace_tries"])
+        self.assertIn("PermissionError: held open", str(e.exception))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(list(self.review.rglob("*" + self.T["tmp_suffix"])), [])  # its temporary file cleared
+        self.assertNotIn(b, self.s.hidden(self.s.load_state(FRI), FRI))  # the item stays on the card
+
+    def test_a_swap_that_fails_once_is_tried_again(self):
+        a = next(f["id"] for f in self.facts_.values() if not f["line"])
+        real, n = os.replace, []
+
+        def flaky(src, dst):
+            n.append(1)
+            if len(n) == 1:
+                raise PermissionError("a reader has it open")
+            return real(src, dst)
+        with mock.patch.object(self.s.os, "replace", side_effect=flaky):
+            self.act("done", a)
+        self.assertIn(a, self.state()["done"])
+
+    def test_each_write_has_its_own_temporary_file(self):
+        names, real = [], tempfile.mkstemp
+
+        def spy(*a, **kw):
+            fd, name = real(*a, **kw)
+            names.append(name)
+            return fd, name
+        ids = [f["id"] for f in self.facts_.values() if not f["line"]][:2]
+        with mock.patch.object(self.s.tempfile, "mkstemp", side_effect=spy):
+            for i in ids:
+                self.act("snooze", i)
+        self.assertEqual(len(set(names)), 2)
+        for n in names:
+            self.assertTrue(Path(n).name.startswith(self.T["tmp_prefix"] + self.path.name + "."), n)
+
+    def test_a_state_file_that_cannot_be_read_is_not_written_over(self):
+        a, b = [f["id"] for f in self.facts_.values() if not f["line"]][:2]
+        self.act("done", a)
+        before = self.path.read_bytes()
+        real = Path.read_text
+
+        def locked(p, *a, **kw):
+            if p == self.path:
+                raise PermissionError("locked by a backup")
+            return real(p, *a, **kw)
+        with mock.patch.object(Path, "read_text", locked), self.assertRaises(self.s.Conflict):
+            self.act("done", b)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_lock_that_stays_busy_is_a_conflict(self):
+        self.cfg["suggest"]["txn"]["lock_wait_s"] = 0.1
+        self._write_cfg()
+        a = next(f["id"] for f in self.facts_.values() if not f["line"])
+        held, release = threading.Event(), threading.Event()
+
+        def holder():
+            with self.s._held(self.T["state_lock"], self.s._c()):
+                held.set()
+                release.wait(10)
+        t = threading.Thread(target=holder)
+        t.start()
+        held.wait(10)
+        try:
+            with self.assertRaises(self.s.Conflict) as e:
+                self.act("done", a)
+            self.assertEqual(str(e.exception), self.W["busy_state"])
+        finally:
+            release.set()
+            t.join(10)
+        self.assertFalse(self.path.exists())
+        self.act("done", a)  # free again: saved
+        self.assertIn(a, self.state()["done"])
+
+
 class CardTest(Base):
     def test_card_has_three_items_buttons_link_and_why_these(self):
         d = self.s.current(FRI, [], model_up=False)
@@ -366,6 +642,14 @@ class HttpTest(Base):
         self.assertEqual(code, 200, body)
         self.assertIn(self.fid, json.loads((self.review / SHIPPED["suggest"]["state_file"]).read_text())["done"])
 
+    def test_a_press_not_saved_is_a_conflict_with_the_reason(self):
+        why = SHIPPED["suggest"]["words"]["busy_state"]
+        with mock.patch.object(self.s, "_save_state", side_effect=self.s.Conflict(why)):
+            code, body = self.post(SHIPPED["suggest"]["http_path"], {"action": "snooze", "id": self.fid})
+        self.assertEqual(code, SHIPPED["suggest"]["txn"]["conflict_status"])
+        self.assertEqual(body.decode("utf-8"), why)
+        self.assertFalse((self.review / SHIPPED["suggest"]["state_file"]).exists())
+
     def test_other_posts_and_foreign_pages_are_refused(self):
         p = SHIPPED["suggest"]["http_path"]
         self.assertEqual(self.post("/", {})[0], 405)
@@ -375,6 +659,105 @@ class HttpTest(Base):
                                    headers={"Content-Type": "application/json", "Origin": "http://evil.example"})[0], 403)
         self.assertEqual(self.post(p, {"action": "explode", "id": self.fid})[0], 400)
         self.assertFalse((self.review / SHIPPED["suggest"]["state_file"]).exists())
+
+
+NODE = shutil.which("node")
+PAGE = Path(__file__).with_name("live_page")
+# app.js under node with just enough of a page for the Do next card: two items (A, B), each with
+# Done / Snooze and its said line, a fetch the test answers when it likes, and redraws meanwhile.
+HARNESS = r"""
+const fs = require("fs"), vm = require("vm");
+const listeners = {}, answers = [];
+let btns = [], saids = [], posts = [];
+const li = () => ({cls: new Set(), classList: {toggle(c, on) { on ? this.o.cls.add(c) : this.o.cls.delete(c); }}});
+function redraw(ids) {  // the board's HTML replaced: new, enabled buttons, then draw()'s sgShow()
+  btns = []; saids = [];
+  for (const id of ids) {
+    const row = li(); row.classList.o = row;
+    for (const a of ["done", "snooze"])
+      btns.push({dataset: {suggest: a, id, url: "/suggest"}, textContent: a, disabled: false, attrs: {},
+                 setAttribute(k, v) { this.attrs[k] = v; }, closest(s) { return s === "li" ? row : s === "button[data-suggest]" ? this : null; }, row});
+    saids.push({dataset: {sgSaid: id, busy: "Saving..."}, textContent: ""});
+  }
+  ctx.sgShow();
+}
+const document = {hidden: true, documentElement: {style: {setProperty() {}, removeProperty() {}}, dataset: {}},
+  addEventListener(t, f) { (listeners[t] = listeners[t] || []).push(f); },
+  getElementById() { return null; },
+  querySelectorAll(sel) { return sel === "button[data-suggest]" ? btns : sel === "[data-sg-said]" ? saids : []; }};
+const ctx = vm.createContext({document, location: {search: ""}, URLSearchParams, console, setTimeout, clearTimeout,
+  matchMedia: () => ({matches: false, addEventListener() {}}), addEventListener() {}, confirm: () => true,
+  localStorage: {getItem() { return null; }, setItem() {}}, Date, JSON, Promise, String, Object, Math, Set,
+  fetch(url, opt) {
+    if (opt && opt.method === "POST") { posts.push(JSON.parse(opt.body)); return new Promise(res => answers.push(res)); }
+    return Promise.resolve({ok: false, text: () => Promise.resolve("no data in this test")});
+  }});
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
+ctx.sgShow = vm.runInContext("sgShow", ctx);
+const click = (id, a) => listeners.click.filter(f => String(f).includes("data-suggest]")).forEach(
+  f => f({target: btns.find(b => b.dataset.id === id && b.dataset.suggest === a)}));
+const state = () => Object.fromEntries(["A", "B"].filter(id => btns.some(b => b.dataset.id === id)).map(id => {
+  const mine = btns.filter(b => b.dataset.id === id);
+  return [id, {disabled: mine.map(b => b.disabled), busy: mine[0].attrs["aria-busy"], gone: mine[0].row.cls.has("gone"),
+               said: saids.find(s => s.dataset.sgSaid === id).textContent}];
+}));
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
+(async () => {
+  const out = {};
+  redraw(["A", "B"]);
+  click("A", "done");
+  click("A", "snooze");  // Snooze while Done is out on the same item: nothing sent
+  click("B", "snooze");  // another item: its own press
+  out.pressed = state();
+  out.posts = posts.slice();
+  redraw(["A", "B"]);  // an update arrives while both are out
+  out.redrawn = state();
+  answers[0]({ok: false, status: 409, text: () => Promise.resolve("hot.md changed while saving")});
+  answers[1]({ok: true, json: () => Promise.resolve({ok: true})});
+  await settle();
+  out.answered = state();
+  redraw(["A", "B"]);  // a redraw that still has B (built before the write): kept dimmed
+  out.after = state();
+  redraw(["A"]);  // B left the card
+  redraw(["A", "B"]);  // and came back later (its snooze ran out): a fresh item
+  out.back = state();
+  click("A", "done");  // A again, after its conflict
+  out.again = state();
+  out.posts2 = posts.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipUnless(NODE, "node is not on PATH")
+class PageButtonsTest(unittest.TestCase):
+    def test_pending_presses_survive_redraws_and_a_conflict_keeps_the_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "harness.js"
+            script.write_text(HARNESS, encoding="utf-8")
+            run = subprocess.run([NODE, str(script), str(PAGE / "app.js")],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        out = json.loads(run.stdout.strip().splitlines()[-1])
+        busy = {"disabled": [True, True], "busy": "true", "gone": False, "said": "Saving..."}
+        for when in ("pressed", "redrawn"):
+            self.assertEqual(out[when], {"A": busy, "B": busy}, when)
+        self.assertEqual(out["posts"], [{"action": "done", "id": "A"}, {"action": "snooze", "id": "B"}])
+        conflict = {"disabled": [False, False], "busy": "false", "gone": False, "said": "hot.md changed while saving"}
+        saved = {"disabled": [True, True], "busy": "false", "gone": True, "said": ""}
+        for when in ("answered", "after"):
+            self.assertEqual(out[when], {"A": conflict, "B": saved}, when)
+        self.assertEqual(out["back"]["B"], {"disabled": [False, False], "busy": "false", "gone": False, "said": ""})
+        self.assertEqual(out["again"]["A"], busy)  # pressed again: its reason replaced by the press
+        self.assertEqual(out["posts2"], 3)
+
+
+class CardMarkupTest(Base):
+    def test_each_item_has_its_said_line_with_the_busy_word(self):
+        d = self.s.current(FRI, [], model_up=False)
+        html = self.s.card(d)
+        for it in d["items"]:
+            self.assertIn(f'data-sg-said="{it["id"]}" data-busy="{SHIPPED["suggest"]["words"]["busy"]}"', html)
 
 
 class ConfigTest(unittest.TestCase):

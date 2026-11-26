@@ -14,6 +14,9 @@ Seven stages, in this order:
   4b. chats     -- nightly_chat_import.py: new Claude Code / Codex sessions (and
                    a claude.ai export left in ~/Downloads) become Calendar/Chats
                    notes, committed on their own as "Nightly chat import"
+                   then topic_hubs.py rebuilds the Calendar/Topics hubs that
+                   link every log by topic (only changed hubs, vault lock)
+                   and link_related_logs.py refreshes each log's Related block
   4c. prep      -- next_lecture.py: a Denisse/Drafts prep note per module for
                    the next lecture still at files-only (silent if none)
   5. commit     -- commits ONLY the files this job writes
@@ -50,6 +53,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, REPO)
 import settings  # noqa: E402
+import no_window  # noqa: E402  the night job opens no console window for anything it starts
+
+no_window.install()
+from orchestra import gamemode  # noqa: E402
+
+if gamemode.is_on() and "--dry" not in sys.argv:  # Chuen is playing: the vault job waits for tomorrow
+    print(f"nightly: skipped ({gamemode.CFG['tick_result']})")
+    sys.exit(0)
 
 VAULT = settings.vault()
 MODULES = os.path.join(VAULT, "Atlas", "Academic", "SEM 1 Modules")
@@ -222,6 +233,28 @@ chats = nightly_chat_import.run(VAULT, apply=not DRY, commit=not DRY, say=say)
 if chats["commit"] == "failed":
     git_error = True
 
+# -- 4b'. topic hubs ----------------------------------------------------------
+# scripts/topic_hubs.py: Calendar/Topics links every chat and session log by
+# topic (topics and patterns in topic_hubs.json), so tonight's new logs are
+# no orphans in graph view. Under the vault lock; only hubs whose content
+# changed are rewritten and committed. Never fatal.
+import topic_hubs  # noqa: E402
+hubs = topic_hubs.nightly_step(VAULT, say, apply=not DRY, commit=not DRY)
+if hubs["commit"] == "failed":
+    git_error = True
+
+# -- 4b''. related links ------------------------------------------------------
+# scripts/link_related_logs.py: every log under the log folders in
+# related_links.json gets its marked "Related" block (the notes it talks
+# about, similar logs, and topic:: <name> for the graph colours). Re-running
+# only replaces its own block; each write is replace-if-unchanged under the
+# vault lock, the old text is backed up first (newest keep_backups kept) and
+# only the logs it changed are committed. Never fatal.
+import link_related_logs  # noqa: E402
+related = link_related_logs.nightly_step(VAULT, say, apply=not DRY, commit=not DRY)
+if related["commit"] == "failed":
+    git_error = True
+
 # -- 4c. prep for the next lecture ------------------------------------------
 # scripts/next_lecture.py: one Denisse/Drafts prep note per module for the
 # newest week still at files-only (or dated in the next 3 days), from file
@@ -288,7 +321,7 @@ else:
 line = (f"{datetime.now():%Y-%m-%d %H:%M}  contract_rc={contract.returncode} "
         f"off_convention={odd} pending_writeups={len(pending)} "
         f"draft_cases={drafts} chats={chats['imported']} "
-        f"chat_failures={chats['failed']} prep={prep} backup={backup}{' DRY' if DRY else ''}")
+        f"chat_failures={chats['failed']} topic_hubs={len(hubs['changed'])} related={len(related['changed'])} prep={prep} backup={backup}{' DRY' if DRY else ''}")
 os.makedirs(os.path.dirname(LOG), exist_ok=True)
 with open(LOG, "a", encoding="utf-8") as f:
     f.write(line + "\n")

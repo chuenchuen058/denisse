@@ -15,7 +15,7 @@ import datetime as dt
 import subprocess
 from pathlib import Path
 
-from . import conf, handoff
+from . import conf, handoff, months
 
 
 def _c() -> dict:
@@ -23,7 +23,11 @@ def _c() -> dict:
 
 
 def note_path(vault: Path, date: str) -> Path:
-    return vault / _c()["note"].format(date=date)
+    """The day's note in its month folder; a note for that day already in the chats
+    folder or any month folder (one written before the vault tidy) is used where it is."""
+    p = vault / _c()["note"].format(date=date, month=months.folder(date))
+    flat = vault / _c()["note"].format(date=date, month="")  # "a//b" is "a/b" to pathlib
+    return months.find(flat.parent, p.name) or p
 
 
 def _guard(vault: Path, p: Path) -> None:
@@ -68,9 +72,10 @@ def save(writer: str, body: str, vault: Path | None = None, now: dt.datetime | N
     git = list(c["git"])
     try:
         subprocess.run([*git, "add", "--", *files], cwd=vault, check=True, capture_output=True,
-                       text=True, timeout=c["git_timeout_s"])
+                       text=True, encoding="utf-8", errors="replace", timeout=c["git_timeout_s"])
         subprocess.run([*git, "commit", "-q", "-m", w["commit"].format(**kw), "--", *files], cwd=vault,
-                       check=True, capture_output=True, text=True, timeout=c["git_timeout_s"])
+                       check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=c["git_timeout_s"])
         out["committed"] = True
     except (OSError, subprocess.SubprocessError) as exc:
         out["error"] = (getattr(exc, "stderr", "") or str(exc)).strip()

@@ -27,7 +27,12 @@ import testing_git  # noqa: E402
 # Worker lane: writes FAKE_EDITS ({path: text}) into its worktree, commits, reports PASS.
 FAKE_WORKER = textwrap.dedent("""
     import os, sys, subprocess, pathlib, json
-    sys.stdin.read()
+    prompt = sys.stdin.read()
+    if os.environ.get("FAKE_PROMPT_FILE"):
+        pathlib.Path(os.environ["FAKE_PROMPT_FILE"]).write_text(prompt)
+    if os.environ.get("FAKE_START_FILE"):
+        start = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        pathlib.Path(os.environ["FAKE_START_FILE"]).write_text(start)
     for path, text in json.loads(os.environ.get("FAKE_EDITS", "{}")).items():
         p = pathlib.Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -65,32 +70,37 @@ Do {slug}.
 """
 LIB = 'def greet():\n    return "hi"\n'
 CHECK_LIB = 'import unittest, lib\n\nclass T(unittest.TestCase):\n    def test(self):\n        self.assertEqual(lib.greet(), "hi")\n'
-ENV = ("FAKE_EDITS", "FAKE_VERDICT", "FAKE_REVIEW_FLAG")
+ENV = ("FAKE_EDITS", "FAKE_VERDICT", "FAKE_REVIEW_FLAG", "FAKE_PROMPT_FILE", "FAKE_START_FILE",
+       "ORCHESTRA_RERUN_FROM_MASTER")
+
+
+def build_integration_repo(repo):
+    """The repo every IntegrationTest starts from (built once per class, copied per test)."""
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.name", "t")
+    g("config", "user.email", "t@t")
+    (repo / ".gitignore").write_text(".review/*\n.venv\n")
+    (repo / "orchestra").mkdir()
+    shutil.copy(HERE / "review_prompt.md", repo / "orchestra" / "review_prompt.md")
+    (repo / "lib.py").write_text(LIB)
+    (repo / "check_lib.py").write_text(CHECK_LIB)
+    g("add", ".")
+    g("commit", "-qm", "init")
+    (repo / ".venv").mkdir()
+    (repo / ".venv" / "keep.txt").write_text("real venv")
+    (repo / ".review").mkdir()
+    (repo / ".review" / "lanes.json").write_text(json.dumps({
+        "fake": [sys.executable, "-c", FAKE_WORKER],
+        "reviewer": [sys.executable, "-c", FAKE_REVIEWER]}))
 
 
 class IntegrationTest(unittest.TestCase):
     def setUp(self):
         testing_git.hermetic_git(self)  # first: no inherited GIT_* reaches a real repo
         self.tmp = Path(tempfile.mkdtemp())
-        self.repo = self.tmp / "repo"
-        self.repo.mkdir()
-        self.git("init", "-q", "-b", "main")
-        self.git("config", "user.name", "t")
-        self.git("config", "user.email", "t@t")
-        (self.repo / ".gitignore").write_text(".review/*\n.venv\n")
-        (self.repo / "orchestra").mkdir()
-        shutil.copy(HERE / "review_prompt.md", self.repo / "orchestra" / "review_prompt.md")
-        (self.repo / "lib.py").write_text(LIB)
-        (self.repo / "check_lib.py").write_text(CHECK_LIB)
-        self.git("add", ".")
-        self.git("commit", "-qm", "init")
-        (self.repo / ".venv").mkdir()
-        (self.repo / ".venv" / "keep.txt").write_text("real venv")
-        (self.repo / ".review").mkdir()
+        self.repo = testing_git.from_template(self, self.tmp / "repo", build_integration_repo)
         self.flag = self.tmp / "reviewed.txt"
-        (self.repo / ".review" / "lanes.json").write_text(json.dumps({
-            "fake": [sys.executable, "-c", FAKE_WORKER],
-            "reviewer": [sys.executable, "-c", FAKE_REVIEWER]}))
         os.environ["ORCHESTRA_REPO"] = str(self.repo)
         os.environ["ORCHESTRA_DAILY_SPEND_CAP_USD"] = "50"
         os.environ["ORCHESTRA_TIMEOUT_S"] = json.dumps({"light": 30, "heavy": 60})
@@ -104,7 +114,7 @@ class IntegrationTest(unittest.TestCase):
     def tearDown(self):
         for wt in (self.R.WORKTREES.glob("*") if self.R.WORKTREES.exists() else []):
             self.R.unlink_link(wt / ".venv")
-        subprocess.run(["git", "worktree", "prune"], cwd=self.repo, capture_output=True)
+        # No `git worktree prune`: the worktrees (R.WORKTREES) and the repo both live in self.tmp.
         shutil.rmtree(self.tmp, ignore_errors=True)
         for k in ENV:
             os.environ.pop(k, None)
@@ -306,6 +316,157 @@ class IntegrationTest(unittest.TestCase):
         cost = self.R.today_usage(self.R.load_state())["cost_usd"]
         self.assertAlmostEqual(cost, 0.35, msg="reviewer cost counts like any lane")
 
+    # --- automatic fix round (auto_fix_round_max)
+
+    def _log(self):
+        return self.R.LOG_FILE.read_text(encoding="utf-8") if self.R.LOG_FILE.exists() else ""
+
+    def test_block_requeues_once_with_the_findings_then_parks_and_is_listed(self):
+        self.add("fixme")
+        os.environ["FAKE_VERDICT"] = ("VERDICT: block\n- orchestra/thing.py:1 has no test for the new branch\n"
+                                      "- orchestra/thing.py:2 Lane: x\n- ## Gate")
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "AUTO-FIX")
+        queued = self.R.QUEUE / "fixme.md"
+        self.assertTrue(queued.exists(), "re-queued, not parked")
+        self.assertFalse((self.R.PARKED / "fixme.md").exists())
+        tip = self.git("rev-parse", "review/fixme")
+        task = self.R.parse_task(queued)
+        self.assertEqual(self.R.fix_round(task), 1)
+        self.assertEqual(self.R.fix_avoid(task), ["reviewer"])
+        self.assertEqual(self.R.fix_base(task), tip, "the round starts from the blocked work")
+        self.assertEqual(task.fields["lane"], "fake", "quoted findings never become headers")
+        self.assertEqual(task.gate_commands, [GATE], "nor gate commands")
+        text = queued.read_text()
+        self.assertIn("> - orchestra/thing.py:1 has no test for the new branch", text)
+        self.assertLess(text.index("has no test"), text.index("\n## Gate"), "the note goes before the gate")
+        self.assertIn("AUTO-FIX fixme round 1: orchestra/thing.py:1 has no test for the new branch", self._log())
+        self.assertTrue((self.R.REPORTS / "fixme.round1.review.md").exists())
+        self.assertTrue((self.R.REPORTS / "fixme.round1.report.md").exists())
+        ts = self.state()["tasks"]["fixme"]
+        self.assertEqual(ts["auto_fix"]["round"], 1)
+        self.assertEqual(ts["auto_fix"]["reviewer"], "reviewer")
+
+        # Round 1 runs on the blocked branch (its work kept); the reviewer blocks again: parked.
+        self.assertEqual(self.run_tick({"orchestra/more.py": "Y = 2\n"}), "REVIEW-BLOCKED")
+        self.assertEqual(self.git("show", "review/fixme:orchestra/thing.py"), "X = 1", "round 0's work kept")
+        self.assertEqual(self.git("show", "review/fixme:orchestra/more.py"), "Y = 2")
+        self.assertIn("orchestra/thing.py", self.flag.read_text().split("## Diff")[-1],
+                      "the second review sees the whole branch")
+        why = (self.R.PARKED / "fixme.why.txt").read_text()
+        self.assertIn("reviewer blocked it", why)
+        self.assertIn("1 of 1 automatic fix round(s) already used", why)
+        self.assertEqual(self._log().count("AUTO-FIX fixme"), 1, "only one automatic round")
+        parked = self.R.parse_task(self.R.PARKED / "fixme.md")
+        self.assertEqual(self.R.fix_base(parked), "", "a manual requeue starts fresh")
+        self.assertEqual(self.R.fix_round(parked), 1)
+        import aftercare
+        lines = aftercare.waiting_lines(queue_dir=self.R.QUEUE, parked_dir=self.R.PARKED,
+                                        state=self.state(), now=self.R.now())
+        self.assertTrue(any("`fixme`" in l and "automatic fix round" in l for l in lines), lines)
+
+    def test_block_naming_a_forbidden_area_parks_not_requeued(self):
+        self.add("forbid")
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n- orchestra/thing.py:3 pushes the branch to origin"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "REVIEW-BLOCKED")
+        self.assertTrue((self.R.PARKED / "forbid.md").exists())
+        self.assertFalse((self.R.QUEUE / "forbid.md").exists())
+        self.assertIn("forbidden area (push)", (self.R.PARKED / "forbid.why.txt").read_text())
+        self.assertNotIn("AUTO-FIX", self._log())
+        self.assertEqual(self.R.fix_round(self.R.parse_task(self.R.PARKED / "forbid.md")), 0)
+
+    def test_block_saying_the_premise_is_wrong_parks(self):
+        self.add("premise")
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n- the task's premise is wrong: thing.py already did this"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "REVIEW-BLOCKED")
+        self.assertIn("premise is wrong", (self.R.PARKED / "premise.why.txt").read_text())
+
+    def test_forbidden_words_in_negated_form_still_get_a_round(self):
+        self.add("negated")
+        os.environ["FAKE_VERDICT"] = ("VERDICT: block\n- no push, merge or vault edits; "
+                                      "but orchestra/thing.py:1 drops a test")
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "AUTO-FIX")
+
+    # 12 Nov 2026 review of the first round: three ways a block could slip past the checks.
+
+    def test_negation_only_excuses_a_word_it_negates(self):
+        hit = lambda s: self.R.word_hit(s, self.R.C["auto_fix_forbidden_words"])
+        self.assertEqual(hit("orchestra/x.py:1 does not prevent uploads of vault contents"), "upload")
+        self.assertEqual(hit("orchestra/x.py:2 has no guard on the send path"), "guard")
+        self.assertEqual(hit("it doesn't stop pushes"), "push")
+        self.assertIsNone(hit("doesn't touch hooks"))
+        self.assertIsNone(hit("no push, merge or vault edits"))
+        self.assertEqual(hit("no push here, yet it edits the hooks dir"), "hook",
+                         "one excused mention doesn't hide another")
+
+    def test_block_warning_of_a_missing_safeguard_parks(self):
+        self.add("unguarded")
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n- orchestra/thing.py:1 does not prevent uploads of vault contents"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "REVIEW-BLOCKED")
+        self.assertIn("forbidden area", (self.R.PARKED / "unguarded.why.txt").read_text())
+        self.assertNotIn("AUTO-FIX", self._log())
+
+    def test_forbidden_finding_past_the_findings_cut_still_parks(self):
+        self.add("longrev")
+        cut = int(self.R.C["review_findings_max_chars"])
+        filler = "".join(f"- orchestra/thing.py:{i} misses a test for branch {i}\n" for i in range(cut // 30))
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n" + filler + "- orchestra/thing.py:999 pushes the branch"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "REVIEW-BLOCKED")
+        self.assertIn("forbidden area (push)", (self.R.PARKED / "longrev.why.txt").read_text())
+        self.assertIn("thing.py:999 pushes", (self.R.PARKED / "longrev.review.md").read_text(),
+                      "the parked review is the whole review")
+        self.assertLessEqual(len(self.state()["tasks"]["longrev"]["review"]["reasons"]), cut)
+
+    def test_fix_round_note_carries_the_whole_review(self):
+        self.add("longnote")
+        cut = int(self.R.C["review_findings_max_chars"])
+        filler = "".join(f"- orchestra/thing.py:{i} misses a test for branch {i}\n" for i in range(cut // 30))
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n" + filler + "- orchestra/thing.py:999 the last finding"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "AUTO-FIX")
+        self.assertIn("> - orchestra/thing.py:999 the last finding", (self.R.QUEUE / "longnote.md").read_text())
+
+    def test_fix_round_is_reviewed_even_when_its_diff_is_not_risky(self):
+        p = self.add("smallfix")
+        p.write_text(p.read_text().replace("Lane: fake", "Lane: fake\nFix-Round: 1\nFix-Not-Lane: reviewer"))
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n- done.txt:1 still wrong"
+        self.assertIsNone(self.R.risk("HEAD"), "sanity")
+        self.assertEqual(self.run_tick({"done.txt": "x"}), "REVIEW-BLOCKED")
+        self.assertTrue(self.flag.exists(), "the reviewer ran on a non-risky fix round")
+        self.assertFalse((self.repo / "done.txt").exists(), "not merged unreviewed")
+        self.assertIn("automatic fix round 1", self.state()["tasks"]["smallfix"]["review"]["why"])
+
+    def test_a_block_without_findings_parks(self):
+        self.add("mute2")
+        os.environ["FAKE_VERDICT"] = "Looks good to me!"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "REVIEW-BLOCKED")
+        self.assertIn("no findings", (self.R.PARKED / "mute2.why.txt").read_text())
+
+    def test_round_cap_zero_turns_it_off(self):
+        self.add("off2")
+        self.R.C["auto_fix_round_max"] = 0
+        os.environ["FAKE_VERDICT"] = "VERDICT: block\n- orchestra/thing.py:1 has no test"
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "REVIEW-BLOCKED")
+        self.assertIn("0 of 0", (self.R.PARKED / "off2.why.txt").read_text())
+
+    def test_fix_round_never_runs_on_the_blocking_lane(self):
+        # Here "fake" is the only task lane: a round it blocked waits rather than run on it.
+        self.R.C["lane_argv"] = {}  # only .review/lanes.json's lanes, whatever is on PATH
+        p = self.add("avoid")
+        p.write_text(p.read_text().replace("Lane: fake", "Lane: fake\nFix-Round: 1\nFix-Not-Lane: fake"))
+        st = self.R.load_state()
+        task = next(t for t in self.R.route(self.R.load_queue(), st) if t.slug == "avoid")
+        self.assertEqual(task.lane, "fake")
+        self.assertIn("waiting for a lane other than fake", self.R.why_not_runnable(task, st))
+        self.assertIsNone(self.R.pick([task], st))
+        self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "idle")
+        # With a second lane configured, the same round goes there.
+        lanes = json.loads((self.repo / ".review" / "lanes.json").read_text())
+        lanes["other"] = lanes["fake"]
+        (self.repo / ".review" / "lanes.json").write_text(json.dumps(lanes))
+        st = self.R.load_state()
+        task = next(t for t in self.R.route(self.R.load_queue(), st) if t.slug == "avoid")
+        self.assertEqual(task.lane, "other")
+        self.assertIsNone(self.R.why_not_runnable(task, st))
+
     def test_reviewer_ok_merges(self):
         self.add("risky-ok")
         self.assertEqual(self.run_tick({"orchestra/thing.py": "X = 1\n"}), "PASS")
@@ -381,6 +542,71 @@ class IntegrationTest(unittest.TestCase):
         tip = self.git("rev-parse", branch)
         self.R.remove_worktree(wt, branch, delete_branch=True)
         self.assertEqual(list(self.keep_refs("gone").values()), [tip])
+
+    # --- a re-run starts from current master (13 Nov 2026: six re-runs blocked for unrequested
+    # changes their old, stacked branches carried)
+
+    def stacked_and_parked(self, slug):
+        """A parked task whose branch carries another task's change, and a master that moved on
+        since: what a plain requeue.py re-run finds. Returns the old branch tip."""
+        task, wt, branch = self.worked(slug, {"other_task.txt": "another task's change"})
+        self.R.remove_worktree(wt, branch, delete_branch=False)
+        (self.R.REPORTS / f"{slug}.md").unlink()
+        self.R.PARKED.mkdir(parents=True, exist_ok=True)
+        task.path.replace(self.R.PARKED / f"{slug}.md")
+        (self.repo / "moved.txt").write_text("master moved on")
+        self.git("add", "moved.txt")
+        self.git("commit", "-qm", "master moved")
+        return self.git("rev-parse", branch)
+
+    def requeue(self, slug, merge_only=False):
+        import requeue
+        Q = importlib.reload(requeue)
+        Q.requeue(slug, "re-run", merge_only=merge_only)
+
+    def test_full_requeue_starts_from_current_master_and_keeps_the_old_branch(self):
+        old_tip = self.stacked_and_parked("redo")
+        master = self.head()
+        self.requeue("redo")
+        prompt, start = self.tmp / "prompt.txt", self.tmp / "start.txt"
+        os.environ["FAKE_PROMPT_FILE"], os.environ["FAKE_START_FILE"] = str(prompt), str(start)
+        self.assertEqual(self.run_tick({"done.txt": "the fresh lane's work"}), "PASS")
+        self.assertEqual(start.read_text(), master, "the lane's branch head was current master")
+        kept = self.keep_refs("redo")
+        self.assertEqual(list(kept.values()), [old_tip], "the old commits are kept under the keep prefix")
+        ref = next(iter(kept))
+        self.assertEqual(self.git("show", f"{ref}:other_task.txt"), "another task's change")
+        self.assertIn(self.R.C["rerun_keep_note"].format(ref=ref), prompt.read_text(),
+                      "the prompt names the keep ref")
+        self.assertEqual((self.repo / "done.txt").read_text(), "the fresh lane's work")
+        self.assertFalse((self.repo / "other_task.txt").exists(), "the old branch's other change never landed")
+        self.assertEqual(self.R.RERUN_KEPT, {}, "the note is used once")
+
+    def test_first_run_prompt_names_no_keep_ref(self):
+        self.add("first")
+        prompt = self.tmp / "prompt.txt"
+        os.environ["FAKE_PROMPT_FILE"] = str(prompt)
+        self.assertEqual(self.run_tick({"done.txt": "x"}), "PASS")
+        self.assertNotIn(self.R.C["keep_ref_prefix"], prompt.read_text())
+
+    def test_switch_off_reruns_on_the_old_branch_still_kept(self):
+        old_tip = self.stacked_and_parked("reuse")
+        self.requeue("reuse")
+        self.R.C["rerun_from_master"] = False
+        start = self.tmp / "start.txt"
+        os.environ["FAKE_START_FILE"] = str(start)
+        self.assertEqual(self.run_tick({"done.txt": "more work"}), "PASS")
+        self.assertEqual(start.read_text(), old_tip, "off: the lane continued the old branch")
+        self.assertEqual(list(self.keep_refs("reuse").values()), [old_tip], "and it was kept first anyway")
+
+    def test_merge_only_requeue_merges_the_old_branch_as_today(self):
+        old_tip = self.stacked_and_parked("mo-old")
+        self.requeue("mo-old", merge_only=True)
+        self.assertEqual(self.run_tick({"done.txt": "a fresh lane's work"}), "PASS")
+        self.assertFalse((self.R.REPORTS / "mo-old.lane.log").exists(), "no lane ran")
+        self.assertEqual(self.git("rev-parse", "HEAD^2"), old_tip, "the old branch itself was merged")
+        self.assertEqual((self.repo / "other_task.txt").read_text(), "another task's change")
+        self.assertEqual(self.keep_refs("mo-old"), {}, "nothing reset, so nothing needed keeping")
 
     def merge_only_task(self, slug):
         import requeue

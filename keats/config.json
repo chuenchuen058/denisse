@@ -2,12 +2,20 @@
   "_help": "KEATS_CONFIG may name a replacement config. DENISSE_VAULT/settings.vault() locates the vault; no personal course list or captured filenames belong in this repository. DOM queries are OR lists; within each query tag/attrs are AND, attribute values are regexes.",
   "paths": {
     "manifest": "Atlas/Academic/SEM 1 Modules/.keats-manifest.json",
-    "profile": "%LOCALAPPDATA%/Denisse/keats/chrome",
+    "profile": "%USERPROFILE%/.denisse/keats/chrome",
     "ready": "session.ready",
     "lock": "pull.lock",
-    "never_write": [".obsidian", ".git"],
+    "never_write": [
+      ".obsidian",
+      ".git"
+    ],
     "week": "Week {week}",
-    "note": "{module} Week {week}.md"
+    "note": "{module} Week {week}.md",
+    "_profile": "Outside AppData on purpose (16 Nov 2026): processes started by the Claude desktop app are MSIX-packaged, so %LOCALAPPDATA% writes land in Claude's private Packages\\Claude_*\\LocalCache copy. A sign-in done from there was invisible to the scheduled task and to Chuen's own terminal, so every run looked signed out.",
+    "log": "pull.log",
+    "state": "pull-state.json",
+    "resolved": "resolved.json",
+    "_run_files": "log, state and resolved sit in the profile folder. log: this run, one line per course and file (the Atrium page shows its tail). state: running/done/failed with the pid, for the page. resolved: resource pages already resolved to their files, so a run where nothing is new does not fetch every resource page again."
   },
   "browser": {
     "channel": "chrome",
@@ -20,38 +28,160 @@
     "login_timeout_s": 600,
     "login_poll_ms": 500,
     "wait_until": "domcontentloaded",
-    "force_download": {"forcedownload": "1"},
+    "force_download": {
+      "forcedownload": "1"
+    },
     "login_url": "(?i)/login/|login\\.microsoftonline\\.com|/adfs/|/saml/",
-    "login_dom": [{"tag": "input", "attrs": {"type": "(?i)^password$"}}, {"attrs": {"id": "^page-login-index$"}}],
-    "authenticated_dom": [{"tag": "a", "attrs": {"href": "/login/logout\\.php"}}]
+    "login_dom": [
+      {
+        "tag": "input",
+        "attrs": {
+          "type": "(?i)^password$"
+        }
+      },
+      {
+        "attrs": {
+          "id": "^page-login-index$"
+        }
+      }
+    ],
+    "authenticated_dom": [
+      {
+        "tag": "a",
+        "attrs": {
+          "href": "/login/logout\\.php"
+        }
+      }
+    ],
+    "_settle": "16 Nov 2026: `keats pull` died with 'Page.content: Unable to retrieve content because the page is navigating' - KEATS bounced through the Microsoft SSO redirect after goto() returned. snapshot() now waits out navigation (snapshot_retries reads, login_poll_ms apart), and an unattended run gives a redirect up to settle_s to land on an authenticated page before deciding the session has expired.",
+    "settle_s": 20,
+    "snapshot_retries": 20,
+    "budget_s": 240,
+    "_budget": "23 Nov 2026: a pull hung for minutes. budget_s caps the whole pull from its start: Chrome's launch, the sign-in check, every request, each download's start and finish and its cancelling (25 Nov 2026: before, save_as() waited for a started transfer with no limit, and Chrome's start and sign-in came before the budget). Each wait is at most timeout_ms (download_timeout_ms for one download, asking to last byte) or what is left of the budget, whichever is less. A transfer that stalls is cancelled (cancel_timeout_ms at most). Past it the pull stops with output.budget (output.download_stalled for one download's limit), files filed before it are kept and recorded, last_sync does not advance.",
+    "cancel_timeout_ms": 5000
   },
   "scan": {
-    "main": [{"attrs": {"id": "^region-main$"}}, {"attrs": {"role": "^main$"}}],
-    "sections": [{"tag": ["li", "section", "div"], "attrs": {"id": "^section-\\d+$"}}, {"attrs": {"data-for": "^section$"}}],
-    "headings": [{"attrs": {"class": "(?:^|\\s)(?:sectionname|section-title)(?:\\s|$)"}}, {"tag": ["h2", "h3"]}],
+    "main": [
+      {
+        "attrs": {
+          "id": "^region-main$"
+        }
+      },
+      {
+        "attrs": {
+          "role": "^main$"
+        }
+      }
+    ],
+    "sections": [
+      {
+        "tag": [
+          "li",
+          "section",
+          "div"
+        ],
+        "attrs": {
+          "id": "^section-\\d+$"
+        }
+      },
+      {
+        "attrs": {
+          "data-for": "^section$"
+        }
+      }
+    ],
+    "headings": [
+      {
+        "attrs": {
+          "class": "(?:^|\\s)(?:sectionname|section-title)(?:\\s|$)"
+        }
+      },
+      {
+        "tag": [
+          "h2",
+          "h3"
+        ]
+      }
+    ],
     "week_pattern": "(?i)\\bWeek\\s+(\\d+)\\b",
     "section_url": "/course/section\\.php\\?|/course/view\\.php\\?.*section=",
     "resource_url": "/mod/(?:resource|folder)/view\\.php\\?",
     "folder_url": "/mod/folder/view\\.php\\?",
     "file_url": "/pluginfile\\.php/.*?/mod_(?:resource|folder)/content/",
     "ignore_url": "(?i)setcheck|/theme/|favicon",
-    "file_nodes": [{"tag": ["a", "object", "iframe", "embed"]}],
-    "url_attributes": ["href", "data", "src"],
-    "html_content_types": ["text/html", "application/xhtml+xml"],
-    "take_extensions": ["*"],
-    "skip_extensions": [".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".html", ".htm"],
-    "skip_original_names": []
+    "file_nodes": [
+      {
+        "tag": [
+          "a",
+          "object",
+          "iframe",
+          "embed"
+        ]
+      }
+    ],
+    "url_attributes": [
+      "href",
+      "data",
+      "src"
+    ],
+    "html_content_types": [
+      "text/html",
+      "application/xhtml+xml"
+    ],
+    "take_extensions": [
+      "*"
+    ],
+    "skip_extensions": [
+      ".mp4",
+      ".mov",
+      ".avi",
+      ".mkv",
+      ".webm",
+      ".m4v",
+      ".html",
+      ".htm"
+    ],
+    "skip_original_names": [],
+    "refresh_url": "/mod/folder/view\\.php\\?",
+    "cache_days": 7
   },
   "naming": {
-    "title_remove": ["^[0-9A-Z]{5,}\\s+", "\\s*\\([^)]*\\)\\s*$"],
-    "preserve_extensions": [".m"],
-    "rules": [
-      {"pattern": "(?i)\\b(solutions?|answers?)\\b", "stem": "Tutorial - Solutions (official)"},
-      {"pattern": "(?i)\\b(tutorials?|problem\\s+(?:class|sheet)|questions?)\\b", "stem": "Tutorial - Questions"},
-      {"pattern": "(?i)\\bslides?\\b", "stem": "Lecture - Slides"},
-      {"pattern": "(?i)\\b(lectures?|notes?|handouts?)\\b", "stem": "Lecture - Notes"}
+    "title_remove": [
+      "^[0-9A-Z]{5,}\\s+",
+      "\\s*\\([^)]*\\)\\s*$"
     ],
-    "clean": [{"pattern": "[<>:\"/\\\\|?*\\x00-\\x1f\\[\\]#^]", "replacement": "-"}, {"pattern": "\\s+", "replacement": " "}],
+    "preserve_extensions": [
+      ".m",
+      ".ipynb"
+    ],
+    "rules": [
+      {
+        "pattern": "(?i)\\b(solutions?|answers?)\\b",
+        "stem": "Tutorial - Solutions (official)"
+      },
+      {
+        "pattern": "(?i)\\b(tutorials?|problem\\s+(?:class|sheet)|questions?)\\b",
+        "stem": "Tutorial - Questions"
+      },
+      {
+        "pattern": "(?i)\\bslides?\\b",
+        "stem": "Lecture - Slides"
+      },
+      {
+        "pattern": "(?i)\\b(lectures?|notes?|handouts?)\\b",
+        "stem": "Lecture - Notes"
+      }
+    ],
+    "clean": [
+      {
+        "pattern": "[<>:\"/\\\\|?*\\x00-\\x1f\\[\\]#^]",
+        "replacement": "-"
+      },
+      {
+        "pattern": "\\s+",
+        "replacement": " "
+      }
+    ],
     "trim": " .",
     "reserved": "(?i)^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\.|$)",
     "reserved_prefix": "_",
@@ -60,7 +190,18 @@
   },
   "note": {
     "link": "- [[{path}|{label}]]",
-    "template": "---\nname: {name_yaml}\ndescription: Files pulled from KEATS; lecture write-up pending.\nupdated: {date}\ntags: [academic]\nstatus: files-only\n---\n\n# {module} Week {week}\n\n[[{module} Week {previous}|Previous week]] · [[{module} notes|Module hub]] · [[{module} summary|Summary]] · [[{module} Week {next}|Next week]]\n\n## Files\n\n{links}\n\n> [!todo]\n> Files are available. Lecture write-up is still pending.\n"
+    "template": "---\nname: {name_yaml}\n{inherited}week: {week}\ndescription: Files pulled from KEATS; lecture write-up pending.\nupdated: {date}\ntags: [academic]\nstatus: files-only\n---\n\n# {module} Week {week}\n\n[[{module} Week {previous}|Previous week]] · [[{module} notes|Module hub]] · [[{module} summary|Summary]] · [[{module} Week {next}|Next week]]\n\n## Files\n\n{links}\n\n{callouts}> [!todo]\n> Files are available. Lecture write-up is still pending.\n",
+    "inherit": [
+      "module_code",
+      "module"
+    ],
+    "_inherit": "Front matter keys copied from the module's latest week note into a new one (the skill: copy from the latest week note). A key the latest note lacks is left out.",
+    "files_heading": "## Files",
+    "note_match": " Week {week}\\.md$",
+    "_note_match": "A week folder's note: the configured paths.note name, else the one .md whose name matches this (week filled in). New files in a week that has a note are added as links under files_heading (or a new such section at the end); nothing in the note is replaced.",
+    "offset_callout": "> [!note]\n> KEATS calls this Week {keats}; the vault numbers it Week {week} (weeks.offsets).\n",
+    "pending_key": "pending_notes",
+    "_pending_key": "Manifest key (25 Nov 2026): files filed and captured whose week-note link is not written yet, saved in the same write as captured. Every pull (even one that cannot reach KEATS) retries them without a download and removes each once its note has the link, or its file is no longer there. A week-only pull retries that week's only."
   },
   "output": {
     "login_required": "KEATS session needs sign-in: run `python -m keats login`",
@@ -75,16 +216,70 @@
     "toast_title": "Denisse",
     "toast": "KEATS: {count} new files",
     "error": "KEATS: {error}",
-    "missing_playwright": "Install the Python dependency: python -m pip install playwright (no browser download needed)."
+    "missing_playwright": "Install the Python dependency: python -m pip install playwright (no browser download needed).",
+    "budget": "KEATS: stopped after {seconds:.0f}s (time budget {budget}s); later files were not filed",
+    "download_stalled": "KEATS: download did not finish within {seconds:g}s and was cancelled: {url}",
+    "download_unbounded": "KEATS: this Playwright cannot put a time limit on a download, so none was waited on; update keats/browser.py save_within for it",
+    "not_magic": "Not a {suffix} file (starts with {start!r}): {original}; not filed",
+    "contract": "vault contract: {errors} errors",
+    "contract_failed": "vault contract could not run: {why}",
+    "log_time": "%H:%M:%S",
+    "log": {
+      "start": "pull started{dry}{week}",
+      "course": "{module}: scanning",
+      "course_done": "{module}: {count} files on KEATS",
+      "file": "filed {path}",
+      "planned": "would file {path}",
+      "note_new": "wrote {path}",
+      "note_added": "added {n} links to {path}",
+      "note_retry": "retrying week-note links for {n} files filed by an earlier pull",
+      "note_pending": "{module} Week {week}: note not written ({error}); its links are retried next pull",
+      "note_gone": "{path} is no longer there; no link added",
+      "note_skipped": "{path} is not in its week folder; its pending link is left for you",
+      "done": "done: {count} new files{dry}; {seconds:.1f}s",
+      "failed": "failed: {error}",
+      "contract": "{text}"
+    },
+    "week_suffix": " (Week {week} only)"
   },
   "ingest": {
     "enabled": false,
-    "worker_command": ["{python}", "-m", "keats.ingest", "--vault", "{vault}", "--modules", "{modules}"],
+    "worker_command": [
+      "{python}",
+      "-m",
+      "keats.ingest",
+      "--vault",
+      "{vault}",
+      "--modules",
+      "{modules}"
+    ],
     "cards": false,
     "anki_sync": false,
-    "command": ["{python}", "-m", "tutor", "ingest", "--vault", "{vault}"],
-    "cards_command": ["{python}", "-m", "tutor", "cards", "{module}", "--vault", "{vault}"],
-    "anki_command": ["{python}", "-m", "tutor", "anki-sync", "--vault", "{vault}"],
+    "command": [
+      "{python}",
+      "-m",
+      "tutor",
+      "ingest",
+      "--vault",
+      "{vault}"
+    ],
+    "cards_command": [
+      "{python}",
+      "-m",
+      "tutor",
+      "cards",
+      "{module}",
+      "--vault",
+      "{vault}"
+    ],
+    "anki_command": [
+      "{python}",
+      "-m",
+      "tutor",
+      "anki-sync",
+      "--vault",
+      "{vault}"
+    ],
     "log": "ingest.log"
   },
   "schedule": {
@@ -93,12 +288,42 @@
     "python": ".venv/Scripts/pythonw.exe",
     "script": "keats/task.py",
     "execution_limit": "PT1H",
-    "register_command": ["schtasks", "/Create", "/TN", "{name}", "/XML", "{xml}", "/F"],
+    "register_command": [
+      "schtasks",
+      "/Create",
+      "/TN",
+      "{name}",
+      "/XML",
+      "{xml}",
+      "/F"
+    ],
     "register_timeout_s": 30,
     "xml_file": "task.xml",
     "task_log": "scheduled.log",
     "powershell": "powershell.exe",
     "toast_script": "keats/toast.ps1",
     "toast_timeout_s": 15
+  },
+  "weeks": {
+    "_help": "KEATS section number -> the vault Week. Per KEATS course id, a list of {from, add}: add is added to every KEATS week >= from (CAB skips reading week: [{\"from\": 6, \"add\": 1}] files KEATS Week 8 as the vault Week 9). The private manifest key manifest_key wins over offsets, so course ids need not be in this public file.",
+    "manifest_key": "week_offsets",
+    "offsets": {}
+  },
+  "checks": {
+    "_help": "A file whose extension is listed must start with these bytes, or it is not filed (a login page saved as .pdf).",
+    "magic": {
+      ".pdf": "%PDF"
+    }
+  },
+  "contract": {
+    "_help": "After files are filed, scripts/vault_contract.py runs against the vault. Its error count is reported (log, handoff); fail_on_errors makes errors fail the pull.",
+    "on": true,
+    "command": [
+      "{python}",
+      "scripts/vault_contract.py"
+    ],
+    "timeout_s": 180,
+    "fail_on_errors": false,
+    "count_pattern": "(?m)^errors\\s*:\\s*(\\d+)"
   }
 }

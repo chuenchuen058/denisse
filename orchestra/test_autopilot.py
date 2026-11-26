@@ -262,6 +262,15 @@ class PlannerTest(unittest.TestCase):
                          files_of=files_of or (lambda text: set()), log=self.logs.append, classify=self.classify,
                          at=AT)
 
+    def known_gate(self):
+        """A gate of a known shape (config unattended_gate_patterns) that gate_runnable() finds
+        here: the venv python it names exists in the temp repo. GATE (python -c) is not one, so
+        with it every task is a draft."""
+        exe = self.repo / ".venv" / "Scripts" / "python.exe"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text("", encoding="utf-8")
+        return [".venv\\Scripts\\python.exe scripts\\run_checks.py --fast"]
+
     def header(self, path, key):
         for line in Path(path).read_text(encoding="utf-8").splitlines():
             if line.startswith(key + ":"):
@@ -270,20 +279,21 @@ class PlannerTest(unittest.TestCase):
 
     def test_inbox_lines_become_tasks_through_new_task(self):
         self.inbox("Make the tray show the model name", "[x] already done thing")
-        made = self.refill()
+        gate = self.known_gate()
+        made = self.refill(autopilot_gate=gate)
         self.assertEqual(len(made), 1)
         text = made[0].read_text(encoding="utf-8")
         self.assertTrue(text.startswith("# Make the tray show the model name"))
         self.assertEqual(self.header(made[0], "Queue"), "auto")
         self.assertEqual(self.header(made[0], "From"), "autopilot")
-        self.assertIn(GATE[0], text)
+        self.assertIn(gate[0], text)
         self.assertNotIn("not this one", "".join(c.text for c in self.calls))
         self.assertTrue(any(l.startswith("AUTOPILOT created") for l in self.logs))
 
     def test_not_repo_only_or_no_runnable_gate_stays_a_draft(self):
         self.inbox("Email the module lead about week 5", "Fix the tray")
         self.answers["Email the module lead about week 5"] = {"repo_only": False}
-        made = self.refill()
+        made = self.refill(autopilot_gate=self.known_gate())
         self.assertEqual([self.header(p, "Queue") for p in made], ["draft", "auto"])
         self.assertIn("draft: not shown to be repo-only", " ".join(self.logs))
         for p in made:
@@ -466,7 +476,7 @@ class PlannerTest(unittest.TestCase):
                                   "files": ["atrium/install_digest.py"] if "install_digest" in text else []}
         (self.repo / "atrium").mkdir(parents=True)
         (self.repo / "atrium" / "install_digest.py").write_text("", encoding="utf-8")
-        made = self.refill(autopilot_sources=["waiting"], autopilot_max_per_hour=3)
+        made = self.refill(autopilot_sources=["waiting"], autopilot_waiting_source=True, autopilot_max_per_hour=3)
         self.assertEqual(len(made), 3)
         self.assertEqual([self.header(p, "Queue") for p in made], ["draft"] * 3)
         bodies = [p.read_text(encoding="utf-8") for p in made]
@@ -479,19 +489,20 @@ class PlannerTest(unittest.TestCase):
         (self.repo / "orchestra").mkdir(parents=True)
         (self.repo / "orchestra" / "test_power.py").write_text("", encoding="utf-8")
         self.inbox(self.PLAIN)
-        self.assertEqual([self.header(p, "Queue") for p in self.refill()], ["auto"])
+        gate = self.known_gate()  # auto needs a guarded lane and a gate of a known shape (O5)
+        self.assertEqual([self.header(p, "Queue") for p in self.refill(autopilot_gate=gate)], ["auto"])
         # From hot.md too, when it names a file that is in the repo...
         self.review.joinpath("autopilot.json").unlink()
         for p in (self.review / "queue").glob("*.md"):
             p.unlink()
         self.waiting(self.PLAIN)
         files_of = lambda text: {"orchestra/test_power.py"} if "test_power.py" in text else set()
-        self.assertEqual([self.header(p, "Queue") for p in self.refill(autopilot_sources=["waiting"],
-                                                                       files_of=files_of)], ["auto"])
+        self.assertEqual([self.header(p, "Queue") for p in self.refill(autopilot_sources=["waiting"], autopilot_waiting_source=True,
+                                                                       autopilot_gate=gate, files_of=files_of)], ["auto"])
 
     def test_a_waiting_item_naming_no_repo_file_is_a_draft(self):
         self.waiting("Decide the tray icon colour")
-        made = self.refill(autopilot_sources=["waiting"])
+        made = self.refill(autopilot_sources=["waiting"], autopilot_waiting_source=True)
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertIn("Chuen's own action", made[0].read_text(encoding="utf-8"))
 
@@ -511,10 +522,172 @@ class PlannerTest(unittest.TestCase):
         self.assertTrue(why.startswith("draft: would x as Chuen"))
         self.assertTrue(any("does not compile" in l for l in logs))
 
+    # Lines of hot.md "Waiting on Chuen" on 15 Nov 2026 that became tasks on 14-15 Nov though done.
+    STRUCK = ["~~Send the UROP emails (Ang, Ning Xi, Burdet): drafts in the Claude doc~~ sent (Chuen, 10 Nov)",
+              "~~Sign in to Claude Code again~~ done 3 Nov 22:15",
+              "~~Check Google's 4 Nov security alert: OpenAI was given access~~ confirmed it was him, 5 Nov",
+              "<del>Check the new lesson time</del> Tue 17:00"]
+
+    def test_a_struck_through_line_is_never_a_source(self):
+        self.inbox(*self.STRUCK, "Fix the tray")
+        made = self.refill(autopilot_max_per_hour=5)
+        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray"])
+        self.assertEqual([c.text for c in self.calls], ["Fix the tray"])  # the model is not even asked
+        # From hot.md too, with the waiting source switched on.
+        self.waiting(*self.STRUCK, "Decide the tray icon colour")
+        self.assertEqual([c.text for c in AP.from_waiting(self.vault, self.cfg)], ["Decide the tray icon colour"])
+        # A strike inside the line is an edit, not done; the markers are config.
+        self.assertFalse(AP.is_done("Call the lab ~~Tuesday~~ Wednesday", self.cfg))
+        self.assertFalse(AP.is_done(self.STRUCK[0], {**self.cfg, "autopilot_struck_open": []}))
+
+    # The source lines of the five drafts the planner wrote 15 Nov 03:18-05:24 (task 2026-11-16T0209).
+    STRUCK_15_NOV = [
+        "~~Press Ctrl+Alt+D with another app in front after restarting the Denisse tray: the new global hotkey "
+        "should open her chat with the caret in the input (not tested live).~~ tested (Chuen, 10 Nov)",
+        "~~Check Google's 2 Nov 21:19 security alert (new sign-in on an Apple iPhone) was you.~~ his iPhone, confirmed 5 Nov",
+        "~~Preply: Abdullah rescheduled the engineering lesson (forwarded by Linda, 2 Nov); check the new time.~~ "
+        "lesson was Mon 2 Nov 10:30, past",
+        "~~Keep the laptop on mains power until Wed 4 Nov 18:00; Orchestra starts no new work on battery.~~ "
+        "sprint ended 4 Nov 18:00",
+        "~~In Claude's account settings, make sure paid extra usage beyond the Max plan is off (only you can "
+        "check).~~ off, confirmed 5 Nov",
+    ]
+
+    def test_one_open_and_struck_waiting_items_give_exactly_one_candidate(self):
+        self.waiting(self.STRUCK_15_NOV[1], "Decide the tray icon colour")
+        self.assertEqual([c.text for c in AP.from_waiting(self.vault, self.cfg)], ["Decide the tray icon colour"])
+        self.waiting(*self.STRUCK_15_NOV, "Decide the tray icon colour")
+        self.assertEqual([c.text for c in AP.from_waiting(self.vault, self.cfg)], ["Decide the tray icon colour"])
+        made = self.refill(autopilot_sources=["waiting"], autopilot_waiting_source=True, autopilot_max_per_hour=6)
+        self.assertEqual([c.text for c in self.calls], ["Decide the tray icon colour"])  # the model is not asked
+        self.assertEqual(len(made), 1)
+
+    def test_a_done_marker_line_is_never_a_source(self):
+        done = ["✅ Rename the tray menu", "Rename the tray menu ✔️", "DONE: rename the tray menu",
+                "Rename the tray menu (done 12 Nov)", "Rename the tray menu [done]"]
+        self.inbox(*done, "Make sure the tray restart is done right")
+        made = self.refill(autopilot_max_per_hour=5)
+        self.assertEqual([c.text for c in self.calls], ["Make sure the tray restart is done right"])
+        self.assertEqual(len(made), 1)
+        # Read from config: no markers, and the same lines are candidates again; a bad one is ignored.
+        cfg = {**self.cfg, "autopilot_done_markers": ["(", r"\bfinished\b"]}
+        self.assertFalse(any(AP.is_done(d, cfg) for d in done))
+        self.assertTrue(AP.is_done("finished the tray menu", cfg))
+
+    def test_the_waiting_source_is_off_as_shipped_and_the_inbox_still_works(self):
+        self.assertIs(shipped()["autopilot_waiting_source"], False)
+        self.assertIn("waiting", shipped()["autopilot_sources"])  # the list is untouched; the switch decides
+        self.waiting("Check the new engineering lesson time", "In Claude's account settings, check paid extra usage is off",
+                     self.PLAIN)
+        self.inbox("Fix the tray")
+        made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_max_per_hour=5)
+        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray"])
+        self.assertEqual({c.source for c in self.calls}, {"inbox"})
+        self.assertNotIn("waiting", {c.source for c in AP.candidates(cfg=shipped(), review=self.review,
+                                                                    vault=self.vault, state={}, at=AT)})
+        # Switched on, hot.md is read again.
+        on = AP.candidates(cfg={**shipped(), "autopilot_waiting_source": True}, review=self.review,
+                           vault=self.vault, state={}, at=AT)
+        self.assertEqual([c.text for c in on if c.source == "waiting"][0], "Check the new engineering lesson time")
+
+    def test_an_archived_task_or_draft_with_the_same_title_is_not_rewritten(self):
+        self.inbox("Check new engineering lesson time")
+        recent = self.review / "archive" / "closed-2026-11-08"
+        recent.mkdir(parents=True)
+        (recent / "2026-11-05T0422-check-new-engineering-lesson-time.md").write_text(
+            "# Check new engineering lesson time\nQueue: draft\n", encoding="utf-8")
+        (recent / "2026-11-05T0422-check-new-engineering-lesson-time.report.md").write_text(
+            "# Check new engineering lesson time\n", encoding="utf-8")
+        self.assertEqual(self.refill(), [])
+        self.assertTrue(any("not re-created" in l and "check-new-engineering" in l for l in self.logs), self.logs)
+        found = AP.archived_same_title("Check new engineering lesson time", self.review, self.cfg, AT)
+        self.assertEqual([p.name for p in found], ["2026-11-05T0422-check-new-engineering-lesson-time.md"])
+        # Older than autopilot_dedupe_days: written again.
+        self.assertEqual(AP.archived_same_title("Check new engineering lesson time", self.review,
+                                                {**self.cfg, "autopilot_dedupe_days": 0}, AT), [])
+        # The window is autopilot_dedupe_days back from the planner's own clock, not new_task's fixed
+        # 14 days from today: a 30-day setting still sees a task archived 20 days before.
+        shutil.rmtree(recent)
+        old = self.review / "archive" / (AT - dt.timedelta(days=20)).date().isoformat()
+        old.mkdir()
+        (old / "2026-10-20T0422-check-new-engineering-lesson-time.md").write_text(
+            "# Check new engineering lesson time\nQueue: draft\n", encoding="utf-8")
+        self.review.joinpath("autopilot.json").unlink()
+        self.assertEqual(len(self.refill(autopilot_dedupe_days=30)), 0)
+        self.review.joinpath("autopilot.json").unlink()
+        self.assertEqual(len(self.refill(autopilot_dedupe_days=14)), 1)
+
     def test_off_switch(self):
         self.inbox("Fix the tray")
         self.assertEqual(self.refill(autopilot=False), [])
         self.assertEqual(self.logs, [])
+
+    # --- unattended only on a guarded lane with a known gate (audit 10 Nov 2026, O5)
+
+    def test_an_auto_task_for_an_unguarded_lane_goes_to_a_guarded_one(self):
+        end = (AT - dt.timedelta(hours=1)).isoformat()
+        self.state["tasks"] = {"a": {"history": [{"lane": "claude", "end": end}] * 3}}  # codex has fewest
+        self.inbox("Fix the tray")
+        made = self.refill(autopilot_gate=self.known_gate())
+        self.assertEqual(self.header(made[0], "Lane"), "claude")
+        self.assertEqual(self.header(made[0], "Queue"), "auto")
+        line = next(l for l in self.logs if l.startswith("AUTOPILOT created"))
+        self.assertIn("guarded lane claude, not codex", line)
+
+    def test_no_guarded_lane_with_allowance_writes_a_draft(self):
+        self.available["claude"] = "limited until 15:00"
+        self.inbox("Fix the tray")
+        made = self.refill(autopilot_gate=self.known_gate())
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+        self.assertNotEqual(self.header(made[0], "Lane"), "claude")
+        line = next(l for l in self.logs if l.startswith("AUTOPILOT created"))
+        self.assertIn("draft: from autopilot: lane", line)
+        self.assertIn("is not guarded", line)
+
+    def test_a_gate_not_of_a_known_shape_writes_a_draft(self):
+        self.inbox("Fix the tray")
+        made = self.refill()  # GATE: python -c "pass", runnable but not a known shape
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+        line = next(l for l in self.logs if l.startswith("AUTOPILOT created"))
+        self.assertIn("not of a known shape", line)
+
+    def test_new_task_refuses_even_if_the_planner_did_not(self):
+        # create() is the one place every writer goes through: a planner that skipped the
+        # check (here: guarded_choice patched to wave it through) still gets a draft.
+        self.inbox("Fix the tray")
+        with mock.patch.object(AP, "guarded_choice", lambda lane, gate, available, cfg: (lane, None)):
+            made = self.refill(autopilot_lanes=["codex"], autopilot_gate=self.known_gate())
+        self.assertEqual(self.header(made[0], "Lane"), "codex")
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+
+    def test_gpu_busy_is_the_fallback_rule_and_a_draft(self):
+        self.inbox("Fix the tray")
+
+        def no_model(c, cfg):
+            raise AssertionError("the model must not be called while the GPU is busy")
+        busy = mock.patch.object(AP, "gpu_busy", lambda repo, cfg: "the GPU is 80% busy (limit 60%)")
+        with busy, mock.patch.object(AP, "model_classify", no_model):
+            made = AP.refill(cfg={**self.cfg, "autopilot_classifier": "model", "autopilot_gate": self.known_gate()},
+                             review=self.review, repo=self.repo, vault=self.vault, state=self.state,
+                             available=self.available, power={"ac": True}, busy={}, files_of=lambda text: set(),
+                             log=self.logs.append, classify=None, at=AT)
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+        self.assertTrue(any("GPU busy" in l and "80% busy" in l for l in self.logs), self.logs)
+
+    def test_gpu_busy_is_the_consults_own_test(self):
+        sys.path.insert(0, str(HERE))
+        import consult
+        seen = {}
+
+        def fake(repo, rule, cfg):
+            seen.update(repo=repo, pct=rule.get("consult_gpu_busy_pct"))
+            return "the GPU lease is held by local team scout"
+        with mock.patch.object(consult, "gpu_busy", fake):
+            self.assertEqual(AP.gpu_busy(self.repo, {**self.cfg, "consult_gpu_busy_pct": 42}),
+                             "the GPU lease is held by local team scout")
+        self.assertEqual(seen, {"repo": self.repo, "pct": 42})
+        with mock.patch.object(consult, "gpu_busy", lambda *a: None):
+            self.assertIsNone(AP.gpu_busy(self.repo, self.cfg))
 
     def test_model_classify_reads_the_local_models_json(self):
         reply = {"message": {"content": json.dumps({"actionable": True, "repo_only": True, "bugfix": True,
@@ -648,8 +821,16 @@ class RunnerPartsTest(unittest.TestCase):
         vault = self.tmp / "vault"
         (vault / "Atlas").mkdir(parents=True)
         (vault / "Atlas" / "Task Ideas.md").write_text("## Inbox\n- Add a tray tooltip\n", encoding="utf-8")
+        # The fake lane counts as guarded here and the test gate (python -c) as a known shape, for
+        # the runner's check and for new_task.create()'s (which reads the config files otherwise).
         self.R.C.update(vault_dir=str(vault), autopilot_lanes=["fake"], autopilot_sources=["inbox"],
-                        autopilot_gate=GATE)
+                        autopilot_gate=GATE, guarded_lanes=["fake"], unattended_gate_patterns=[re.escape(GATE[0])])
+        from orchestra import new_task
+        rules = mock.patch.object(new_task, "unattended_rules",
+                                  lambda: {k: self.R.C.get(k) for k in [*new_task.unattended.KEYS,
+                                                                        *self.R.C["unattended_source_keys"]]})
+        rules.start()
+        self.addCleanup(rules.stop)
         seen = []
 
         def classify(c, cfg):

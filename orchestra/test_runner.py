@@ -88,23 +88,26 @@ FAKE_ENV = ("FAKE_RESULT", "FAKE_HUMAN", "FAKE_SLEEP", "FAKE_COMMIT", "FAKE_STRA
             "FAKE_PROMPT_OUT", "ORCHESTRA_LANE_FALLBACK", "ORCHESTRA_CONSULT_FILE")
 
 
+def build_runner_repo(repo):
+    """The repo every RunnerTest starts from (built once per class, copied per test)."""
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.name", "t"); g("config", "user.email", "t@t")
+    (repo / ".gitignore").write_text(".review/*\n.venv\n")
+    (repo / "orchestra").mkdir()
+    shutil.copy(HERE / "review_prompt.md", repo / "orchestra" / "review_prompt.md")
+    g("add", "."); g("commit", "-qm", "init")
+    (repo / ".venv").mkdir()
+    (repo / ".venv" / "keep.txt").write_text("real venv")
+    (repo / ".review").mkdir()
+    (repo / ".review" / "lanes.json").write_text(json.dumps({"fake": [sys.executable, "-c", FAKE]}))
+
+
 class RunnerTest(unittest.TestCase):
     def setUp(self):
         testing_git.hermetic_git(self)  # before any git call: a leaked GIT_DIR would hit the real repo
         self.tmp = Path(tempfile.mkdtemp())
-        self.repo = self.tmp / "repo"
-        self.repo.mkdir()
-        g = lambda *a: subprocess.run(["git", *a], cwd=self.repo, check=True, capture_output=True)
-        g("init", "-q", "-b", "main")
-        g("config", "user.name", "t"); g("config", "user.email", "t@t")
-        (self.repo / ".gitignore").write_text(".review/*\n.venv\n")
-        (self.repo / "orchestra").mkdir()
-        shutil.copy(HERE / "review_prompt.md", self.repo / "orchestra" / "review_prompt.md")
-        g("add", "."); g("commit", "-qm", "init")
-        (self.repo / ".venv").mkdir()
-        (self.repo / ".venv" / "keep.txt").write_text("real venv")
-        (self.repo / ".review").mkdir()
-        (self.repo / ".review" / "lanes.json").write_text(json.dumps({"fake": [sys.executable, "-c", FAKE]}))
+        self.repo = testing_git.from_template(self, self.tmp / "repo", build_runner_repo)
         os.environ["ORCHESTRA_REPO"] = str(self.repo)
         os.environ["ORCHESTRA_BACKOFF_MIN"] = "0"
         os.environ["ORCHESTRA_DAILY_SPEND_CAP_USD"] = "5"  # the spend test is written for a $5 cap
@@ -118,7 +121,7 @@ class RunnerTest(unittest.TestCase):
     def tearDown(self):
         for wt in (self.R.WORKTREES.glob("*") if self.R.WORKTREES.exists() else []):
             self.R.unlink_link(wt / ".venv")
-        subprocess.run(["git", "worktree", "prune"], cwd=self.repo, capture_output=True)
+        # No `git worktree prune`: the worktrees (R.WORKTREES) and the repo both live in self.tmp.
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def add(self, slug, title="t", queue="auto", priority="normal", kind="work", written=None,
@@ -437,6 +440,49 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("CONSULT busy: ", log)
         self.assertIn("path=notes", log)
 
+    # --- a non-human source runs unattended only on a guarded lane with a known gate (audit 10 Nov, O5)
+
+    KNOWN_GATE = ".venv\\Scripts\\python.exe scripts\\run_checks.py --fast"
+
+    def test_hand_placed_task_from_a_non_human_source_on_an_unguarded_lane_is_refused(self):
+        self.lanes_with("codex", "claude")
+        for slug, lane, header in (("ap-fake", "fake", "From: autopilot\n"),
+                                   ("hub-codex", "codex", "From: agent hub\n"),
+                                   ("team-fake", "fake", "Source: local-team (llama3.1:8b; scout v1)\n"),
+                                   ("autopilot-codex", "codex", "From: Autopilot\n")):
+            with self.subTest(slug=slug):
+                self.add(slug, lane=lane, headers=header, gate=self.KNOWN_GATE)
+                why = self.why(slug)
+                self.assertIsNotNone(why)
+                self.assertIn("not run unattended", why)
+                self.assertIn(f"lane {lane} is not guarded", why)
+                self.assertIn(self.R.C["unattended_draft_note"], why)
+
+    def test_hand_placed_task_with_a_gate_of_unknown_shape_is_refused(self):
+        self.lanes_with("claude")
+        self.add("ap-gate", lane="claude", headers="From: autopilot\n")  # GATE_OK: python -c "pass"
+        self.assertIn("not of a known shape", self.why("ap-gate"))
+        self.add("hub-del", lane="claude", headers="From: agent hub\n",
+                 gate=self.KNOWN_GATE + " && del /q orchestra\\*.py")
+        why = self.why("hub-del")
+        self.assertIn("not run unattended", why)
+        self.assertIn("'&'", why)
+
+    def test_hand_placed_task_on_a_guarded_lane_with_a_known_gate_runs(self):
+        self.lanes_with("claude")
+        self.add("ap-ok", lane="claude", headers="From: autopilot\n", gate=self.KNOWN_GATE)
+        self.assertIsNone(self.why("ap-ok"))
+
+    def test_a_human_task_is_untouched_by_the_unattended_rule(self):
+        self.add("mine", lane="fake")  # no From:, an unguarded lane, a python -c gate
+        self.assertIsNone(self.why("mine"))
+        self.add("exam", lane="fake", headers="From: exam\n")
+        self.assertIsNone(self.why("exam"))
+
+    def test_a_non_human_draft_is_just_a_draft(self):
+        self.add("ap-draft", queue="draft", headers="From: autopilot\n")
+        self.assertEqual(self.why("ap-draft"), "Queue is not auto")
+
     def test_claude_lane_gets_the_guard_settings(self):
         wt = self.tmp / "wt"
         (wt / ".review").mkdir(parents=True)
@@ -690,6 +736,82 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(res, "PASS")
         done = {s: v["history"][-1] for s, v in self.state()["tasks"].items() if v.get("history")}
         self.assertTrue(any(h.get("fallback_from") == "copilot" and h["lane"] == "claude" for h in done.values()))
+
+    # --- merge-only keeps its author lane (12 Nov 2026: six PASSes stuck behind Claude's cap)
+
+    def merge_only_queued(self, slug, lane="auto", picked="claude"):
+        headers = f"Lane-Picked: {picked}\nPick-Why: the original run\n" if picked else ""
+        return self.add(slug, lane=lane, kind="bugfix", headers=headers,
+                        extra=f"\n\n{self.R.C['merge_only_mark']} the work is on `review/{slug}`.")
+
+    def over_claude_cap(self):
+        st = self.R.load_state()
+        self.R.today_usage(st)["cost_usd"] = 99.0  # well over the $5 cap
+        self.R.save_state(st)
+        return st
+
+    def test_merge_only_by_capped_claude_runs_and_is_reviewed_by_codex(self):
+        self.lanes_with("claude", "codex")
+        self.merge_only_queued("mo")
+        st = self.over_claude_cap()
+        self.assertIsNone(self.why("mo"), "a merge-only starts no lane: no lane's spend cap gates it")
+        t = self.R.route(self.R.load_queue(), st)[0]
+        self.assertEqual(t.lane, "claude", "keeps the lane of the run that made its branch")
+        self.assertNotIn("lane-picked", t.fields)
+        self.assertEqual(self.R.pick_reviewer(t, st)["lane"], "codex", "the author is excluded, not the re-pick")
+
+    def test_merge_only_never_writes_a_pick_line_or_header(self):
+        self.lanes_with("claude", "codex")
+        p = self.merge_only_queued("mo2")
+        before = p.read_text()
+        self.over_claude_cap()
+        res = self.R.tick()  # no review/mo2 branch: it parks, but only after dispatch (record_pick)
+        self.assertEqual(res, "MERGE-ONLY-PARKED")
+        log = self.R.LOG_FILE.read_text(encoding="utf-8")
+        self.assertIn("MERGE-ONLY mo2", log)
+        self.assertNotIn("PICK mo2", log)
+        parked = (self.R.PARKED / "mo2.md").read_text()
+        self.assertEqual(parked.count("Lane-Picked:"), before.count("Lane-Picked:"))
+        self.assertIn("Lane-Picked: claude", parked)
+
+    def test_merge_only_author_is_the_lane_that_passed_in_the_state(self):
+        # A merge-only re-picked before this fix rewrote Lane-Picked: the state's PASS is the truth.
+        self.lanes_with("claude", "codex")
+        self.merge_only_queued("mo3", picked="codex")
+        st = self.R.load_state()
+        st["tasks"]["mo3"] = {"attempts": 0, "history": [
+            {"result": "PASS", "lane": "claude"}, {"result": "MERGE_ONLY_PARKED", "lane": "runner"}]}
+        t = self.R.route(self.R.load_queue(), st)[0]
+        self.assertEqual(t.lane, "claude")
+
+    def test_merge_only_with_no_recorded_author_keeps_its_header_lane(self):
+        self.lanes_with("claude", "codex")
+        self.merge_only_queued("mo4", lane="codex", picked=None)
+        t = self.R.route(self.R.load_queue(), self.over_claude_cap())[0]
+        self.assertEqual(t.lane, "codex")
+        self.assertNotIn("lane-picked", t.fields)
+
+    def test_merge_only_takes_its_own_slot_and_does_not_busy_its_author(self):
+        self.lanes_with("claude", "codex")
+        self.merge_only_queued("mo5")
+        self.add("plain", lane="claude", extra=" plain")
+        tasks = {t.slug: t for t in self.R.load_queue()}
+        self.assertEqual(self.R.slot_lane(tasks["mo5"]), self.R.C["merge_only_slot"])
+        self.assertEqual(self.R.slot_lane(tasks["plain"]), "claude")
+        self.R.REVIEW.mkdir(parents=True, exist_ok=True)
+        self.R.write_lock(self.R.REVIEW / f"runner.{self.R.C['merge_only_slot']}.lock",
+                          {"pid": 1, "task": "mo5", "lane": "claude", "merge_only": True})
+        self.assertEqual(self.R.lane_busy().get("claude", 0), 0)
+
+    def test_a_normal_task_is_still_picked_and_capped(self):
+        self.lanes_with("claude", "codex")
+        self.add("na", lane="auto", kind="bugfix", extra=" auto")
+        self.add("nc", lane="claude", extra=" capped")
+        st = self.over_claude_cap()
+        t = next(t for t in self.R.route(self.R.load_queue(), st) if t.slug == "na")
+        self.assertIn("lane-picked", t.fields, "a normal Lane: auto task is still picked")
+        self.assertNotEqual(t.lane, "claude", "and not onto the capped lane")
+        self.assertIn("spend cap", self.why("nc"))
 
     def test_unpriced_lanes_are_never_estimated_or_capped(self):
         st = self.R.load_state()

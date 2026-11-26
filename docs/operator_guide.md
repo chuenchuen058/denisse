@@ -14,13 +14,14 @@ The runner's code holds no limits, patterns or lane commands of its own; they ar
 | `infra_retries`, `backoff_min` | Retries after timeout / no report / lane missing, and the wait before one. |
 | `timeout_s` (`light`, `heavy`), `timeout_min_runs`, `timeout_p95_factor`, `timeout_floor_s` | A lane's time limit per task weight, later learnt from past runs. |
 | `gate_timeout_s`, `broken_gate_codes` | Gate time limit; exit codes that mean a broken gate (5, 127, 9009), not a failed one. |
-| `lane_argv` | Each lane's command line. `{npm-shim:codex}` = the npm `.cmd` shim's full path; `{npm:<package>:<bin>}` = a global npm CLI run with node (lane left out if not installed). `.review/lanes.json` still overrides. `{prompt-file}` (inside an argument) = `<worktree>/.review/prompt.md`, holding the prompt, for a CLI that takes its prompt as an argument (the `copilot` lane: `-p` only points at that file; `gemini` runs `agy` from `lane_argv.gemini` with `{prompt-file}`, tools limited by `orchestra/agy/coder_settings.json`, see [`orchestra/agy/README.md`](../orchestra/agy/README.md)). |
+| `lane_argv` | Each lane's command line. `{npm-shim:codex}` = the npm `.cmd` shim's full path; `{npm:<package>:<bin>}` = a global npm CLI run with node (lane left out if not installed). `.review/lanes.json` still overrides. `{prompt-file}` (inside an argument) = a file in `<worktree>/.review/` named by `prompt_files` (`prompt.md` for a lane, `reviewer_prompt.md` for a reviewer), holding the prompt, for a CLI that takes its prompt as an argument or reads no stdin (the `copilot` and `gemini` lanes, and the `gemini` reviewer in `reviewer_lanes`: `-p` only points at that file; `gemini` runs `agy` from `lane_argv.gemini` with `{prompt-file}`, tools limited by `orchestra/agy/coder_settings.json`, see [`orchestra/agy/README.md`](../orchestra/agy/README.md)). |
 | `npm_dirs` | Where npm CLIs are looked for, in order, by the lanes, `orchestra/exams` and the agent hub (`%VAR%`, `~`, `*` allowed). Includes the Claude desktop app's packaged AppData, where npm installs made from the app really live. |
 | `unpriced_lanes` | Lanes that report no cost, so the spend cap never blocks them. |
 | `limit_patterns`, `limit_tail_lines`, `limit_default_min` | Usage-limit regexes per lane, how much of the lane log they read, and how long a lane waits when the message names no time. |
 | `auth_patterns`, `auth_retry_min`, `auth_fix_hint` | The same for an expired sign-in. |
 | `review_risky_patterns`, `review_max_lines`, `review_timeout_s`, `review_diff_max_chars`, `reviewer_argv` | Which diffs get the reviewer lane, its time limit, how much diff it sees, and its command. |
 | `lane_auto_word`, `lane_strengths`, `lane_pacing`, `lane_pick_weights`, `lane_preference_bonus`, `bugfix_lane_bonus`, `lane_pick_explicit_scope`, `lane_usage_file` | How the runner picks a task's lane at dispatch (`orchestra/lane_pick.py`): `Lane: auto` (new_task.py's default) is scored over every lane by fit per work kind, pacing to each lane's reset, spend and free slots; an explicit `Lane:` is a strong preference; `Lane-Fixed: yes` never moves. The pick is written as `Lane-Picked:` / `Pick-Why:` in the task and `PICK <slug> -> <lane>: <why>` in runner.log. |
+| `auto_fix_round_max`, `auto_fix_forbidden_words`, `auto_fix_premise_words`, `auto_fix_negation_words`, `auto_fix_negation_window`, `auto_fix_safeguard_words` | How many times a reviewer's block re-queues the task itself with the findings as the note (0 = never), and the review words that park it for you instead: a negation only excuses a word a few words after it, and never across a safeguard word ("does not prevent uploads of vault contents" parks). The whole review is checked, not the `review_findings_max_chars` cut. |
 | `reviewer_lanes`, `reviewer_work`, `reviewer_override_lane` | Lanes that can review (each with its read-only command; `[]` = `reviewer_argv`), picked the same way and never the lane that wrote the change: `claude`, `codex` and `copilot`, so one limited lane no longer parks every PASS as REVIEW-UNAVAILABLE (12 Nov 2026). The reviewer's prompt goes in on stdin. Copilot's command has no `--allow-all-tools` and denies `write`, `shell`, `memory` and `url`, so it can read the worktree's files and nothing else (it judges from the diff in the prompt; it can't run `git diff`). `.review/lanes.json` `reviewer` still overrides. |
 
 A bad value never crashes a tick. A key missing from `config.json`, or one of the wrong
@@ -118,7 +119,9 @@ merge is reviewed again unless it changes master exactly as the approved one did
 that can't run (conflict, dirty main checkout) parks it with the reason. Whenever the runner
 deletes or resets a `review/<slug>` branch that has commits not on master, it first saves them
 as `refs/keep/<slug>-<UTC time>` (config `keep_ref_prefix`) and logs `KEPT ...`; recover with
-`git branch <name> refs/keep/<slug>-<time>`.
+`git branch <name> refs/keep/<slug>-<time>`. A plain (not `--merge-only`) re-queue always
+starts the lane on a new branch from current master, never on the old one: the old commits go
+to a keep ref and the lane's prompt names it (config `rerun_from_master`, `rerun_keep_note`).
 
 A PASS parked only because no reviewer could run (`The PASS stands` in its why file) needs
 none of this: at the start of each tick the runner re-queues it merge-only by itself once a
@@ -129,6 +132,15 @@ reviewer lane for it is free (log `AUTO-REQUEUE <slug>: reviewer <lane> free`), 
 reason and is listed in hot.md "Waiting on Chuen": then run `requeue.py <slug> --merge-only`
 yourself once you know why the reviewer keeps failing. It runs under the dispatch lock, so a
 tick that is picking holds it up for a moment (and a stuck `dispatch.lock` stops both).
+
+A reviewer's `VERDICT: block` does the first `requeue.py --note` for you (`auto_fix_round_max`, default
+one round): the task goes back in the queue with the review's findings quoted before its gate,
+starts from the blocked branch's work, runs on a lane other than the reviewer that blocked it,
+and is always reviewed again, even if its diff is no longer big or risky. runner.log says `AUTO-FIX <slug> round 1: <first finding>`. A second
+block parks it as before. So does a block whose review names a forbidden area (the guard, hooks,
+push, sends, the vault, credentials) or says the premise is wrong. The park reason then ends
+`No automatic fix round: <why>`, and it is listed in hot.md. From there, `requeue.py` works as
+above.
 
 Pause, resume and stop (`orchestra/campaign.py`; the runner itself enforces these, and
 only `resume` undoes them — no tick, watchdog or logon clears a pause):
@@ -158,6 +170,24 @@ only `resume` undoes them — no tick, watchdog or logon clears a pause):
   and shows in `status`.
 - **Hold one task** = change its `Queue: auto` back to `Queue: draft`.
 
+**Game mode** (`orchestra/gamemode.py`; the hub's "Game mode" button beside Theme, or the
+`g` key there) frees the laptop for a game and puts everything back afterwards:
+
+```commands
+.venv\Scripts\python.exe -m orchestra.gamemode status
+.venv\Scripts\python.exe -m orchestra.gamemode on
+.venv\Scripts\python.exe -m orchestra.gamemode off
+```
+
+- **on** = pause (unless you had already), kill the running sessions the way emergency-stop
+  does and park them as "paused for game mode" (branches kept), unload every Ollama model,
+  and disable Denisse's own scheduled tasks that are enabled (the list:
+  `orchestra/config.json` "gamemode"). While it is on, a tick, the night job, the hourly
+  digest and Don's consults do nothing, and the hub page rebuilds nothing.
+- **off** = undo exactly that: resume (unless you had paused first; refused after a campaign
+  deadline, like `resume`), requeue the parked tasks for a full re-run, re-enable only the
+  tasks it disabled. Pressing either twice changes nothing.
+
 A **campaign** (`.review/campaign.json`) is a time-boxed raise of the limits — the Max-plan
 sprint is Claude ×3 and a $400/day cap until Wed 4 Nov 2026 18:00 London. At its `stop_at`
 the runner goes back to `config.json`'s values by itself; nothing needs editing. STATE NOW
@@ -180,6 +210,19 @@ Other occasional commands:
 powershell -ExecutionPolicy Bypass -File orchestra\install_task.ps1
 ```
 
+**Usage allowances (plan around limits and resets).** Tell Orchestra what a lane has left:
+`.venv\Scripts\python.exe orchestra\allowance.py set codex --left 10% --resets 2026-11-11T12:00`
+(or `--resets "Wed 12:00"`, `--window five_hour`); `allowance.py show` prints every lane's
+estimate. Claude's own readings (each run's `rate_limit_event`) and every LIMITED's "try again
+at" time are learned automatically; `allowance.py learn` reads old lane logs. A lane low on
+allowance with its reset far off is **conserved** (only urgent tasks, down to the reserve; its
+tasks fall back as for LIMITED, logged `fallback: codex held: 10% weekly left, reset in 41h`);
+in the last `allowance_spend_down_hours` before a reset it is **spent down** (preferred by the
+autopilot and by `Lane: auto` tasks). Bug fixes on Claude are never held. With no `Model:`
+header a claude task gets `claude_model_by_kind` / `_by_weight` (START line: `model=sonnet (light task ...)`).
+Everything is in `orchestra/config.json` (`allowance`, `allowance_*`, `claude_model_by_*`);
+history in `.review/allowance.json`; `status.py`, STATE NOW and the hub's usage table show it.
+
 `atrium.import_chats` is a dry run until you add `--apply`. `install_task.ps1`
 re-registers "Denisse Orchestra" in place (add `-Canary` / `-Producer` for those tasks).
 It registers the tick to start and keep running on battery, so the runner's battery rule
@@ -195,7 +238,8 @@ touching the runner's locking or integration. Details and the bugs it found:
 - **Vault, `Calendar/Orchestra/<date>.md`**: one section per finished task (result,
   merged or not, pushed or not, lane, minutes, cost, and the report's Done / Not done /
   Odd). Committed in the vault repo by the runner.
-- **Vault, `STATE NOW.md`** (and `.review/STATE_NOW.md`): regenerated after every tick.
+- **Vault, `Denisse/STATE NOW.md`** (config `vault_state_note`; at the vault root before the
+  15 Nov 2026 tidy) and `.review/STATE_NOW.md`: regenerated after every tick.
   Running, limited lanes, power, what's waiting on you, open queue, today's spend.
 - **Atrium Hub page**: shows the JSON tables `python -m atrium snapshot` writes to
   `.review/hub/` (agents, tasks, waiting, log, spend).
@@ -213,7 +257,7 @@ touching the runner's locking or integration. Details and the bugs it found:
 | **pre-push hook** (`orchestra/hooks/pre-push`) | Every lane. Installed into `.git/hooks` by each tick. Refuses any push from inside a worktree, so only the runner (from the main checkout) pushes. |
 | **Gate re-run** | The session's PASS is a claim. The runner re-runs the gate block itself and merges only if every command exits 0. Exit 5 (no tests), 127 / 9009 (command not found) or a timeout is a **broken gate**, never a pass. |
 | **Main-checkout check** | A PASS is not merged if the main checkout changed during the run. |
-| **Reviewer** | A diff touching `orchestra/`, hooks or install scripts, or over 400 lines, goes to a fresh read-only reviewer on another lane than the one that wrote it (`reviewer_lanes`: Claude, Codex or Copilot, best available first). `VERDICT: block`, or an answer with no verdict, parks the task; a reviewer that printed nothing is run again straight away (`review_infra_retries`). A reviewer that is out of quota, signed out, timed out or still silent parks it as REVIEW-UNAVAILABLE (the PASS stands, re-run with `requeue.py <slug> --merge-only`; the auto re-queue does that itself, after the reset time a limit message names), and so does having no other lane free. |
+| **Reviewer** | A diff touching `orchestra/`, hooks or install scripts, or over 400 lines, goes to a fresh read-only reviewer on another lane than the one that wrote it (`reviewer_lanes`: Claude, Codex or Copilot, best available first). `VERDICT: block`, or an answer with no verdict, parks the task, except that `VERDICT: block` with findings first re-queues it once for a fix round on a lane other than the blocking reviewer, reviewed again (`auto_fix_round_max`; a second block, or one naming a forbidden area or a wrong premise, parks it); a reviewer that printed nothing is run again straight away (`review_infra_retries`). A reviewer that is out of quota, signed out, timed out or still silent parks it as REVIEW-UNAVAILABLE (the PASS stands, re-run with `requeue.py <slug> --merge-only`; the auto re-queue does that itself, after the reset time a limit message names), and so does having no other lane free. |
 | **Combined-tree check** | The branch is merged onto *current* master in a scratch worktree and the gate plus `run_checks.py --fast` run there. Master moves only to that tested commit. Red parks the task; master is untouched. |
 | **Conflict-aware dispatch** (`orchestra/conflicts.py`) | Before a task starts, its likely files (paths in its body, a map learned from past merges) are compared with what running tasks are editing; an overlap on a hot file (`conflict_hot_files`: `runner.py`, `config.json`, `eval/cases.py`, READMEs) holds it while something else can run, at most `conflict_max_holds` times. A PASS that still can't merge for a conflict gets one `<slug>-merge` follow-up task instead of waiting for a person. |
 | **Privacy check on push** (`orchestra/aftercare.py`) | Pushes master only, fast-forward only, and refuses if the commits touch private-looking paths (vault folders, `memory/`, `.review/`, keys) or add a line that looks like a key or token. The merge still stands locally. |
@@ -248,6 +292,7 @@ because power-aware dispatch (which logs `ON BATTERY`) only landed that evening.
 | `MASTER RED <commit>: holding every task but bug fixes ...: <modules>` | Master's own baseline check (`orchestra/master_health.py`) fails at that commit, so any other task would fail its gate too. Only `Kind: bugfix` tasks run; one urgent bug-fix task is queued for it. | Let the bug-fix task run, or fix it by hand; the next tick re-checks the new master commit in the background (`MASTER CHECK ...`) and dispatch resumes once it is green or unchecked. |
 | `LIMITED <slug> lane=codex until 22:55 (attempt not counted)` | Codex hit its usage limit. Its tasks move to the Claude lane until then (`lane_fallback`), unless the task says `Lane-Fixed: yes`. Copilot's premium-request / AI-credit limits do the same (`copilot -> claude`). | Nothing; it retries after the time shown. Buying more credit is your call. |
 | `LANE_MISSING: codex not on PATH` | The scheduled task can't find the Codex CLI. | Check `codex` runs in a fresh terminal; reinstall it globally with npm if not. |
+| `AUTO-FIX <slug> round 1: <first finding>` | The reviewer blocked a PASS. The task is back in the queue with the findings, building on its branch, for a lane other than that reviewer. | Nothing. If it parks after the round (`No automatic fix round: 1 of 1 ... already used`), read `.review/parked/<slug>.review.md` and `.review/reports/<slug>.round1.review.md`, then `requeue.py` with your own note. |
 | `NO_REPORT … no report written` | The session ended without a report (crash, killed, lane failed to start). One retry, then parked. | Read `.review/reports/<slug>.lane.log`; fix the cause, then `requeue.py`. |
 | Spend in the hundreds with `(estimated)`, then `daily spend cap $… reached` in `status.py` | The cost of a run killed or unreadable was estimated from minutes. On 2 Nov a parsing bug estimated runs at $289 and $665 and tripped the cap. | Check the real figure in the lane log. The parsing is fixed; the cap resets at midnight, or raise `daily_spend_cap_usd`. Codex, Gemini and Copilot runs (`unpriced_lanes`) never count against it and are never estimated. |
 | `merge review/<slug>: merge conflict; merge by hand; follow-up <slug>-merge queued` | The branch conflicts with master (often several tasks editing `orchestra/runner.py` at once). The runner has already queued a merge-only task (`orchestra/conflicts.py`). | Nothing. If `<slug>-merge` parks too, read its report; then `requeue.py <slug>-merge --note "..."` or merge by hand. Without the follow-up note (`conflict_followup` off): `requeue.py <slug> --merge-only`. |

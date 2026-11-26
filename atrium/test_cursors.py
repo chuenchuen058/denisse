@@ -54,6 +54,8 @@ class CursorsTest(unittest.TestCase):
         git(self.repo, "commit", "-qm", "base")
         self.cfg = copy.deepcopy(SHIPPED)
         self.cfg["live"].update(port=0, refresh_s=3600)
+        self.cfg["live"]["board"]["roadmaps"]["projects"] = []  # the Projects card: no real repo read here
+        self.cfg["live"]["board"]["loop"]["projects"] = []  # the Loop card: no real loop log or worktree list
         for src in self.cfg["live"]["board"]["tokens"]["sources"]:  # the tokens card: no real session logs
             if "root" in src:
                 src["root"] = str(self.tmp / "logs" / src["kind"])

@@ -15,7 +15,9 @@ import os
 import re
 import subprocess
 import sys
+from collections import OrderedDict
 from pathlib import Path
+from typing import NamedTuple
 
 from . import conf, handoff
 from .context import _read, _section, _bullets
@@ -29,10 +31,203 @@ def _c() -> dict:
     return conf.section("snapshot")
 
 
+# -- reads, cached on what the file is ----------------------------------------------
+# The live page rebuilds every few seconds while anything changes; a rebuild used to read every
+# task file (~600) twice and parse the 1.4 MB state.json four times (15 Nov 2026). A file's text
+# is kept against its (mtime, size); a JSON file's parse against its bytes, so a rewrite inside
+# one clock tick is still seen. Callers treat what these return as read-only.
+_texts: dict[str, tuple[tuple, str]] = {}
+_jsons: dict[str, tuple[bytes, object]] = {}
+
+
+def _key(p: Path) -> tuple:
+    s = p.stat()
+    return s.st_mtime_ns, s.st_size
+
+
+def read_text(p: Path) -> str:
+    """p's text (utf-8, undecodable bytes replaced), re-read only when its mtime or size moved.
+    OSError as Path.read_text."""
+    key = _key(p)
+    hit = _texts.get(str(p))
+    if hit and hit[0] == key:
+        return hit[1]
+    text = p.read_text(encoding="utf-8", errors="replace")
+    _texts[str(p)] = (key, text)
+    return text
+
+
+def read_json(p: Path) -> tuple[object, str]:
+    """(parsed, "") or (None, why): why is "missing", "unreadable", "bad_json" (the words for
+    each: live board sources.why). Parsed again only when the bytes changed."""
+    try:
+        raw = p.read_bytes()
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError:
+        return None, "unreadable"
+    hit = _jsons.get(str(p))
+    if hit and hit[0] == raw:
+        return hit[1], ""
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "bad_json"
+    _jsons[str(p)] = (raw, data)
+    return data, ""
+
+
+def read_state() -> tuple[dict, str]:
+    """The runner's state.json and what is wrong with it ("" when nothing: the why words of
+    read_json, or "not_object"). Unreadable reads as an empty state."""
+    data, why = read_json(REVIEW / "state.json")
+    if not why and not isinstance(data, dict):
+        why = "not_object"
+    return (data if not why else {"tasks": {}, "days": {}}), why
+
+
+# -- the ends of growing logs ---------------------------------------------------------
+# tail_lines used to read and split the whole file (runner.log was 0.8 MB on 20 Nov 2026) and keep
+# its full text in _texts, so every append made the next build, held under live.Hub.get's lock,
+# read all of it again (Codex review, 20 Nov 2026). Now only the end is read, backwards in
+# chunk_bytes steps, never more than max_bytes, and only the lines asked for are kept, for at
+# most cache_files files (config snapshot.tail, defaults atrium/config_defaults.json).
+_BREAK = re.compile(rb"\r\n|\r|\n")
+
+
+class Tail(NamedTuple):
+    lines: list[str]  # the last lines found, oldest first; never a line whose start was not read
+    complete: bool    # all n lines were found, or the whole file was read
+    read: int         # bytes read for this answer (0: kept from an earlier read)
+    window: int       # bytes of the file's end the answer covers
+
+
+def tail_cfg() -> dict:
+    """config.json snapshot.tail over config_defaults.json snapshot.tail, so an older config copy
+    still bounds its reads."""
+    return conf.layered(("snapshot", "tail"), ("snapshot", "tail"), ())
+
+
+_tail_cache: "OrderedDict[tuple, tuple[tuple, Tail]]" = OrderedDict()
+_tails: "OrderedDict[tuple, tuple[tuple, str]]" = OrderedDict()
+
+
+def _ident(s: os.stat_result) -> tuple:
+    """What a file is, as far as its end goes: a rotated log (a new file at the path: another
+    inode), a truncated one (smaller) and an appended one (larger, newer) each read again."""
+    return s.st_ino, s.st_dev, s.st_mtime_ns, s.st_size
+
+
+def _keep(cache: OrderedDict, key, value, most: int) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > max(0, most):
+        cache.popitem(last=False)
+
+
+class _Moved(Exception):
+    """The file got shorter while its end was being read (truncated, or rotated in place)."""
+
+    def __init__(self, got: int):
+        super().__init__(got)
+        self.got = got
+
+
+def _read_end(f, size: int, n: int, chunk: int, cap: int) -> tuple[bytes, int, int, int]:
+    """(whole lines, where the window starts, bytes read, window bytes) from the end of f's
+    first size bytes: backwards in chunk steps until n whole lines are in, the start is reached
+    or cap bytes are held. A window that starts inside a line loses that line's end (the byte
+    before the window says whether it does)."""
+    pos, buf, got = size, b"", 0
+    while pos > 0 and len(buf) < cap:
+        step = min(chunk, pos, cap - len(buf))
+        f.seek(pos - step)
+        part = f.read(step)
+        got += len(part)
+        if len(part) != step:
+            raise _Moved(got)
+        pos, buf = pos - step, part + buf
+        # n whole lines need n breaks before the last line's end (a final break ends that line)
+        if len(_BREAK.findall(buf)) - buf.endswith((b"\n", b"\r")) >= n:
+            break
+    window = len(buf)
+    if pos > 0:
+        f.seek(pos - 1)
+        before = f.read(1)
+        got += len(before)
+        if len(before) != 1:
+            raise _Moved(got)
+        if not (before == b"\n" or (before == b"\r" and not buf.startswith(b"\n"))):
+            m = _BREAK.search(buf)  # the end of a line that starts before the window
+            buf = buf[m.end():] if m else b""
+    return buf, pos, got, window
+
+
+def tail(p: Path, n: int) -> Tail:
+    """The last n lines of p (a growing log), read from its end only (config snapshot.tail):
+    complete False when max_bytes held fewer than n whole lines and the file goes on before
+    them, so a caller can say so instead of passing the rest off as all of it. A line cut by
+    the window's start is left out, never shown as whole; decoding starts after a line break,
+    so a UTF-8 character is never split. Kept against the file's identity, mtime and size.
+    OSError as open()."""
+    if n <= 0:
+        return Tail([], True, 0, 0)
+    c = tail_cfg()
+    chunk, cap = max(1, int(c["chunk_bytes"])), max(1, int(c["max_bytes"]))
+    at = (str(p), n)
+    read = 0
+    for _ in range(max(0, int(c["retries"])) + 1):
+        with open(p, "rb") as f:
+            key = _ident(os.fstat(f.fileno()))  # the size read up to: a later append waits for the next look
+            hit = _tail_cache.get(at)
+            if hit and hit[0] == key:
+                _tail_cache.move_to_end(at)
+                return hit[1]._replace(read=0)
+            try:
+                buf, pos, got, window = _read_end(f, key[3], n, chunk, cap)
+            except _Moved as moved:
+                read += moved.got
+                continue
+        read += got
+        break
+    else:  # it kept getting shorter under every read: nothing passed off as its end
+        return Tail([], False, read, 0)
+    lines = buf.decode(c["encoding"], errors=c["errors"]).splitlines()
+    out = Tail(lines[-n:], pos == 0 or len(lines) >= n, read, window)
+    _keep(_tail_cache, at, (key, out._replace(read=0)), int(c["cache_files"]))
+    return out
+
+
+def tail_lines(p: Path, n: int) -> list[str]:
+    """The last n lines of p (a growing log), [] when it can't be read. tail() for whether
+    they are all n."""
+    try:
+        return tail(p, n).lines
+    except OSError:
+        return []
+
+
+def tail_chars(p: Path, n: int) -> str:
+    """The last n characters of p (up to 4 bytes each read from the end, not the whole log),
+    kept against its identity, mtime and size, for at most snapshot.tail cache_files files.
+    OSError as open()."""
+    c = tail_cfg()
+    at = (str(p), n)
+    with open(p, "rb") as f:
+        key = _ident(os.fstat(f.fileno()))
+        hit = _tails.get(at)
+        if hit and hit[0] == key:
+            _tails.move_to_end(at)
+            return hit[1]
+        f.seek(max(0, key[3] - 4 * n))
+        text = f.read(4 * n).decode(c["encoding"], errors="replace")[-n:]
+    _keep(_tails, at, (key, text), int(c["cache_files"]))
+    return text
+
+
 def _title(p: Path, default: str) -> str:
     """A task file's "# " heading (the task file format), else default."""
-    return next((l[2:].strip() for l in p.read_text(encoding="utf-8", errors="replace").splitlines()
-                 if l.startswith("# ")), default)
+    return next((l[2:].strip() for l in read_text(p).splitlines() if l.startswith("# ")), default)
 
 
 def _denisse_models() -> str:
@@ -51,10 +246,7 @@ def _denisse_models() -> str:
 def _task_rows() -> list[dict]:
     c = _c()
     n, dflt = c["title_chars"], c["task_defaults"]
-    try:
-        state = json.loads((REVIEW / "state.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {"tasks": {}}
+    state = _state()
     rows = []
     # The lane the runner picked at dispatch (orchestra lane_pick.py writes these header names,
     # orchestra config lane_pick_headers) is the lane shown; the header's own Lane: is lane_asked.
@@ -65,10 +257,10 @@ def _task_rows() -> list[dict]:
         return m.group(1) if m else ""
 
     def add(p: Path, where: str):
-        text = p.read_text(encoding="utf-8", errors="replace")
+        text = read_text(p)
         title = _title(p, p.stem)
         f = dict(re.findall(r"^(Queue|Kind|Lane|Priority):\s*(\S+)", text, re.M))
-        ts = state.get("tasks", {}).get(p.stem, {})
+        ts = (state.get("tasks") or {}).get(p.stem) or {}
         status = where if where != "queue" else ("draft" if f.get("Queue", "").lower() != "auto" else "queued")
         asked = f.get("Lane", dflt["lane"])
         picked = header(text, heads.get("picked"))
@@ -78,23 +270,47 @@ def _task_rows() -> list[dict]:
                      "last_result": ts.get("last_result") or "", "id": p.stem})
 
     for p in sorted((REVIEW / "queue").glob("*.md")):
-        add(p, "queue")
+        if is_task_file(p):
+            add(p, "queue")
     for p in sorted((REVIEW / "parked").glob("*.md")):
-        if not p.name.endswith(".report.md"):
+        if is_task_file(p):
             add(p, "parked")
     days = sorted((REVIEW / "archive").glob("*"))[-c["archive_days"]:] if (REVIEW / "archive").is_dir() else []
     for d in days:
         for p in sorted(d.glob("*.md")):
-            if not p.name.endswith(".report.md"):
+            if is_task_file(p):
                 add(p, "done")
     return rows
+
+
+def is_task_file(p: Path) -> bool:
+    """A task file, not one of its side files (<slug>.report.md, <slug>.review.md, ...: config
+    snapshot task_side_suffixes), which share its folder and its .md ending."""
+    return not p.name.endswith(tuple(_c()["task_side_suffixes"]))
+
+
+def done_line(text: str) -> bool:
+    """A bullet that is done: struck through (it opens with one of waiting.struck_open) or
+    matching one of waiting.done_markers (case-insensitive; one that does not compile is ignored)."""
+    w = _c()["waiting"]
+    t = re.sub(r"^\s*[-*]\s*", "", text).strip()
+    if any(t.startswith(s) for s in w["struck_open"]):
+        return True
+    for pat in w["done_markers"]:
+        try:
+            if re.search(pat, t, re.I):
+                return True
+        except re.error:
+            continue
+    return False
 
 
 def _probe(spec: dict, timeout: float, unknown: str) -> str:
     """Run spec["command"]: spec["yes"] if it worked (and its output names spec["image"],
     when one is given), else spec["no"]; `unknown` if it couldn't run at all."""
     try:
-        q = subprocess.run(spec["command"], capture_output=True, text=True, timeout=timeout)
+        q = subprocess.run(spec["command"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         ok = spec["image"] in q.stdout if spec.get("image") else q.returncode == 0
         return spec["yes"] if ok else spec["no"]
     except (OSError, subprocess.SubprocessError):
@@ -123,7 +339,7 @@ def waiting_items(tasks: list[dict]) -> list[dict]:
     rows = []
     for l in _bullets(_section(_read(w["from"]), w["section"])).splitlines():
         t = re.sub(r"^\s*[-*]\s*", "", l).strip()
-        if t and t.upper() not in skip:
+        if t and t.upper() not in skip and not done_line(t):
             row = {"item": t[:w["item_chars"]], "from": w["from"], "kind": "note"}
             m = re.match(w["limit_line"], t, re.I)
             if m:  # aftercare's "Lane codex limited until 2026-11-11 12:08": gone once it lifts
@@ -137,12 +353,37 @@ def waiting_items(tasks: list[dict]) -> list[dict]:
         if t["status"] == "draft":
             rows.append({"item": w["draft"].format(task=t["task"]), "from": w["orchestra"], "kind": "draft"})
         if t["status"] == "parked":
-            why = REVIEW / "parked" / f"{t['id']}.why.txt"
-            reason = (why.read_text(encoding="utf-8").split(" ", 1)[-1].splitlines()[0] if why.exists()
-                      else w["parked_default"])
-            rows.append({"item": w["parked"].format(task=t["task"], reason=reason[:w["reason_chars"]]),
-                         "from": w["orchestra"], "kind": "parked", "task": t["task"], "reason": reason})
+            reason, problem = parked_reason(t, w)
+            row = {"item": w["parked"].format(task=t.get("task", ""), reason=reason[:w["reason_chars"]]),
+                   "from": w["orchestra"], "kind": "parked", "task": t.get("task", ""), "reason": reason}
+            if problem:
+                row["reason_problem"] = problem
+            rows.append(row)
     return rows
+
+
+def parked_reason(t: dict, w: dict) -> tuple[str, str]:
+    """(reason, problem) for one parked task, from its why file's first line with text (the
+    stamp before it cut off). No file = parked_default and no problem. A file that is empty,
+    not text in reason_encoding, unreadable or gone between the look and the read gives that
+    case's words in reason_unavailable and its key as the problem: one bad file costs only
+    its own reason, never the list (Codex review, 20 Nov 2026)."""
+    gone = w["reason_unavailable"]
+    try:
+        why = REVIEW / w["why_file"].format(id=t["id"])
+        if not why.exists():
+            return w["parked_default"], ""
+        text = why.read_bytes().decode(w["reason_encoding"], w["reason_errors"])
+    except FileNotFoundError:
+        return gone["gone"], "gone"
+    except UnicodeDecodeError:
+        return gone["undecodable"].format(encoding=w["reason_encoding"]), "undecodable"
+    except Exception as exc:  # noqa: BLE001 -- a folder where the file was, no access, a bad id
+        return gone["unreadable"].format(why=type(exc).__name__), "unreadable"
+    for line in re.sub(w["reason_stamp"], "", text, count=1).splitlines():
+        if line.strip():
+            return line.strip(), ""
+    return gone["empty"], "empty"
 
 
 def _waiting(tasks: list[dict]) -> list[dict]:
@@ -181,10 +422,9 @@ def _learner() -> list[dict]:
 
 
 def _spend() -> list[dict]:
-    try:
-        st = json.loads((REVIEW / "state.json").read_text(encoding="utf-8"))
-        cfg = json.loads((REPO / _c()["paths"]["orchestra_config"]).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    st, why = read_state()
+    cfg, cfg_why = read_json(REPO / _c()["paths"]["orchestra_config"])
+    if why or cfg_why or not isinstance(cfg, dict):
         return []
     u = st.get("days", {}).get(dt.date.today().isoformat(), {})
     cap = cfg.get("daily_spend_cap_usd", 0)
@@ -203,12 +443,15 @@ def _spend() -> list[dict]:
 
 def _local_dt(text: str) -> dt.datetime | None:
     """A runner time ("2026-11-11T12:08:00", "2026-11-11 12:08", with or without an offset) as
-    naive local time, the runner's own clock; None if it isn't one."""
+    naive local time, the runner's own clock; None if it isn't one. Every comparison with the
+    naive datetime.now() goes through this: an offset-bearing time compared as it is raises
+    TypeError (23 Nov 2026: one zoned limited_until could fail the whole /data). A time that
+    cannot be moved to local time (out of range near year 1 or 9999) is not one either."""
     try:
         when = dt.datetime.fromisoformat(str(text).strip())
-    except ValueError:
+        return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+    except (ValueError, TypeError, OverflowError, OSError):
         return None
-    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
 
 
 def _iso_local(when: dt.datetime) -> str:
@@ -230,18 +473,42 @@ def lane_limits(st: dict, now: dt.datetime | None = None) -> dict[str, dt.dateti
     return out
 
 
-def _state() -> dict:
+def reset_after(text: str, after: dt.datetime) -> dt.datetime | None:
+    """The reset a provider's limit message gives ("try again at 8:55 PM"), as the first time at
+    that clock time after `after` (when its log was written: 1:00 AM written at 23:00 is tomorrow).
+    Formats: config snapshot.limit_reset.formats (over config_defaults.json). None: not one."""
+    c = conf.layered(("snapshot", "limit_reset"), ("snapshot", "limit_reset"), ())
+    for fmt in c.get("formats") or []:
+        try:
+            t = dt.datetime.strptime(" ".join(str(text).split()), fmt).time()
+        except ValueError:
+            continue
+        when = dt.datetime.combine(after.date(), t)
+        return when if when >= after else when + dt.timedelta(days=1)
+    return None
+
+
+def _credits() -> list[dict]:
     try:
-        return json.loads((REVIEW / "state.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"tasks": {}, "days": {}}
+        from orchestra.credits import load_config, ledger_path, read_ledger, totals_by_slug
+        cfg = load_config()
+        ledger = read_ledger(ledger_path(cfg))
+        rows = []
+        for row in totals_by_slug(ledger):
+            rows.append({"slug": row["slug"], "runs": row["runs"], "cost_usd": row["cost_usd"],
+                         "duration_s": row["duration_s"], "tokens": row["tokens"]})
+        return rows
+    except Exception:  # pragma: no cover - hub must never fail because of missing credits logs
+        return []
+
+
+def _state() -> dict:
+    return read_state()[0]
 
 
 def _config() -> dict:
-    try:
-        return json.loads((REPO / _c()["paths"]["orchestra_config"]).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    data, _ = read_json(REPO / _c()["paths"]["orchestra_config"])
+    return data if isinstance(data, dict) else {}
 
 
 def _slots() -> dict:
@@ -273,16 +540,14 @@ def _running() -> list[dict]:
         parts = lf.stem.split(".")  # runner.claude.2
         lane = parts[1] if len(parts) > 1 else "?"
         slot = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
-        try:
-            mins = round((now - dt.datetime.fromisoformat(j["since"])).total_seconds() / 60)
-        except (KeyError, ValueError):
-            mins = 0
+        since = _local_dt(j.get("since") or "")  # a zoned since no longer raises TypeError here
+        mins = round((now - since).total_seconds() / 60) if since else 0
         title = j["task"]
         q = REVIEW / "queue" / f"{j['task']}.md"
         if q.exists():
             title = _title(q, title)
         rows.append({"id": j["task"], "task": title[:n], "lane": lane, "slot": slot,
-                     "since": j.get("since", "")[11:16], "minutes": mins})
+                     "since": str(j.get("since") or "")[11:16], "minutes": mins})
     # One row per configured slot, idle ones included: the hub can't read an empty file
     # (3 Nov 2026: "Tasks running now" showed "failed" whenever nothing ran).
     taken = {(r["lane"], r["slot"]) for r in rows}
@@ -318,9 +583,39 @@ def _exam_pass_rates() -> dict[str, float]:
     return {lane: round(p / n, 3) for lane, (p, n) in tally.items() if n}
 
 
+def _allowance() -> dict:
+    """lane -> Orchestra's allowance plan for it (orchestra/allowance.py): estimated % left in
+    its tightest window, next reset, and whether it is held, conserved, spent down or spread.
+    Reads orchestra's config and .review/<allowance_file>; anything unreadable: no rows."""
+    try:
+        orch = REPO / "orchestra"
+        if str(orch) not in sys.path:
+            sys.path.insert(0, str(orch))
+        import allowance
+        cfg = {}
+        for name in ("config_defaults.json", "config.json"):
+            try:
+                cfg.update({k: v for k, v in json.loads((orch / name).read_text(encoding="utf-8")).items()
+                            if not k.startswith("_")})
+            except (OSError, ValueError):
+                pass
+        now = dt.datetime.now().replace(microsecond=0)
+        limited = {}
+        for lane, v in (_state().get("lanes") or {}).items():
+            # naive local, as now is: a zoned or malformed time costs this lane only, not every plan
+            until = _local_dt((v or {}).get("limited_until") or "") if isinstance(v, dict) or not v else None
+            if until and until > now:
+                limited[lane] = until
+        data = allowance.load(REVIEW / str(cfg.get("allowance_file", "allowance.json")))
+        return {r["lane"]: r for r in allowance.rows(cfg, data, list(cfg.get("allowance") or {}), now, limited)}
+    except Exception:  # noqa: BLE001 -- the hub never fails because of the allowance file
+        return {}
+
+
 def _usage(running: list[dict]) -> list[dict]:
-    """One row per model: can it take work now, and what it did today. Claude Max does not
-    expose a remaining-allowance figure to the CLI, so its row shows activity, not a %."""
+    """One row per model: can it take work now, and what it did today, plus Orchestra's
+    allowance plan for the lane (allowance_*: estimated % left, next reset, held / conserve /
+    spend / spread; None where it has no model or reading)."""
     c = _c()
     words = c["usage_status"]
     limit_re = re.compile(c["limit_pattern"], re.I)
@@ -339,10 +634,11 @@ def _usage(running: list[dict]) -> list[dict]:
             p["cost"] += _cost_num(h.get("spent", ""))
             p["last"] = max(p["last"], str(h.get("end", ""))[11:16])
     # last limit message seen in each lane's most recent logs
-    limits = {}
+    limits, said = {}, {}  # said: lane -> the reset its limit message gives, still ahead
+    now = dt.datetime.now()
     for log in sorted((REVIEW / "reports").glob("*.lane.log"), key=lambda p: p.stat().st_mtime)[-c["lane_logs"]:]:
         try:
-            tail = log.read_text(encoding="utf-8", errors="replace")[-c["lane_log_chars"]:]
+            tail = tail_chars(log, c["lane_log_chars"])
         except OSError:
             continue
         slug = log.name[: -len(".lane.log")]
@@ -351,24 +647,41 @@ def _usage(running: list[dict]) -> list[dict]:
         # the end of its log: task text that merely talks about limits must not trip this
         if last.get("result") not in c["limit_results"]:
             continue
-        m = limit_re.search(tail[-c["lane_log_tail_chars"]:])
-        if m and (dt.datetime.now().timestamp() - log.stat().st_mtime) < c["limit_fresh_hours"] * 3600:
+        # the match that gives the reset, if any: "hit your usage limit ... try again at 8:55 PM"
+        # matched "usage limit" first and lost the time (25 Nov 2026)
+        found = list(limit_re.finditer(tail[-c["lane_log_tail_chars"]:]))
+        m = next((f for f in reversed(found) if f.group(2)), found[-1] if found else None)
+        written = log.stat().st_mtime
+        if m and (now.timestamp() - written) < c["limit_fresh_hours"] * 3600:
             lane = last.get("lane")
-            if lane:
-                limits[lane] = words["until"].format(time=m.group(2).strip()) if m.group(2) else m.group(1)
+            if not lane:
+                continue
+            reset = reset_after(m.group(2), dt.datetime.fromtimestamp(written)) if m.group(2) else None
+            if reset and reset <= now:  # "try again at 8:55 PM" and it is later than that: lifted
+                limits.pop(lane, None)
+                said.pop(lane, None)
+                continue
+            if reset:
+                said[lane] = reset
+            else:
+                said.pop(lane, None)
+            limits[lane] = words["until"].format(time=m.group(2).strip()) if m.group(2) else m.group(1)
     # the runner's own record (orchestra: "LIMITED <slug> lane=<lane> until <time>")
     try:
-        lines = (REVIEW / "runner.log").read_text(encoding="utf-8", errors="replace").splitlines()
-        for l in lines[-c["runner_log_lines"]:]:
+        for l in tail_lines(REVIEW / "runner.log", c["runner_log_lines"]):
             m = re.match(r"^(\S+) LIMITED \S+ lane=(\w+) until (\S+ )?(\d{1,2}:\d{2})", l)
             if m and m.group(1)[:10] == today:
                 day = (m.group(3) or today).strip()
                 try:
-                    if dt.datetime.fromisoformat(f"{day} {m.group(4)}") <= dt.datetime.now():
-                        limits.pop(m.group(2), None)  # that limit has already lifted
-                        continue
+                    when = dt.datetime.fromisoformat(f"{day} {m.group(4)}")
                 except ValueError:
-                    pass
+                    when = None
+                if when and when <= now:
+                    limits.pop(m.group(2), None)  # that limit has already lifted
+                    said.pop(m.group(2), None)
+                    continue
+                if when:
+                    said[m.group(2)] = when
                 limits[m.group(2)] = words["until"].format(time=m.group(4))
     except OSError:
         pass
@@ -391,6 +704,7 @@ def _usage(running: list[dict]) -> list[dict]:
     except Exception:
         local = o["down"]
     exam_rates = _exam_pass_rates()
+    plan = _allowance()
     bad = tuple(c["bad_status_prefixes"])
     rows = []
     for u in c["usage"]:
@@ -412,7 +726,15 @@ def _usage(running: list[dict]) -> list[dict]:
                      "passed_today": p["pass"], "minutes_today": round(p["minutes"]),
                      "est_cost_today": round(p["cost"], 2), "last_run": p["last"],
                      "exam_pass_rate": exam_rates.get(lane),
-                     "limited_until": _iso_local(resets[lane]) if lane in resets and not u.get("status") else "",
+                     # the runner's record, else the reset the limit message gave (live: the lane's until)
+                     "limited_until": (_iso_local(resets[lane]) if lane in resets
+                                       else _iso_local(said[lane]) if lane in said and lane in limits
+                                       else "") if not u.get("status") else "",
+                     "allowance_left_pct": (plan.get(lane) or {}).get("left_pct"),
+                     "allowance_window": (plan.get(lane) or {}).get("window"),
+                     "allowance_resets": (plan.get(lane) or {}).get("resets"),
+                     "allowance_plan": (plan.get(lane) or {}).get("mode"),
+                     "allowance_why": (plan.get(lane) or {}).get("why"),
                      "state": ("bad" if status.startswith(bad)
                                else "busy" if busy.get(lane) else "ok")})
     return rows
@@ -488,9 +810,11 @@ TABLES = ("agents", "tasks", "waiting", "log", "learner", "spend", "running", "u
           "outputs", "activity", "study")
 
 
-def tables(names=TABLES) -> dict:
+def tables(names=TABLES, failed: dict | None = None) -> dict:
     """The hub's tables by name, built from local state; reads only, writes nothing
-    (`write` saves them for the claude.ai hub, atrium/live.py serves them)."""
+    (`write` saves them for the claude.ai hub, atrium/live.py serves them). With a `failed`
+    dict (the live page) a table whose build raises is empty and failed[name] says why,
+    so one bad file costs its own card, not the page."""
     memo: dict = {}
 
     def tasks():
@@ -506,7 +830,15 @@ def tables(names=TABLES) -> dict:
     build = {"agents": _agents, "tasks": tasks, "waiting": lambda: _waiting(tasks()), "log": _log,
              "learner": _learner, "spend": _spend, "running": running, "usage": lambda: _usage(running()),
              "outputs": _outputs, "activity": _activity, "study": _study}
-    return {n: build[n]() for n in names}
+    if failed is None:
+        return {n: build[n]() for n in names}
+    out = {}
+    for n in names:
+        try:
+            out[n] = build[n]()
+        except Exception as exc:  # noqa: BLE001 -- shown on the cards that use it (live board sources)
+            out[n], failed[n] = [], type(exc).__name__
+    return out
 
 
 def write(out: Path | None = None) -> Path:

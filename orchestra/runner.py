@@ -10,7 +10,8 @@ What a tick does with a session's result (after Thomas's review, 31 Oct 2026):
     commands in the worktree and merges only if they exit 0, the hooks loaded,
     and nothing was written into the main checkout
   * a risky diff (config review_risky_patterns, or over review_max_lines) first
-    goes to a fresh read-only reviewer lane; VERDICT: block parks it (2 Nov 2026). A
+    goes to a fresh read-only reviewer lane; VERDICT: block parks it (2 Nov 2026), after
+    auto_fix_round_max automatic fix rounds with the findings as the note (12 Nov 2026). A
     merge-only re-run reviews only after its merge onto master is clean and green (12 Nov 2026)
   * the branch is then merged onto *current* master in an integration worktree, the gate
     (plus run_checks --fast if it exists) re-runs there, and master is fast-forwarded to
@@ -51,35 +52,29 @@ import threading
 import time
 import traceback
 import uuid
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
-
-if os.name == "nt" and not getattr(subprocess.Popen.__init__, "_orchestra_quiet", False):
-    # (the guard stops a reload, as the tests do, from wrapping the wrapper again)
-    # No console windows for anything the runner starts: the runner itself is pythonw (no
-    # console), so every claude/codex/git/gate child, and their own children (the Bash tool,
-    # hooks, tests), would otherwise open a terminal window of its own. Chuen, 2 Nov 2026:
-    # "the claude terminal keeps spamming my entire computer". CREATE_NO_WINDOW gives a child
-    # a hidden console that its children inherit.
-    _CREATE_NO_WINDOW = 0x08000000
-    _popen_init = subprocess.Popen.__init__
-
-    def _quiet_popen_init(self, *args, **kwargs):
-        flags = kwargs.get("creationflags", 0) or 0
-        if not flags & 0x00000018:  # leave DETACHED_PROCESS / CREATE_NEW_CONSOLE callers alone
-            kwargs["creationflags"] = flags | _CREATE_NO_WINDOW
-        _popen_init(self, *args, **kwargs)
-
-    _quiet_popen_init._orchestra_quiet = True
-    subprocess.Popen.__init__ = _quiet_popen_init
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+if str(HERE.parent) not in sys.path:  # no_window.py lives at the repo root; appended, never shadows
+    sys.path.append(str(HERE.parent))
+# No console windows for anything the runner starts: the runner itself is pythonw (no console),
+# so every claude/codex/git/gate child, and their own children (the Bash tool, hooks, tests),
+# would otherwise open a terminal window of its own (Chuen, 2 Nov 2026). The one shared helper
+# (no_window.py, 15 Nov 2026); a reload, as the tests do, never wraps the wrapper again.
+import no_window  # noqa: E402
+no_window.install()
+import allowance  # noqa: E402  each lane's allowance, resets and the spend-down/conserve plan (config allowance)
 import campaign  # noqa: E402  deadline + pause/stop; reads .review/campaign.json and control.json
+import default_branch  # noqa: E402  is the main checkout on the default branch? Off it: no dispatch, no merge (audit 10 Nov, O1)
 import consult  # noqa: E402  the study tutor's opinion before a lane starts; data in consult.json, advisory
+import gamemode  # noqa: E402  Chuen's game mode: while it is on a tick does nothing (orchestra/gamemode.py)
 import lane_pick  # noqa: E402  the lane (and reviewer) chosen at dispatch from config + live state (11 Nov 2026)
 import master_health  # noqa: E402  master's own baseline check; while it is red only bug fixes run (audit 10 Nov, H1)
+import unattended  # noqa: E402  a non-human source's task runs only on a guarded lane with a known gate (audit 10 Nov, O5)
 import visible  # noqa: E402  the live window and toasts, so Chuen sees a lane run (config live_window, toasts)
 
 REPO = Path(os.environ.get("ORCHESTRA_REPO", HERE.parent))
@@ -113,6 +108,29 @@ def log(msg: str) -> None:
     REVIEW.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+def append_ledger_entry(slug: str, agent: str | None, seconds: int, attempt: int | None,
+                       model: str | None = None, tokens: dict | None = None,
+                       cost_usd: float | None = None) -> None:
+    """One JSON line per completed run in the ledger under .review/; unknown values stay null."""
+    review = REVIEW
+    if not review.exists():
+        review.mkdir(parents=True, exist_ok=True)
+    ledger = review / str(C.get("credits_ledger_file", "credits.jsonl"))
+    entry = {"time": now().isoformat(), "slug": slug, "agent": agent or None,
+             "model": model,
+             "attempt": attempt if attempt is not None else None,
+             "duration_s": int(seconds),
+             "tokens": {k: (tokens or {}).get(k) for k in C.get("credits_usage_keys", ["in", "out", "cache_read", "cache_write"])},
+             "cost_usd": float(cost_usd) if cost_usd is not None else None,
+             "unit": None}
+    if agent in C.get("unpriced_lanes", []):
+        entry["unit"] = "1 run"
+    elif cost_usd is None and agent not in (None, "review"):
+        entry["unit"] = "1 run"
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n")
 
 
 def _read_json_object(path: Path, say) -> dict | None:
@@ -232,9 +250,11 @@ C = load_config()
 #                          when the package isn't installed.
 #   {npm-shim:<name>}      the full path of npm's <name>.cmd shim if found, else <name>.
 #   {repo-path:<relative>} a REPO-relative path resolved to its absolute target.
-#   {prompt-file}          (anywhere inside an argument) the path of <worktree>/.review/prompt.md,
-#                          which then holds the prompt, for a CLI that takes its prompt as an
-#                          argument: a long prompt must never go on a cmd.exe command line.
+#   {prompt-file}          (anywhere inside an argument) the path of a file in <worktree>/.review/
+#                          (config prompt_files: one name for a lane, one for a reviewer), which
+#                          then holds the prompt, for a CLI that takes its prompt as an argument
+#                          or reads no stdin: a long prompt must never go on a cmd.exe command line.
+#                          Lanes and reviewers (reviewer_lanes) alike, through prompt_into_argv.
 # claude: stream-json, so the lane log fills as the session works and orchestra/watch.py can
 # show it live (Chuen, 2 Nov); the last line is still the result JSON lane_result reads.
 # codex: Codex 0.162 dropped --full-auto. MCP servers off: with approval "never" Chuen's Desktop
@@ -252,6 +272,18 @@ C = load_config()
 # --allow-all-urls. Built-in GitHub MCP servers off, git push / gh denied, no ask_user: it can't
 # post as Chuen and can't stall on a question. Copilot reports no cost (unpriced_lanes).
 PROMPT_FILE_PLACEHOLDER = "{prompt-file}"
+
+
+def prompt_into_argv(argv: list, prompt: str, folder: Path, role: str) -> tuple[list, Path | None]:
+    """(argv, file): when an argument holds {prompt-file}, `prompt` is written to
+    folder/<config prompt_files[role]> and that path substituted; else argv unchanged and file
+    None (the prompt then goes on stdin). One code path for lanes and reviewers."""
+    if not any(PROMPT_FILE_PLACEHOLDER in str(a) for a in argv):
+        return list(argv), None
+    folder.mkdir(parents=True, exist_ok=True)
+    prompt_file = folder / str(C["prompt_files"][role])
+    prompt_file.write_text(prompt, encoding="utf-8")
+    return [str(a).replace(PROMPT_FILE_PLACEHOLDER, str(prompt_file)) for a in argv], prompt_file
 
 
 def npm_dirs(patterns: list | None = None) -> list[Path]:
@@ -727,6 +759,38 @@ def parse_limit_until(text: str, at: dt.datetime | None = None) -> dt.datetime |
     return when if when > at else when + dt.timedelta(days=1)
 
 
+def period_until(text: str, at: dt.datetime | None = None) -> dt.datetime | None:
+    """Local time an allowance that names no time comes back, by config limit_periods (the
+    first rule whose pattern matches): the next month/week/day boundary at its 'at' time in
+    the rule's zone. None when no rule matches."""
+    at = at or now()
+    for rule in C.get("limit_periods") or []:
+        if not re.search(rule.get("pattern", "(?!)"), text, re.I):
+            continue
+        zone = dt.timezone(dt.timedelta(hours=float(rule.get("utc_offset_h", 0))))
+        here = at.astimezone(zone) if at.tzinfo else at.astimezone().astimezone(zone)
+        hh, mm = (int(x) for x in str(rule.get("at", "00:00")).split(":"))
+        base = here.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        every = rule.get("every")
+        if every == "month":
+            y, m = (base.year + 1, 1) if base.month == 12 else (base.year, base.month + 1)
+            when = base.replace(year=y, month=m, day=1)
+            first = base.replace(day=1)
+            if first > here:
+                when = first
+        elif every == "week":
+            ahead = (int(rule.get("weekday", 0)) - base.weekday()) % 7
+            when = base + dt.timedelta(days=ahead)
+            if when <= here:
+                when += dt.timedelta(days=7)
+        elif every == "day":
+            when = base if base > here else base + dt.timedelta(days=1)
+        else:
+            continue
+        return when.astimezone().replace(tzinfo=None)
+    return None
+
+
 def lane_limited(state: dict, lane: str) -> dt.datetime | None:
     """When a limited lane may run again, or None if it isn't limited (any more)."""
     until = (state.get("lanes", {}).get(lane) or {}).get("limited_until")
@@ -736,12 +800,82 @@ def lane_limited(state: dict, lane: str) -> dt.datetime | None:
     return when if now() < when else None
 
 
-def fallback_lane(task: Task, state: dict) -> str | None:
-    """The lane to run on while the task's own lane is limited, if config and header allow."""
+def allowance_path() -> Path:
+    return REVIEW / str(C["allowance_file"])
+
+
+def choose_model(task: Task, lane: str | None = None) -> tuple[str | None, str]:
+    """(model for `claude --model`, why). The task's Model: header wins; else config
+    claude_model_by_kind (e.g. bugfix), then claude_model_by_weight; "" = the CLI's default.
+    Chuen, 9 Nov 2026: stretch the Max plan, a smaller model for light work. Claude lane only."""
+    if (lane or task.lane) != "claude":
+        return None, ""
+    model = task.fields.get("model", "").strip()
+    if model:
+        return (model, "Model: header") if re.fullmatch(r"[A-Za-z0-9._-]{2,64}", model) else (None, "bad Model: header ignored")
+    for key, table in (("kind", C["claude_model_by_kind"]), ("weight", C["claude_model_by_weight"])):
+        val = getattr(task, key)
+        if str(table.get(val) or "").strip():
+            return str(table[val]).strip(), f"{val} task (claude_model_by_{key})"
+    return None, "CLI default"
+
+
+def allowance_hold(task: Task, state: dict, lane: str | None = None, data: dict | None = None) -> str | None:
+    """Why the allowance plan keeps `lane` (default the task's) from this task now: conserved
+    (low, reset far), or not enough left for its weight. A LIMITED wait is not checked here."""
+    lane = lane or task.lane
+    if not allowance.windows(C, lane):
+        return None
+    try:
+        return allowance.hold(C, data if data is not None else allowance.load(allowance_path()), lane, now(),
+                              priority=task.priority, weight=task.weight, model=choose_model(task, lane)[0])
+    except Exception as e:  # noqa: BLE001 -- a bad allowance file must never stop dispatch
+        log(f"allowance: {e!r}; not holding {lane}")
+        return None
+
+
+def allowance_rows(state: dict) -> list[dict]:
+    """Every lane with an allowance model, estimated now, for status.py and STATE NOW."""
+    names = [l for l in C["allowance"] if l in lanes()] or list(C["allowance"])
+    try:
+        return allowance.rows(C, allowance.load(allowance_path()), names, now(),
+                              {l: lane_limited(state, l) for l in names})
+    except Exception as e:  # noqa: BLE001
+        return [{"lane": "?", "mode": "?", "why": f"allowance unreadable: {e!r}", "text": "", "windows": {},
+                 "left_pct": None, "resets": None, "window": None}]
+
+
+def allowance_note(task: Task) -> str:
+    """The allowance plan's word on the lane a task starts on, for its START line."""
+    if not allowance.windows(C, task.lane):
+        return f"Lane: {task.lane}; no allowance model"
+    try:
+        est = allowance.estimate(C, allowance.load(allowance_path()), task.lane, now())
+    except Exception as e:  # noqa: BLE001
+        return f"Lane: {task.lane}; allowance unreadable ({e!r})"
+    return f"Lane: {task.lane}; {est['why']}"
+
+
+def lane_of_log(path: Path, text: str = "") -> str | None:
+    """Which lane wrote <slug>.lane.log: the last run of that task in state.json, else claude if
+    it is stream-json."""
+    slug = Path(path).name.split(".lane.log")[0]
+    hist = (load_state()["tasks"].get(slug) or {}).get("history") or []
+    for h in reversed(hist):
+        if h.get("lane"):
+            return h["lane"]
+    return "claude" if '"session_id"' in text or "rate_limit_event" in text else None
+
+
+def fallback_lane(task: Task, state: dict, data: dict | None = None) -> str | None:
+    """The lane to run on while the task's own lane is limited or held by the allowance plan,
+    if config and header allow, and the fallback is neither limited nor held for this task."""
     if task.fields.get("lane-fixed", "").lower() in ("yes", "true", "1"):
         return None
     fb = (C.get("lane_fallback", {"codex": "claude"}) or {}).get(task.lane)
     if not fb or fb == task.lane or fb not in lanes() or lane_limited(state, fb):
+        return None
+    if allowance_hold(task, state, fb, data):
         return None
     return fb
 
@@ -769,7 +903,7 @@ def lane_busy() -> dict[str, int]:
     out: dict[str, int] = {}
     for lf in REVIEW.glob("runner*.lock"):
         info = read_lock(lf)
-        if info and info.get("task") and info.get("lane"):
+        if info and info.get("task") and info.get("lane") and not info.get("merge_only"):  # a merge runs no lane
             out[info["lane"]] = out.get(info["lane"], 0) + 1
     return out
 
@@ -796,11 +930,35 @@ def lane_ask(task: Task) -> "lane_pick.Ask":
     asked = task.fields.get("lane-asked") or task.fields.get("lane", "") or task.lane
     return lane_pick.Ask(slug=task.slug, asked=asked.lower(),
                          work=lane_pick.work_kind(task.fields, task.title, task.kind, C, _title_category()),
-                         bugfix=is_bugfix(task), fixed=lane_pick.is_yes(task.fields.get("lane-fixed"), C))
+                         bugfix=is_bugfix(task), fixed=lane_pick.is_yes(task.fields.get("lane-fixed"), C),
+                         avoid=tuple(fix_avoid(task)))
 
 
 def lane_pick_for(task: Task, state: dict, live=None) -> "lane_pick.Pick":
-    return lane_pick.choose(lane_ask(task), C, live or lane_live(state))
+    """lane_pick's choice for this task, with the allowance plan's word on every lane for it
+    (held: conserved or too little left for its weight/model; spend: spending down before a reset)."""
+    live = live or lane_live(state)
+    held, spend = {}, {}
+    try:
+        data = allowance.load(allowance_path())
+        for lane in live.lanes:
+            if not allowance.windows(C, lane) or live.limited.get(lane):
+                continue
+            why = allowance_hold(task, state, lane, data)
+            if why:
+                held[lane] = why
+            else:
+                est = allowance.estimate(C, data, lane, now())
+                if est["mode"] == "spend":
+                    spend[lane] = est["why"]
+    except Exception as e:  # noqa: BLE001 -- a bad allowance file must never stop dispatch
+        log(f"allowance: {e!r}; picking without the plan")
+    return lane_pick.choose(lane_ask(task), C, dataclasses.replace(live, held=held, spend=spend))
+
+
+def bugfix_exempt(task: Task) -> bool:
+    """A bug fix on bugfix_lane is never held by the allowance plan, only by a LIMITED wait."""
+    return is_bugfix(task) and bool(C["bugfix_lane"]) and task.lane == str(C["bugfix_lane"]).lower()
 
 
 def route(tasks: list[Task], state: dict) -> list[Task]:
@@ -812,6 +970,9 @@ def route(tasks: list[Task], state: dict) -> list[Task]:
     live = None
     for t in tasks:
         if "lane-asked" in t.fields:
+            continue
+        if is_merge_only(t):  # runs no lane: never re-picked (keep_author_lane)
+            keep_author_lane(t, state)
             continue
         live = live or lane_live(state)
         asked = t.fields.get("lane", t.lane).lower()
@@ -825,11 +986,51 @@ def route(tasks: list[Task], state: dict) -> list[Task]:
         t.fields["lane"] = t.fields["lane-picked"] = p.lane
         if p.moved == "fallback":
             t.fields["lane-from"] = asked
+            gone = next((r["unavailable"] for r in p.scores if r["lane"] == asked), "") or ""
+            if gone.startswith(lane_pick.ALLOWANCE_PREFIX):  # held by the plan, not LIMITED
+                t.fields["lane-from-why"] = gone[len(lane_pick.ALLOWANCE_PREFIX):]
         elif p.moved == "bugfix":
             t.fields["lane-routed"], t.fields["route-why"] = asked, C["bugfix_route_note"].format(lane=p.lane)
         elif not lane_pick.is_auto(asked, C):
             t.fields["lane-routed"], t.fields["route-why"] = asked, p.why
     return tasks
+
+
+def author_lane(task: Task, state: dict) -> str | None:
+    """The lane that wrote review/<slug>: the lane of the task's last PASS in the state (a
+    fallback or re-pick is recorded there as it ran), else its last run on any lane, else its
+    Lane-Picked: header (lane_pick_headers), else Lane:. Only configured lanes count, so a
+    merge-only's own entries (lane 'runner') never do. None: nothing names one."""
+    names = set(lanes())
+    hist = ((state.get("tasks") or {}).get(task.slug) or {}).get("history") or []
+    runs = [h for h in hist if isinstance(h, dict) and str(h.get("lane") or "").lower() in names]
+    passed = [h for h in runs if h.get("result") == "PASS"]
+    picked = str((C.get("lane_pick_headers") or {}).get("picked") or "").lower()
+    for lane in ([h["lane"] for h in passed[-1:]] + [h["lane"] for h in runs[-1:]]
+                 + [task.fields.get(picked) if picked else None, task.fields.get("lane")]):
+        if lane and str(lane).lower() in names:
+            return str(lane).lower()
+    return None
+
+
+def keep_author_lane(task: Task, state: dict) -> None:
+    """A merge-only task in route(): its lane is its author's (author_lane), so the reviewer's
+    independence rule excludes the lane that really wrote the change; no pick, so no PICK line
+    and no header rewrite. With no author known its header lane stands (Lane: auto excludes none)."""
+    picked = str((C.get("lane_pick_headers") or {}).get("picked") or "").lower()
+    author = author_lane(task, state)
+    task.fields["lane-asked"] = task.fields.get("lane", task.lane).lower()
+    task.fields["pick-why"] = C["merge_only_author_why"].format(lane=author or task.lane)
+    for k in {"lane-picked", picked} - {""}:  # read from the header; record_pick must not re-record it
+        task.fields.pop(k, None)
+    if author:
+        task.fields["lane"] = author
+
+
+def slot_lane(task: Task) -> str:
+    """Whose slot locks a task dispatches through: its lane's, or merge_only_slot's for a
+    merge-only task, which starts no lane and so holds none of a lane's lane_slots."""
+    return str(C["merge_only_slot"]) if is_merge_only(task) else task.lane
 
 
 def record_pick(task: Task) -> None:
@@ -906,6 +1107,16 @@ def premise_moved(task: Task) -> str | None:
     return None
 
 
+def unattended_problem(task: Task) -> str | None:
+    """A queued task from a non-human source (its From:/Source: header, config
+    unattended_source_headers) on a lane that isn't guarded, or with a gate command not of a
+    known shape: why it may not run unattended. new_task.create() writes such a task as a
+    draft; this catches a file written some other way. None for anyone else's task."""
+    source = unattended.task_source(task.fields, C)
+    why = unattended.problem(source, task.lane, task.gate_commands, C) if source else None
+    return f"not run unattended: {why}. {C.get('unattended_draft_note') or ''}".strip() if why else None
+
+
 def why_not_runnable(task: Task, state: dict) -> str | None:
     bad = header_problem(task)
     if bad:
@@ -937,14 +1148,31 @@ def why_not_runnable(task: Task, state: dict) -> str | None:
     if ts.get("last_end") and ts.get("last_result") in INFRA:
         if now() < dt.datetime.fromisoformat(ts["last_end"]) + dt.timedelta(minutes=C["backoff_min"]):
             return "waiting before its retry"
-    if lane_pick.is_auto(task.lane, C) and "lane-asked" not in task.fields:
-        route([task], state)  # Lane: auto, not routed by the caller: pick it now
+    merge = is_merge_only(task)
+    if (merge or lane_pick.is_auto(task.lane, C)) and "lane-asked" not in task.fields:
+        route([task], state)  # Lane: auto (or merge-only), not routed by the caller: route it now
+    if merge:  # starts no lane: no lane's limit or spend cap applies; the reviewer's own do (pick_reviewer)
+        if task.kind == "maintenance" and not maintenance_allowed(state):
+            return f"maintenance cap ({int(C['maint_share'] * 100)}%) reached today"
+        return None
     if task.fields.get("pick-none"):
         return task.fields["pick-none"]
+    refused = unattended_problem(task)  # after the pick: the lane it would run on now
+    if refused:
+        return refused
+    avoid = fix_avoid(task)
+    if task.lane in avoid:  # a fix round never runs on a lane whose review blocked it
+        return C["auto_fix_wait"].format(avoid=", ".join(avoid))
     until = lane_limited(state, task.lane)
     # A routed task already had its fallback considered by the scorer (lane_pick).
     if until and ("lane-asked" in task.fields or not fallback_lane(task, state)):
         return f"lane {task.lane} limited until {until:%H:%M}"
+    if not until and "lane-from" not in task.fields and not bugfix_exempt(task):
+        held = allowance_hold(task, state)
+        # A routed task already had the plan's holds considered by the scorer (lane_pick):
+        # fallback_lane() may name a lane lane_pick found unavailable (e.g. over the spend cap).
+        if held and ("lane-asked" in task.fields or not fallback_lane(task, state)):
+            return held
     if task.kind == "maintenance" and not maintenance_allowed(state):
         return f"maintenance cap ({int(C['maint_share'] * 100)}%) reached today"
     # The cap is Claude Code's cost figure; Codex/Gemini runs aren't priced, so it never blocks them.
@@ -1224,18 +1452,33 @@ def remove_worktree(wt: Path, branch: str, delete_branch: bool) -> None:
         git("branch", "-D", branch, check=False)
 
 
+# slug -> the keep ref fresh_worktree saved for this run's old branch; run_lane names it in the
+# prompt (C["rerun_keep_note"]) and drops it.
+RERUN_KEPT: dict[str, str] = {}
+
+
 def fresh_worktree(task: Task) -> tuple[Path, str]:
     """Always a clean start: a retry must not build on the failed attempt's mess. Commits on the
-    old branch that aren't on master are kept under C["keep_ref_prefix"] first, never deleted."""
+    old branch that aren't on master are kept under C["keep_ref_prefix"] first, never deleted,
+    and the new branch starts from current master (C["rerun_from_master"]; 13 Nov 2026 six
+    re-runs were blocked for unrequested changes their stacked old branches carried). With the
+    switch off the lane works on the old branch as it is (still kept first)."""
     branch = f"review/{task.slug}"
     wt = WORKTREES / task.slug
     if wt.exists():
         remove_worktree(wt, branch, delete_branch=False)
     git("worktree", "prune", check=False)
-    keep_unmerged(branch, task.slug, "a fresh worktree")
-    git("branch", "-D", branch, check=False)
+    kept = keep_unmerged(branch, task.slug, "a fresh worktree")
+    RERUN_KEPT.pop(task.slug, None)
     WORKTREES.mkdir(parents=True, exist_ok=True)
-    git("worktree", "add", "-b", branch, str(wt), "HEAD")
+    exists = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
+    if exists and not C["rerun_from_master"]:
+        git("worktree", "add", str(wt), branch)
+    else:
+        git("branch", "-D", branch, check=False)
+        git("worktree", "add", "-b", branch, str(wt), "HEAD")
+        if kept:
+            RERUN_KEPT[task.slug] = kept
     link_venv(wt)
     return wt, branch
 
@@ -1353,6 +1596,9 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
             if on_merged:
                 on_merged()
         return "merged"
+    off = default_branch.off_default(REPO, C)  # before the combined-tree run: it would test the wrong base
+    if off:
+        return default_branch.park_reason(off, task.slug)
     clash = dirty_clash(branch)
     if clash:
         return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand"
@@ -1393,6 +1639,9 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
             clash = dirty_clash(branch)
             if clash:
                 return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand"
+            off = default_branch.off_default(REPO, C)  # switched while the combined tree was tested
+            if off:
+                return default_branch.park_reason(off, task.slug)
             r = git("merge", "--ff-only", commit, check=False)
             if r.returncode != 0:
                 return f"fast-forward to the tested merge failed: {(r.stderr or r.stdout).strip()[:200]}; merge by hand"
@@ -1429,8 +1678,10 @@ def risk(branch: str, rng: str | None = None) -> str | None:
     return "; ".join(why) or None
 
 
-def parse_verdict(text: str, *, prompt_bounds: tuple[str, str] | None = None) -> tuple[str | None, str]:
-    """('ok'|'block'|None, reasons) from the reviewer's answer (JSON or plain text).
+def parse_verdict(text: str, *, prompt_bounds: tuple[str, str] | None = None,
+                  full: bool = False) -> tuple[str | None, str]:
+    """('ok'|'block'|None, reasons) from the reviewer's answer (JSON or plain text). The reasons
+    are cut at review_findings_max_chars unless `full` (the automatic fix round reads them all).
 
     When parsing a process log, pass the invocation's prompt boundaries: echoed input is
     never an answer, even if it contains VERDICT lines or JSON result objects.
@@ -1460,7 +1711,20 @@ def parse_verdict(text: str, *, prompt_bounds: tuple[str, str] | None = None) ->
     m = re.search(r"^\W*VERDICT:\W*(ok|block)\b(.*)", s, re.I | re.M | re.S)
     if not m:
         return None, s[-500:]
-    return m.group(1).lower(), m.group(2).strip()[:2000]
+    found = m.group(2).strip()
+    return m.group(1).lower(), found if full else found[:int(C["review_findings_max_chars"])]
+
+
+def author_models(task: Task, state: dict | None) -> list[str]:
+    """The models the author lane wrote this change with, as far as known: the task's Model:
+    header (else reviewer_model_author_default for the lane: the CLI's own default, when set)
+    and the models recorded in its history for that lane."""
+    header = task.fields.get("model", "").strip()
+    out = [header or str((C.get("reviewer_model_author_default") or {}).get(task.lane) or "")]
+    ts = ((state or {}).get("tasks") or {}).get(task.slug) or {}
+    out += [str(h.get("model") or "") for h in ts.get("history") or []
+            if isinstance(h, dict) and h.get("lane") == task.lane]
+    return list(dict.fromkeys(m for m in out if m))
 
 
 def pick_reviewer(task: Task, state: dict | None = None) -> dict:
@@ -1474,12 +1738,26 @@ def pick_reviewer(task: Task, state: dict | None = None) -> dict:
     if custom:
         return {"lane": name, "argv": list(custom), "why": f".review/lanes.json {name!r}"}
     table = C.get("reviewer_lanes") or {}
-    live = lane_live(state if state is not None else load_state())
+    state = state if state is not None else load_state()
+    live = lane_live(state)
     ask = lane_pick.Ask(slug=task.slug, asked="", work=str(C.get("reviewer_work") or ""),
                         author=task.lane)
-    p = lane_pick.choose(ask, C, live, pool=[l for l in table if l in live.lanes])
+    pool = [l for l in table if l in live.lanes]
+    p = lane_pick.choose(ask, C, live, pool=pool)
     if not p.lane or not p.available:
-        return {"lane": None, "argv": None, "why": p.why}
+        # No other lane can review: the author's lane with a model the author didn't run with
+        # (reviewer_model_fallback; 13-15 Nov 2026 PASSes parked for hours with codex limited and
+        # copilot out of quota until a hand-written lanes.json reviewer unblocked them).
+        model, mwhy = lane_pick.model_fallback(task.lane, author_models(task, state), C, live, pool)
+        if model is None:
+            return {"lane": None, "argv": None, "why": f"{p.why}; {mwhy}"}
+        argv = resolve_argv(table[task.lane] or C["reviewer_argv"])
+        if not argv:
+            return {"lane": None, "argv": None, "why": f"{p.why}; {task.lane} reviewer argv unresolved"}
+        extra = (C.get("reviewer_model_argv") or {}).get(task.lane) or []
+        argv = list(argv) + [str(a).replace("{model}", model) for a in extra]
+        why = f"reviewer: {task.lane} {' '.join(str(a).replace('{model}', model) for a in extra)} ({mwhy}; {p.why})"
+        return {"lane": task.lane, "argv": argv, "why": why, "model": model}
     argv = resolve_argv(table[p.lane] or C["reviewer_argv"])
     return {"lane": p.lane, "argv": list(argv) if argv else None, "why": p.why}
 
@@ -1495,6 +1773,8 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
     commit against the master it was built on, instead of the branch against its merge-base."""
     rp = pick_reviewer(task, state)
     rlane = rp["lane"]
+    if rp.get("model"):
+        log(f"{task.slug}: {rp['why']}"[:500])
     if rlane is None:
         return {"verdict": "unavailable", "reasons": f"no reviewer lane available: {rp['why']}"[:300],
                 "seconds": 0, "cost_usd": None, "lane": None, "pick": rp["why"]}
@@ -1525,6 +1805,9 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
     if Path(argv[0]).stem.lower() == "claude":
         (wt / ".review").mkdir(exist_ok=True)
         argv += ["--settings", str(hook_settings(wt))]
+    # A reviewer CLI that reads no stdin (agy) gets the prompt as a file in the worktree's .review/
+    # (git-ignored, so never part of the diff it reviews); the others keep stdin.
+    argv, prompt_file = prompt_into_argv(argv, prompt, wt / ".review", "reviewer")
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
            and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
     env.update(ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(REPO), ORCHESTRA_REVIEW="1")
@@ -1532,13 +1815,15 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
     timeout = int(C["review_timeout_s"])
     start = time.time()
     with log_path.open("w", encoding="utf-8") as out:
-        proc, _job = spawn_lane([exe, *argv[1:]], cwd=wt, env=env, stdin=subprocess.PIPE, stdout=out,
+        proc, _job = spawn_lane([exe, *argv[1:]], cwd=wt, env=env,
+                                stdin=subprocess.DEVNULL if prompt_file else subprocess.PIPE, stdout=out,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-        try:
-            proc.stdin.write(prompt)
-            proc.stdin.close()
-        except OSError:
-            pass
+        if prompt_file is None:
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except OSError:
+                pass
         try:
             proc.wait(timeout=timeout)
             timed_out = False
@@ -1553,7 +1838,8 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
         # review_timeout_s now would not fit the tick's time budget, see _timeout_ceiling_s)
         return {"verdict": "unavailable", "reasons": f"reviewer timed out after {timeout}s", "seconds": seconds,
                 "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    verdict, reasons = parse_verdict(text, prompt_bounds=prompt_bounds)
+    verdict, findings = parse_verdict(text, prompt_bounds=prompt_bounds, full=True)
+    reasons = findings if verdict is None else findings[:int(C["review_findings_max_chars"])]
     if verdict is None and detect_auth(rlane, log_path):
         return {"verdict": "unavailable", "reasons": auth_hit(detect_auth(rlane, log_path)),
                 "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
@@ -1564,7 +1850,8 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
         # 4 Nov 00:30: the reviewer hit the 5-hour limit and a good PASS was parked as "blocked".
         # 10 Nov 01:53: the reset time was not kept, so nothing waited for it. limited_until is
         # when the message says to come back, else limit_default_min, as for a limited lane.
-        until = parse_limit_until(hit) or now() + dt.timedelta(minutes=C["limit_default_min"])
+        until = (parse_limit_until(hit) or period_until(hit)
+             or now() + dt.timedelta(minutes=C["limit_default_min"]))
         return {"verdict": "unavailable", "reasons": f"reviewer {rlane} limited until {until:%Y-%m-%d %H:%M}: {hit}"[:300],
                 "limited_until": until.isoformat(), "message": hit[:300],
                 "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
@@ -1574,7 +1861,185 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
     if verdict is None:
         return {"verdict": "block", "reasons": "reviewer gave no VERDICT line: " + reasons[-300:],
                 "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    return {"verdict": verdict, "reasons": reasons, "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
+    # answered: the reviewer itself gave this verdict and its findings (not a timeout or a missing
+    # VERDICT line); only such a block can get an automatic fix round (auto_fix_round_max).
+    # findings: the whole review, uncut, for the fix round's refusal checks and note (12 Nov 2026:
+    # a forbidden-area finding past the 2,000-character cut of `reasons` went unseen).
+    return {"verdict": verdict, "reasons": reasons, "seconds": seconds, "cost_usd": cost, "lane": rlane,
+            "pick": rp["why"], "answered": True, "findings": findings}
+
+
+# ---------------------------------------------------------------- automatic fix round
+# 11 Nov 2026 every reviewer block was re-queued by hand with `requeue.py <slug> --note "<the
+# reviewer's points>"`. Now a block re-queues itself (auto_fix_round_max times) with the findings
+# as the note, from the blocked branch's tip, on another lane. The round, the lanes to avoid and
+# the base commit travel in the task's own header (auto_fix_*_header), so the count survives
+# requeues and only real blocks use a round.
+
+def _field(task: Task, key: str) -> str:
+    return str(task.fields.get(str(C[key]).lower(), "") or "").strip()
+
+
+def fix_round(task: Task) -> int:
+    """Which automatic fix round this task is (0: not one)."""
+    try:
+        return max(0, int(_field(task, "auto_fix_round_header") or 0))
+    except ValueError:
+        return 0
+
+
+def fix_avoid(task: Task) -> list[str]:
+    """The lanes whose review blocked this task: never its fix round's lane."""
+    return [l.strip().lower() for l in _field(task, "auto_fix_avoid_header").split(",") if l.strip()]
+
+
+def fix_base(task: Task) -> str:
+    """The commit a fix round starts from ("" if none)."""
+    return _field(task, "auto_fix_base_header")
+
+
+def _word_start(words) -> re.Pattern:
+    """Any of `words` at the start of a word (push matches pushes)."""
+    alts = "|".join(re.escape(str(w).lower()) for w in words if str(w).strip())
+    return re.compile(r"(?<!\w)(?:" + (alts or r"(?!)") + ")")
+
+
+def word_hit(text: str, words: list[str]) -> str | None:
+    """The first of `words` (config) in `text`, at the start of a word, that its clause doesn't
+    negate (clauses by auto_fix_clause_split). A negation (auto_fix_negation_words) excuses a word
+    only when it stands at most auto_fix_negation_window words before it and nothing from there to
+    the word's end is a safeguard (auto_fix_safeguard_words): "doesn't touch hooks" is a clean
+    diff, "does not prevent uploads of vault contents" and "no guard" are findings. Every
+    occurrence is checked, so one excused mention doesn't hide another. None: no hit."""
+    neg = [re.compile(r"(?<!\w)" + re.escape(str(n).lower()) + r"(?!\w)") for n in C["auto_fix_negation_words"]]
+    guard = _word_start(C["auto_fix_safeguard_words"])
+    window = int(C["auto_fix_negation_window"])
+    for clause in re.split(C["auto_fix_clause_split"], text or "", flags=re.I):
+        low = clause.lower()
+        for w in words:
+            for m in re.finditer(r"(?<!\w)" + re.escape(str(w).lower()) + r"\w*", low):
+                ends = [x.end() for n in neg for x in n.finditer(low, 0, m.start())]
+                if not ends:
+                    return str(w)
+                gap = low[max(ends):m.start()]
+                if len(re.findall(r"[\w'’-]+", gap)) > window or guard.search(low[max(ends):m.end()]):
+                    return str(w)
+    return None
+
+
+def review_findings(rv: dict) -> str:
+    """The reviewer's whole findings (run_reviewer's uncut `findings`), else its `reasons`."""
+    return str(rv.get("findings") or rv.get("reasons") or "")
+
+
+def auto_fix_refusal(task: Task, rv: dict, merge_only_run: bool = False) -> str | None:
+    """Why this reviewer block gets no automatic fix round (an auto_fix_why_* line), or None."""
+    cap, n = int(C["auto_fix_round_max"]), fix_round(task)
+    if n >= cap:
+        return C["auto_fix_why_cap"].format(n=n, max=cap)
+    review = review_findings(rv)
+    if not rv.get("answered") or not review.strip():
+        return C["auto_fix_why_no_findings"]
+    if merge_only_run or is_merge_only(task):
+        return C["auto_fix_why_merge_only"]
+    # Only the review's own text, all of it: a worker's report correcting its premise is normal work.
+    hit = word_hit(review, C["auto_fix_premise_words"])
+    if hit:
+        return C["auto_fix_why_premise"].format(word=hit)
+    hit = word_hit(review, C["auto_fix_forbidden_words"])
+    if hit:
+        return C["auto_fix_why_forbidden"].format(word=hit)
+    avoid = list(dict.fromkeys(fix_avoid(task) + [str(rv.get("lane") or "").lower()]))
+    if lane_pick.is_yes(task.fields.get("lane-fixed"), C) and task.lane in avoid:
+        return C["auto_fix_why_fixed"].format(lane=task.lane)
+    override = str(C.get("reviewer_override_lane") or "")
+    if not [l for l in lanes() if l not in avoid and l != override]:
+        return C["auto_fix_why_no_lane"].format(avoid=", ".join(a for a in avoid if a))
+    return None
+
+
+def _set_headers(text: str, values: dict[str, str]) -> str:
+    """Replace (or add, just under the title) these header lines; parse_task reads lines 1..19."""
+    lines = text.replace("\r\n", "\n").rstrip("\n").split("\n")
+    at = next((i + 1 for i, l in enumerate(lines) if l.startswith("# ")), 0)
+    for name, value in values.items():
+        for i, line in enumerate(lines[1:20], start=1):
+            m = HEADER.match(line)
+            if m and m.group(1).lower() == name.lower():
+                lines[i] = f"{name}: {value}"
+                break
+        else:
+            lines.insert(at, f"{name}: {value}")
+    return "\n".join(lines) + "\n"
+
+
+def drop_fix_base(path: Path) -> None:
+    """A parked fix round loses its base header: a manual requeue.py starts fresh, as before."""
+    name = str(C["auto_fix_base_header"])
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    pat = re.compile(r"^" + re.escape(name) + r":.*(?:\r?\n|$)", re.M | re.I)
+    if pat.search(text):
+        path.write_text(pat.sub("", text, count=1), encoding="utf-8")
+
+
+def auto_fix_requeue(task: Task, ts: dict, entry: dict, rv: dict, branch: str, report: Path,
+                     review_text: str) -> None:
+    """Rewrite the queued task as fix round n+1 (headers + the findings before ## Gate), keep the
+    review and the session's report under .review/reports/, and log one AUTO-FIX line. The task
+    stays in the queue; its new text is a new digest, so its attempts start again."""
+    n = fix_round(task) + 1
+    lane = str(rv.get("lane") or "").lower()
+    avoid = list(dict.fromkeys(fix_avoid(task) + ([lane] if lane else [])))
+    base = git("rev-parse", f"refs/heads/{branch}", check=False).stdout.strip()
+    findings = review_findings(rv).strip()
+    first = next((l.strip().lstrip("-*• ").strip() for l in findings.splitlines() if l.strip()), "")
+    # Quoted: a finding line can't become a header, a merge-only mark, a ## Gate or a gate command.
+    quoted = "\n".join("> " + l for l in findings.replace("\r\n", "\n").split("\n"))
+    para = C["auto_fix_paragraph"].format(
+        when=now().isoformat(timespec="minutes"), n=n, max=int(C["auto_fix_round_max"]), lane=lane or "?",
+        avoid=", ".join(avoid) or "?", branch=branch, base=base[:12] or "?", findings=quoted)
+    text = task.path.read_text(encoding="utf-8")
+    text = _set_headers(text, {str(C["auto_fix_round_header"]): str(n),
+                               str(C["auto_fix_avoid_header"]): ",".join(avoid),
+                               str(C["auto_fix_base_header"]): base})
+    m = re.search(r"^##\s*Gate\s*$", text, re.M | re.I)
+    text = (text[:m.start()] + para + "\n\n" + text[m.start():]) if m else text + "\n" + para + "\n"
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    (REPORTS / C["auto_fix_review_name"].format(slug=task.slug, n=n)).write_text(review_text, encoding="utf-8")
+    if report.exists():
+        os.replace(report, REPORTS / C["auto_fix_report_name"].format(slug=task.slug, n=n))
+    tmp = task.path.with_suffix(".autofix.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, task.path)  # the next tick never sees a half-written task
+    entry["auto_fix"] = ts["auto_fix"] = {"round": n, "reviewer": lane, "avoid": avoid, "base": base,
+                                          "first": first[:300]}
+    ts["last_result"] = "AUTO_FIX"
+    log(C["auto_fix_log"].format(slug=task.slug, n=n, first=first[:200]))
+
+
+def fix_round_worktree(task: Task) -> tuple[Path, str]:
+    """A fix round's worktree: review/<slug> reset to the task's base commit (the blocked work),
+    so a retry of the round starts there too. Newer commits on the branch are kept under
+    keep_ref_prefix first. A base that is gone: a fresh worktree, logged."""
+    base = fix_base(task)
+    if not base or git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", check=False).returncode:
+        log(C["auto_fix_no_base_log"].format(slug=task.slug, base=base or "?"))
+        return fresh_worktree(task)
+    branch = f"review/{task.slug}"
+    wt = WORKTREES / task.slug
+    if wt.exists():
+        remove_worktree(wt, branch, delete_branch=False)
+    git("worktree", "prune", check=False)
+    tip = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).stdout.strip()
+    if tip and tip != git("rev-parse", f"{base}^{{commit}}", check=False).stdout.strip():
+        keep_unmerged(branch, task.slug, "a fix round's worktree")
+    WORKTREES.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "-B", branch, str(wt), base)
+    link_venv(wt)
+    return wt, branch
 
 
 # ---------------------------------------------------------------- lanes
@@ -1811,8 +2276,9 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
         argv += ["--settings", str(hook_settings(wt))]
         # "Model: fable" (or any alias/id `claude --model` takes) in a task header picks the
         # model for that one task. Chuen, 2 Nov 2026: Fable for really hard tasks, Claude decides.
-        model = task.fields.get("model", "").strip()
-        if model and re.fullmatch(r"[A-Za-z0-9._-]{2,64}", model):
+        # Without one, config claude_model_by_kind / _by_weight (choose_model; 9 Nov 2026).
+        model = choose_model(task)[0]
+        if model:
             argv += ["--model", model]
     # claude -p started from inside another Claude Code session returns nothing unless these
     # are stripped (Thomas's notes); harmless when they aren't set.
@@ -1823,15 +2289,15 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
     env.update(ORCHESTRA_TASK=str(local / "task.md"), ORCHESTRA_REPORT=str(local_report),
                ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(REPO))
     prompt = build_prompt(".review/task.md", ".review/report.md")
+    kept = RERUN_KEPT.pop(task.slug, None)  # fresh_worktree saved the old branch: say where
+    if kept:
+        prompt += C["rerun_keep_note"].format(ref=kept)
     # The study tutor's opinion (consult.py): which tasks is config consult_applies (default every
     # task, any lane); the tutor is asked first, `.review/don.md` written in the worktree and named
     # in the prompt; a busy GPU means the notes-only path, and the log line says which. Advisory:
     # a tutor that can't answer is a log line, and the prompt is exactly the one above.
     prompt += consult.before_lane(task, wt, REPO, log, rule=C)
-    if any(PROMPT_FILE_PLACEHOLDER in str(a) for a in argv):
-        prompt_file = local / "prompt.md"
-        prompt_file.write_text(prompt, encoding="utf-8")
-        argv = [str(a).replace(PROMPT_FILE_PLACEHOLDER, str(prompt_file)) for a in argv]
+    argv, _prompt_file = prompt_into_argv(argv, prompt, local, "lane")
     p = run_provenance(wt, prompt)
     if prov is not None:
         prov.update(p)
@@ -2000,6 +2466,7 @@ def lane_result(lane_log: Path) -> dict:
         denied.append(f"{name}({cmd.split()[0]})" if name == "Bash" and cmd else name)
     return {"cost_usd": data.get("total_cost_usd"), "denied": denied,
             "model": lane_model(data.get("modelUsage")), "tokens": lane_tokens(data.get("usage")),
+            "turns": data.get("num_turns") if isinstance(data.get("num_turns"), int) else None,
             "session_id": data.get("session_id") if isinstance(data.get("session_id"), str) else None}
 
 
@@ -2082,6 +2549,7 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
                                   timeout or timeout_for(task.weight, state), booted)
     spent = charge(state, task, ran, lane_info.get("cost_usd"))
     provenance = provenance_fields(task.lane, prov, lane_info)
+    record_allowance_run(task, seconds, lane_info)
 
     if outcome == "TIMEOUT":
         info = {"result": "TIMEOUT", "human": "none", "premise": "not stated", "note": f"killed after {seconds}s"}
@@ -2119,6 +2587,9 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
     ts.update(last_end=entry["end"], last_result=info["result"])
     log(f"{info['result']} {task.slug} after {seconds}s (attempt {ts['attempts']}, {spent}) "
         f"prompt {entry['prompt_sha'] or '?'} {fmt_tokens(entry['tokens'])} {info['note']}".rstrip())
+    append_ledger_entry(task.slug, task.lane, seconds, ts.get("attempts"),
+                       lane_info.get("model"), lane_info.get("tokens"),
+                       lane_info.get("cost_usd"))
 
     if info["result"] == "PASS":
         # Everything after the session's PASS runs inside one try: a runner bug here (2 Nov 2026,
@@ -2146,6 +2617,22 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
     elif report.exists():
         os.replace(report, REPORTS / f"{task.slug}.attempt{ts['attempts']}.md")
     return info["result"]
+
+
+def record_allowance_run(task: Task, seconds: int, lane_info: dict) -> None:
+    """The run's real usage (tokens, cost, turns where the lane reports them) and any window
+    readings its log carries, into the allowance history. Never raises."""
+    try:
+        text = (REPORTS / f"{task.slug}.lane.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    try:
+        allowance.record_run(allowance_path(), C, task.lane, now(), slug=task.slug, weight=task.weight,
+                             model=lane_info.get("model") or choose_model(task)[0],
+                             tokens=lane_info.get("tokens"), cost=lane_info.get("cost_usd"),
+                             turns=lane_info.get("turns"), seconds=seconds, log_text=text)
+    except Exception as e:  # noqa: BLE001
+        log(f"allowance: could not record the run of {task.slug}: {e!r}")
 
 
 def indent(text: str) -> str:
@@ -2183,6 +2670,10 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
     def review(rwt: Path, rng: str | None = None, base: str | None = None, head: str | None = None) -> dict:
         """Risky diffs get a fresh read-only reviewer; the verdict goes into state."""
         why_risky = risk(branch, rng) if C.get("review_risky", True) else None
+        if not why_risky and fix_round(task):
+            # A fix round is always reviewed again: a fix that shrinks the diff under the risky line
+            # count must not merge the work a reviewer blocked unreviewed (12 Nov 2026 review).
+            why_risky = C["auto_fix_review_why"].format(n=fix_round(task))
         if why_risky:
             log(f"review {task.slug}: {why_risky}")
             # "retry" (the reviewer printed nothing) is not a verdict: run the reviewer again up to
@@ -2206,7 +2697,8 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
         else:
             rv = {"verdict": "skipped", "why": "review_risky is off" if not C.get("review_risky", True)
                   else "not risky"}
-        ts["review"] = entry["review"] = rv
+        # The uncut findings stay out of state (they can be long); review_stops reads rv.
+        ts["review"] = entry["review"] = {k: v for k, v in rv.items() if k != "findings"}
         return rv
 
     def review_stops(rv: dict) -> str | None:
@@ -2219,11 +2711,19 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
                                                            slug=task.slug, branch=branch), report)
             return "REVIEW-UNAVAILABLE"
         if rv["verdict"] == "block":
+            review_text = f"# Reviewer: VERDICT: block\nWhy reviewed: {rv['why']}\n\n{review_findings(rv)}\n"
+            # One automatic fix round with the findings as the note (auto_fix_round_max); a
+            # merge-only run, a forbidden area or a wrong premise parks as before (auto_fix_refusal).
+            no_fix = auto_fix_refusal(task, rv, park_unmerged)
+            if no_fix is None:
+                auto_fix_requeue(task, ts, entry, rv, branch, report, review_text)
+                return "AUTO-FIX"
             PARKED.mkdir(parents=True, exist_ok=True)
-            (PARKED / f"{task.slug}.review.md").write_text(
-                f"# Reviewer: VERDICT: block\nWhy reviewed: {rv['why']}\n\n{rv['reasons']}\n", encoding="utf-8")
+            (PARKED / f"{task.slug}.review.md").write_text(review_text, encoding="utf-8")
             park(task, f"reviewer blocked it ({rv['reasons'].splitlines()[0][:200] if rv['reasons'] else 'no reason'});"
-                       f" review in {task.slug}.review.md. Branch {branch} kept.", report)
+                       f" review in {task.slug}.review.md. Branch {branch} kept."
+                       + C["auto_fix_park_note"].format(why=no_fix), report)
+            drop_fix_base(PARKED / task.path.name)
             return "REVIEW-BLOCKED"
         return None
 
@@ -2263,7 +2763,7 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
         if C.get("auto_push") and aftercare_on():
             try:
                 import aftercare
-                ts["push"] = aftercare.push(REPO)
+                ts["push"] = aftercare.push(REPO, C)
             except Exception as e:  # a push problem must never lose the merge
                 ts["push"] = f"push step crashed: {e}"
             log(f"push {task.slug}: {ts['push']}")
@@ -2575,6 +3075,7 @@ def _auto_requeue_review(state: dict | None) -> list[str]:
                 log(C["auto_requeue_review_gave_up_log"].format(slug=slug, n=tries))
                 gave_up = True
             continue
+        task.fields["lane"] = author_lane(task, state) or task.lane  # the reviewer excludes the real author
         rp = pick_reviewer(task, state)
         lane = rp.get("lane")
         if not lane or lane_limited(state, lane) or not reviewer_slot_free(lane):
@@ -2615,9 +3116,16 @@ def refresh_waiting() -> None:
 def _limited(task: Task, state: dict, ts: dict, hit: str, seconds: int, spent: str,
              provenance: dict | None = None, run: str = "") -> str:
     """The lane hit its usage limit: not an attempt. Record when the lane may run again."""
-    until = parse_limit_until(hit) or now() + dt.timedelta(minutes=C["limit_default_min"])
+    parsed = parse_limit_until(hit)
+    until = (parsed or period_until(hit)
+             or now() + dt.timedelta(minutes=C["limit_default_min"]))
     state.setdefault("lanes", {})[task.lane] = {"limited_until": until.isoformat(),
                                                 "since": now().isoformat(), "message": hit[:300]}
+    if parsed and C["auth_fix_hint"] not in hit:  # a real reset time, not a sign-in retry guess: learn it
+        try:
+            allowance.record_limit(allowance_path(), C, task.lane, now(), parsed, hit)
+        except Exception as e:  # noqa: BLE001 -- learning must never cost the LIMITED record
+            log(f"allowance: could not record the limit for {task.lane}: {e!r}")
     ts["attempts"] = max(0, ts["attempts"] - 1)
     note = f"lane {task.lane} limited until {until:%Y-%m-%d %H:%M}: {hit[:200]}"
     entry = {"end": now().isoformat(), "result": "LIMITED", "seconds": seconds, "lane": task.lane,
@@ -2679,7 +3187,24 @@ def lane_availability(state: dict) -> dict:
         elif lane not in C["unpriced_lanes"] and spend_left(state) <= 0:
             out[lane] = f"daily spend cap ${C['daily_spend_cap_usd']:.2f} reached"
         else:
-            out[lane] = None
+            # the allowance plan for a typical planner task (normal priority, light): conserved or too low
+            probe = Task(Path(f"{lane}.md"), "", {"lane": lane}, "", "")
+            out[lane] = allowance_hold(probe, state, lane)
+    return out
+
+
+def spend_down_lanes(state: dict) -> dict:
+    """lane -> (hours to its reset, why) for every planner lane the allowance plan is spending
+    down before a reset, so the autopilot gives it the next task."""
+    out = {}
+    try:
+        data = allowance.load(allowance_path())
+        for lane in C["autopilot_lanes"]:
+            est = allowance.estimate(C, data, lane, now(), lane_limited(state, lane))
+            if est["mode"] == "spend":
+                out[lane] = ((est["spend_resets"] - now()).total_seconds() / 3600, est["why"])
+    except Exception as e:  # noqa: BLE001
+        log(f"allowance: {e!r}; the autopilot spreads evenly")
     return out
 
 
@@ -2725,7 +3250,7 @@ def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
     made = autopilot.refill(
         cfg=C, review=REVIEW, repo=REPO, vault=vault, state=state, available=lane_availability(state),
         power=(power_status or power.power_status)(), busy=files, files_of=files_of, log=log,
-        classify=classify, at=now())
+        classify=classify, at=now(), prefer=spend_down_lanes(state))
     if made and vault and aftercare_on():  # a new draft is listed in hot.md "Waiting on Chuen"
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),
@@ -3185,6 +3710,10 @@ def _record_crash(state: dict, task: Task, e: BaseException) -> None:
 
 
 def _tick(dry_run: bool = False) -> str:
+    if gamemode.is_on(REVIEW):  # first: Chuen is playing, so no git, no lanes, no reconcile, no autopilot
+        if dry_run:
+            print(f"would run: nothing ({gamemode.CFG['tick_result']})")
+        return gamemode.CFG["tick_result"]
     for d in (QUEUE, REPORTS, ARCHIVE, PARKED):
         d.mkdir(parents=True, exist_ok=True)
     if not dry_run:  # first: the gap since the last tick is downtime that reconcile must not charge
@@ -3211,7 +3740,10 @@ def _tick(dry_run: bool = False) -> str:
             if why is None and p is not None:  # the scores per lane and the winner (lane_pick)
                 print(lane_pick.table(p.scores))
                 print(f"    -> {p.lane}: {p.why}")
-        t = pick(tasks, state, dry_run=True)
+        off = default_branch.off_default(REPO, C)
+        t = None if off else pick(tasks, state, dry_run=True)
+        if off:
+            print(f"nothing would run or merge: {off}")
         print(f"would run: {t.slug if t else 'nothing'}; spend left today ${spend_left(state):.2f}; "
               f"power: {power.describe(power.power_status(), C)}")
         return "dry-run"
@@ -3223,6 +3755,12 @@ def _tick(dry_run: bool = False) -> str:
     # Reconcile before dispatching: a killed tick's orphaned lane or leftover report.
     # Allowed on battery: collecting a finished lane is short and saves its work.
     orphans = {s for s, r in reconcile(state).items() if r == "orphan running"}
+    # Off the default branch (someone ran `git switch` in the main checkout): start no lane. A
+    # finished lane was collected above; integrate() parked it unmerged, branch kept.
+    if default_branch.dispatch_block(REPO, REVIEW, C, log):
+        save_state(state)
+        write_state_now()
+        return "off default branch"
     # On battery a one-task grant (power.py allow-once) lets exactly one new lane start; it is
     # re-checked and consumed under the dispatch lock below, so two ticks can't both use it.
     grant = None
@@ -3255,9 +3793,9 @@ def _tick(dry_run: bool = False) -> str:
         order = []
         for t in sorted((t for t in tasks if why_not_runnable(t, state) is None),
                         key=lambda t: (t.priority != "urgent", t.kind == "maintenance", t.slug)):
-            if t.lane not in order:
-                order.append(t.lane)
-        slots = C.get("lane_slots", {})
+            if slot_lane(t) not in order:
+                order.append(slot_lane(t))
+        slots = {**C.get("lane_slots", {}), str(C["merge_only_slot"]): C["merge_only_slots"]}
         chosen = None
         for lane in order:
             for slot in range(1, int(slots.get(lane, 1)) + 1):
@@ -3266,7 +3804,7 @@ def _tick(dry_run: bool = False) -> str:
                     chosen = lane
                     break
             if chosen:
-                tasks = [t for t in tasks if t.lane == lane]
+                tasks = [t for t in tasks if slot_lane(t) == lane]
                 break
         else:
             return "busy" if order else "idle"
@@ -3287,9 +3825,9 @@ def _tick(dry_run: bool = False) -> str:
             state = load_state()
             if parallel:
                 _BASE = json.loads(json.dumps(state))
-            lane_of = {t.slug: t.lane for t in tasks}  # the lane this slot was taken for, after route()
+            lane_of = {t.slug: slot_lane(t) for t in tasks}  # the lane this slot was taken for, after route()
             tasks = [t for t in route(load_queue(), state)
-                     if lane_of.get(t.slug) == t.lane and t.slug not in running]
+                     if lane_of.get(t.slug) == slot_lane(t) and t.slug not in running]
             if grant:  # still there, unexpired, above the floor? Another tick may have used it.
                 import power
                 pst = power.power_status()
@@ -3324,13 +3862,17 @@ def _tick(dry_run: bool = False) -> str:
             ts["attempts"] += 1
             ts["last_start"] = now().isoformat()
             save_state(state)  # count the attempt before running, so a crash still counts
-            run = set_lock_task(task.slug, task.lane, timeout=timeout)
+            run = set_lock_task(task.slug, task.lane, timeout=timeout,
+                                **({"merge_only": True} if is_merge_only(task) else {}))
         start_watchdog(timeout + C["tick_watchdog_extra_s"])
         fb = ""
         if task.fields.get("lane-from"):
             was = lane_limited(state, task.fields["lane-from"])
-            fb = (f" (fallback: lane {task.fields['lane-from']} limited until "
-                  f"{was:%H:%M})" if was else f" (fallback: lane {task.fields['lane-from']} was limited)")
+            if task.fields.get("lane-from-why"):  # held by the allowance plan, not LIMITED
+                fb = f" (fallback: {task.fields['lane-from-why']})"
+            else:
+                fb = (f" (fallback: lane {task.fields['lane-from']} limited until "
+                      f"{was:%H:%M})" if was else f" (fallback: lane {task.fields['lane-from']} was limited)")
         record_pick(task)
         if is_merge_only(task):  # before fresh_worktree: that would replace the branch to merge
             result = merge_only(task, state, ts)
@@ -3339,10 +3881,14 @@ def _tick(dry_run: bool = False) -> str:
             return result
         if task.fields.get("route-why"):
             fb += f" ({task.fields['route-why']}; header lane {task.fields['lane-routed']})"
-        log(f"START {task.slug} lane={task.lane}{fb} weight={task.weight} timeout={timeout}s attempt={ts['attempts']}")
+        elif not fb:
+            fb = f" ({allowance_note(task)})"
+        model, model_why = choose_model(task)
+        mtxt = f" model={model} ({model_why})" if model else (f" model=default ({model_why})" if model_why else "")
+        log(f"START {task.slug} lane={task.lane}{fb}{mtxt} weight={task.weight} timeout={timeout}s attempt={ts['attempts']}")
         visible.lane_started(task, C, REVIEW, REPO, log, alive=proc_created)  # never raises
         try:
-            wt, branch = fresh_worktree(task)
+            wt, branch = fix_round_worktree(task) if fix_base(task) else fresh_worktree(task)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             log(f"worktree failed for {task.slug}: {(getattr(e, 'stderr', '') or str(e)).strip()}")
             ts.update(last_end=now().isoformat(), last_result="WORKTREE_FAILED")
@@ -3351,7 +3897,8 @@ def _tick(dry_run: bool = False) -> str:
             save_state(state)
             visible.lane_finished(task, "WORKTREE_FAILED", C, log)
             return "WORKTREE_FAILED"
-        block = campaign.dispatch_block(REVIEW)  # paused while the worktree was being made
+        # paused, or the checkout switched off the default branch, while the worktree was being made
+        block = campaign.dispatch_block(REVIEW) or default_branch.off_default(REPO, C)
         if block:
             log(f"{task.slug}: not started, {block}")
             ts["attempts"] -= 1

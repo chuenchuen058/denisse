@@ -45,10 +45,13 @@ def _clip(text, limit: int) -> str:
 
 # -- which notes --------------------------------------------------------------
 
-def gather(paths: Paths, module: Module, question: str, num_ctx: int | None = None) -> dict:
+def gather(paths: Paths, module: Module, question: str, num_ctx: int | None = None,
+           collected: list | None = None) -> dict:
     """{text, links, notes, coverage, picked}: the module's notes that hold
     the question's words, best first, capped; coverage is the share of the
-    question's content words some chosen note holds."""
+    question's content words some chosen note holds. `collected`: the
+    sources to choose from when the caller has already narrowed them
+    (tutor/dive.py leaves coursework out); None = every source of the module."""
     qw = _words(question)
     out = {"text": "", "links": [], "notes": 0, "coverage": 0.0, "picked": []}
     if not qw:
@@ -59,7 +62,7 @@ def gather(paths: Paths, module: Module, question: str, num_ctx: int | None = No
             boost_weeks.update(int(w) for w in t.get("lectures", []))
     tutor_kind = CONFIG["sources"]["tutor"]
     scored = []
-    for src in sources.collect(paths, module):
+    for src in (sources.collect(paths, module) if collected is None else collected):
         overlap = qw & _words(src.text)
         if len(overlap) < _K["min_overlap_words"]:
             continue

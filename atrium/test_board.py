@@ -6,6 +6,7 @@ fixture .review and vault and checked section by section; nothing from the refer
 gives empty states and no numbers; words, colours and lanes follow atrium/config.json.
 Temp .review, temp vault, a fixed clock; no Ollama, no GPU, no network."""
 import copy
+import html
 import datetime as dt
 import json
 import re
@@ -20,6 +21,8 @@ from atrium.test_live import SHIPPED, LiveBase, task, w
 HERE = Path(__file__).resolve().parent
 MOCK = HERE / "design" / "mission-board-reference.html"
 BOARD = SHIPPED["live"]["board"]
+_NW = BOARD["needs"]["words"]
+NEEDS_SUB = _NW["count_join"].join([_NW["count"]["parked"].format(n=1), _NW["count"]["draft"].format(n=1)])
 BARE_COUNT = re.compile(r"^[0-9]+( of [0-9]+)?$")
 
 
@@ -57,6 +60,12 @@ def strings(node) -> set[str]:
     if isinstance(node, list):
         return set().union(*[strings(v) for v in node] or [set()])
     return set()
+
+
+def unsourced(card: str) -> str:
+    """A card's HTML without its source line (atrium/freshness.py): times and counts of its
+    sources, not figures of its own."""
+    return re.sub(r'<details class="src[^"]*".*?</details>', "", card, flags=re.S)
 
 
 def section(page: str, key: str) -> str:
@@ -119,7 +128,11 @@ class BoardBase(LiveBase):
         super().setUp()
         board._cache.clear()
         self.addCleanup(board._cache.clear)
-        for name, value in (("_gpu_line", ""), ("_ollama", None)):
+        board._work_due.clear()
+        self.addCleanup(board._work_due.clear)
+        # read_roadmap: the tree's roadmap group reads a real project's ROADMAP.md (test_roadmap_tree covers it)
+        for name, value in (("_gpu_line", ""), ("_ollama", None),
+                            ("read_roadmap", {"items": [], "error": None, "why": ""})):
             p = mock.patch.object(board, name, return_value=value)
             p.start()
             self.addCleanup(p.stop)
@@ -182,22 +195,29 @@ class BoardFixtureTest(BoardBase):
         d = self.live.collect()
         fav = d["board"]["favicon"]
         self.assertEqual(fav["arcs"], [a["colour"] for a in SHIPPED["live"]["agents"]])
-        self.assertEqual(fav["dot"], BOARD["theme"][BOARD["favicon"]["scheme"]]["warn"])  # two lanes are limited
+        # two lanes are limited, two can still take work: said in the verdict, not a warning
+        self.assertEqual(fav["dot"], BOARD["theme"][BOARD["favicon"]["scheme"]]["ok"])
         # 2 header: the verdict line and the pill with working/stuck counts and battery
         self.assertIn("header", seen.sections)
-        until = (self.now + dt.timedelta(hours=3)).strftime(words["verdict_time"])
-        later = (self.now + dt.timedelta(hours=5)).strftime(words["verdict_time"])
-        self.assertEqual(d["board"]["verdict"], {  # the first limited lane, in the config's order
-            "level": "warn", "text": words["verdict_limited"].format(label="Copilot", time=later),
+        until = (self.now + dt.timedelta(hours=3)).strftime(BOARD["limits"]["time_today"])
+        later = (self.now + dt.timedelta(hours=5)).strftime(BOARD["limits"]["time_today"])
+        self.assertEqual(d["board"]["verdict"], {  # the limited lanes, in the config's order
+            "level": "ok", "text": words["verdict_some_limited"].format(
+                free=sum(a["state"] != "bad" for a in d["agents"]), total=len(d["agents"]),
+                names=words["verdict_names_join"].join(["Copilot", "Codex"])),
             "pill": words["pill"].format(working=1, stuck=0) + words["pill_power"].format(icon=lw["battery"], pct=64)})
         self.assertIn(d["board"]["verdict"]["text"], seen.chunks)
         self.assertIn(d["board"]["verdict"]["pill"], seen.chunks)
         self.assertIn('id="state"', page)  # Live / Reconnecting goes here
-        # 3 four rings: pass rate, slots, agents ready, spend against the cap
-        self.assertEqual(re.findall(r'data-ring="(\w+)"', page), [r["key"] for r in BOARD["rings"]])
-        rings = dict(zip([r["key"] for r in BOARD["rings"]], re.findall(r'<div class="v">(.*?)</div>', page)))
+        # 3 the rings: pass rate, slots, agents ready, spend against the cap; no loop configured here,
+        # so the loops tile would say nothing and is a phrase in the quiet line (test_layout)
+        drawn = [r["key"] for r in BOARD["rings"] if r["key"] != "loops"]
+        self.assertEqual(re.findall(r'data-ring="(\w+)"', page), drawn)
+        rings = dict(zip(drawn, re.findall(r'<div class="v">(.*?)</div>', page)))
         self.assertEqual(rings, {"pass": "50%", "slots": "1 of 3", "ready": "1 of 4", "spend": "$17"})
-        self.assertIn("pass rate today · 1 of 2", seen.chunks)
+        loops = next(r for r in BOARD["rings"] if r["key"] == "loops")
+        self.assertIn(loops["empty"], page.split('id="grid"')[0].split("data-ring-quiet")[1])
+        self.assertIn(BOARD["counts"]["labels"]["ring_pass"].format(v=1, m=2), seen.chunks)  # runs, and says so
         self.assertIn("of $58 today · notional", seen.chunks)
         # 4 one card per configured lane
         self.assertEqual(seen.sections.count("lane"), len(SHIPPED["live"]["agents"]))
@@ -221,10 +241,12 @@ class BoardFixtureTest(BoardBase):
         self.assertIn('class="layer"', cur)
         # 6 merged today, needs a look, up next
         self.assertIn('<div class="big">1</div>', section(page, "merged"))
-        self.assertIn(words["merged_of"].format(n=2), section(page, "merged"))
+        self.assertIn(BOARD["counts"]["labels"]["merged_of"].format(runs=2, tasks_done=1, merged=1, passed=1, tasks=2,
+                                                                     tasks_today=5), section(page, "merged"))
         look = section(page, "needs_look")
-        self.assertIn('<div class="big">1</div>', look)
-        self.assertIn(words["needs_sub"].format(parked=1, drafts=1), look)
+        self.assertIn('<div class="big">2</div>', look)  # one row each: the parked task and the draft
+        self.assertIn(html.escape(NEEDS_SUB), look)
+        self.assertIn('<li data-task="t-parked"', look)
         self.assertIn(" alert", look)
         nxt = section(page, "up_next")
         self.assertLess(nxt.index("Otter holt census"), nxt.index("Lynx den audit"))  # urgent first
@@ -232,11 +254,10 @@ class BoardFixtureTest(BoardBase):
         self.assertIn(lw["why_limited"], nxt)
         # 7 what to work on: hot.md and the queue
         tr = section(page, "tree")
-        for text in ("Sign the heron permit", "Order the otter tags", "Otter holt census", "Badger sett repair",
-                     "Vole run sketch"):
+        for text in ("Sign the heron permit", "Otter holt census", "Badger sett repair", "Vole run sketch"):
             self.assertIn(text, tr)
+        self.assertNotIn("Order the otter tags", tr)  # struck through = done, not waiting on you
         self.assertEqual(tr.count("Vole run sketch"), 1)  # Orchestra's own block in hot.md is not repeated
-        self.assertIn('class="nd d"><i></i>Order the otter tags', tr)
         self.assertIn('class="nd u"><i></i>Otter holt census', tr)
         # 8 local agents: Ollama, GPU, Don, local evals, digest
         loc = section(page, "local")
@@ -249,17 +270,18 @@ class BoardFixtureTest(BoardBase):
         self.assertNotIn("codex 1/1", loc)  # not a local model
         # 9 tokens spent and credits per task
         tok = section(page, "tokens")
-        self.assertEqual(re.findall(r'<div class="big mid">(.*?)</div>', tok), ["7.2M", "7.2M", "7.2M", "7.2M"])
+        self.assertEqual(re.findall(r'<div class="big mid">(.*?)</div>', tok), ["7.2 Mil", "7.2 Mil", "7.2 Mil", "7.2 Mil"])
         self.assertIn("today · 35.2k fresh", tok)
         self.assertIn("all time · since 01 May (data from 02 May)", tok)
-        self.assertIn("Claude 7.2M", tok)
+        self.assertIn("Claude 7.2 Mil", tok)
         self.assertIn("Copilot n/a", tok)  # reports no tokens: unknown, not 0
         cr = section(page, "credits")
         self.assertIn("Zebra crossing repaint", cr)
-        self.assertIn("Claude · 7.2M tokens · $3.21", cr)
+        self.assertIn("Claude · 7.2 Mil tokens · $3.21", cr)
         self.assertIn(BOARD["credits"]["row_no_tokens"].format(label="Copilot", spent=BOARD["credits"]["spent_unknown"]), cr)
         # 10 limits and resets, from the runner's lane record
-        lim = section(page, "limits")
+        # (the lane rows only: the allowance rows after them: test_tokens.AllowanceCard)
+        lim = section(page, "limits").split('<div class="why allow">')[0]
         self.assertIn(words["limit_until"].format(time=until), lim)
         self.assertIn("width:25%", lim)  # an hour into a four-hour limit
         self.assertIn(words["limit_until"].format(time=later), lim)
@@ -270,7 +292,7 @@ class BoardFixtureTest(BoardBase):
         self.assertEqual(act, [("11:41", "Don gave an opinion (high confidence): Heron nest survey"),
                                ("11:40", "Claude started: Heron nest survey"),
                                ("10:05", "Codex limited until 15:00"),
-                               ("09:31", "✓ Merged: Zebra crossing repaint"),
+                               ("09:31", "Merged: Zebra crossing repaint"),
                                ("09:30", "PASS: Zebra crossing repaint"),
                                ("09:00", "Claude started: Zebra crossing repaint")])
         # 12 today and projects
@@ -361,6 +383,106 @@ class BoardFixtureTest(BoardBase):
         self.assertIn(cursors["rows"], cursors["html"])  # app.js keeps the pointer layer, swaps the rows
 
 
+class CrossCheckTest(BoardBase):
+    """The 15 Nov 2026 cross-check of the hub against state.json, runner.log, the queue and hot.md:
+    one test per number that was wrong or misleading (the tokens one is in test_tokens)."""
+
+    def setUp(self):
+        super().setUp()
+        fixture(self.review, self.vault, self.now)
+
+    def state(self, change) -> None:
+        st = json.loads((self.review / "state.json").read_text(encoding="utf-8"))
+        change(st)
+        w(self.review, "state.json", json.dumps(st))
+
+    def test_1_a_limit_that_is_not_today_shows_its_day(self):
+        until = self.now + dt.timedelta(days=3, hours=4)
+        self.state(lambda st: st.update(lanes={"codex": {"limited_until": until.isoformat(timespec="seconds")}}))
+        d = self.live.collect()
+        day = until.strftime(BOARD["limits"]["time_other"])
+        self.assertIn("Codex", d["board"]["verdict"]["text"])
+        codex = next(a for a in d["agents"] if a["lane"] == "codex")
+        self.assertEqual(codex["status"], SHIPPED["live"]["words"]["until"].format(time=day))
+        self.assertIn(BOARD["words"]["limit_until"].format(time=day), section(board.render(d), "limits"))
+
+    def test_2_needs_a_look_counts_parked_tasks_not_their_side_files(self):
+        for side in ("t-parked.report.md", "t-parked.review.md"):
+            w(self.review, f"parked/{side}", "# a side file\n")
+        w(self.review, f"archive/{self.now.date().isoformat()}/t-pass.review.md", "# review\n")
+        page = self.page()
+        look = section(page, "needs_look")
+        self.assertIn('<div class="big">2</div>', look)  # the parked task once, and the draft
+        self.assertIn(html.escape(NEEDS_SUB), look)
+        self.assertEqual(look.count('data-task="t-parked"'), 1)
+        ids = [t["id"] for t in self.snap.tables(["tasks"])["tasks"]]
+        self.assertEqual(sorted(i for i in ids if i.startswith("t-p")), ["t-parked", "t-partial", "t-pass"])
+
+    def test_3_every_card_counts_the_day_from_one_helper(self):
+        day = self.now.date().isoformat()
+
+        def more(st):  # a merge-only rerun in the runner's own lane, and a second PASS of t-pass
+            st["tasks"]["t-pass"]["history"].append({"end": f"{day}T10:30:00", "seconds": 60, "result": "PASS",
+                                                     "lane": "runner"})
+        self.state(more)
+        d = self.live.collect()
+        n = board.day_counts(json.loads((self.review / "state.json").read_text(encoding="utf-8")), self.now,
+                             board.log_lines(), *board._open_ids(self.snap.tables(["tasks", "running"])))
+        self.assertEqual((n["runs"], n["passed"], n["tasks"], n["tasks_done"], n["merged"]), (3, 2, 2, 1, 1))
+        page = board.render(d)
+        labels = BOARD["counts"]["labels"]
+        self.assertIn(labels["ring_pass"].format(v=2, m=3), read(page).chunks)  # every lane's runs, runner too
+        self.assertIn(labels["merged_of"].format(**n), section(page, "merged"))
+        tasks = next(p for p in d["progress"] if p["key"] == "tasks")
+        self.assertEqual(tasks["text"], next(b for b in SHIPPED["live"]["progress"]["bars"]
+                                             if b["key"] == "tasks")["text"].format(v=n["tasks_done"], m=n["tasks_today"]))
+
+    def test_4_struck_and_done_lines_are_not_waiting_on_you(self):
+        w(self.vault, "hot.md", "\n".join([
+            "## Waiting on Chuen", "- Sign the heron permit", "- ~~Resume the night run when done gaming~~ (resumed)",
+            "- <s>Feed the owls</s>", "- Book the van (done 10 Nov)", ""]))
+        d = self.live.collect()
+        tr = section(board.render(d), "tree")
+        self.assertIn("Sign the heron permit", tr)
+        needs = " ".join(n["item"] for n in d["needs"]) + " ".join(r["item"] for r in self.snap.waiting_items([]))
+        for gone in ("Resume the night run", "Feed the owls", "Book the van"):
+            self.assertNotIn(gone, tr)
+            self.assertNotIn(gone, needs)
+
+    def test_5_up_next_with_only_drafts_says_so(self):
+        for name in ("t-next.md", "t-codex.md"):
+            (self.review / "queue" / name).unlink()
+        nxt = section(self.page(), "up_next")
+        self.assertIn(BOARD["words"]["up_next_drafts"].format(n=1), nxt)
+        self.assertNotIn(BOARD["words"]["empty"], nxt)
+
+    def test_6_a_lane_whose_last_run_hit_its_quota_is_limited(self):
+        day = self.now.date().isoformat()
+        msg = "You have exceeded your monthly quota (Request ID: 1)"
+
+        def quota(st):
+            st["tasks"]["t-q"] = {"history": [{"end": f"{day}T11:00:00", "seconds": 20, "result": "LIMITED",
+                                               "lane": "copilot", "note": f"lane copilot limited until 11:00: {msg}"}]}
+            st["lanes"]["copilot"] = {"limited_until": f"{day}T11:30:00", "since": f"{day}T10:30:00", "message": msg}
+        self.state(quota)
+        d = self.live.collect()
+        page = board.render(d)
+        q = BOARD["quota"]["unknown"]
+        cop = section(page, "lane:copilot")
+        self.assertIn(f'>{BOARD["words"]["state_limited"]}', cop)
+        self.assertIn(q, cop)
+        self.assertNotIn(BOARD["words"]["state_free"], cop)
+        lim = section(page, "limits")
+        self.assertIn(q, lim)
+        self.assertEqual(lim.count(BOARD["words"]["limit_none"]), len(SHIPPED["live"]["agents"]) - 2)
+        self.assertEqual(next(a for a in d["agents"] if a["lane"] == "copilot")["state"], "bad")
+        # a later run that got through lifts it
+        self.state(lambda st: st["tasks"].update({"t-ok": {"history": [
+            {"end": f"{day}T11:45:00", "seconds": 60, "result": "PASS", "lane": "copilot"}]}}))
+        cop = section(self.page(), "lane:copilot")
+        self.assertNotIn(q, cop)
+
+
 class BoardEmptyTest(BoardBase):
     """Nothing to read anywhere: every section is still there, shows its empty state, and no
     figure is invented."""
@@ -369,23 +491,37 @@ class BoardEmptyTest(BoardBase):
         page = self.page()
         seen = read(page)
         words, lw = BOARD["words"], SHIPPED["live"]["words"]
-        for key in ("tree", "up_next", "tokens", "credits", "activity", "today", "projects", "markets"):
+        for key in ("tree", "up_next", "tokens", "activity", "projects"):
             self.assertIn(f'<div class="none">{words["empty"]}</div>', section(page, key), key)
-            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", section(page, key)), key)
+            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(section(page, key))), key)
+        # the cards about today's runs and the markets say why they are empty, still with no figure
+        never = BOARD["idle"]["words"]["never"]
+        for key in ("credits", "today", "lane:claude"):
+            self.assertIn(never, section(page, key), key)
+            self.assertNotIn(words["empty"], section(page, key), key)
+        # the hub runs the markets snapshot itself (atrium/markets_job.py): its words, not "nothing runs it"
+        from atrium import markets_job
+        mw = markets_job.cfg()["words"]
+        self.assertIn(html.escape(mw["none_missing"].format(file=SHIPPED["live"]["markets_file"])),
+                      section(page, "markets"))
+        self.assertIn(html.escape(mw["never"]), section(page, "markets"))
+        for key in ("credits", "today", "markets"):
+            self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(section(page, key))), key)
         self.assertIn(lw["nobody_working"], section(page, "cursors"))
         self.assertEqual(seen.sections.count("lane"), len(SHIPPED["live"]["agents"]))
         self.assertIn(f'>{words["state_free"]}', section(page, "lane:claude"))
         self.assertIn(words["no_task"], section(page, "lane:claude"))
-        rings = dict(zip([r["key"] for r in BOARD["rings"]], re.findall(r'<div class="v">(.*?)</div>', page)))
-        self.assertEqual(rings["pass"], words["dash"])
-        self.assertIn(BOARD["rings"][0]["empty"], seen.chunks)
-        self.assertNotIn("stroke-dasharray", page.split('id="grid"')[0].split('data-ring="slots"')[0])  # no arc drawn
+        # nothing to count: no tile and no invented figure, the empty words in the one quiet line
+        tiles = page.split('id="grid"')[0]
+        self.assertNotIn('data-ring="pass"', tiles)
+        self.assertIn(BOARD["rings"][0]["empty"], tiles.split("data-ring-quiet")[1])
+        self.assertNotIn("stroke-dasharray", tiles.split('data-ring="slots"')[0])  # no arc drawn
         loc = section(page, "local")
         lo = BOARD["local"]["words"]
         self.assertIn(lo["ollama_down"], loc)
         self.assertIn(lo["no_consults"], loc)
         self.assertEqual(loc.count(f'<div class="s">{words["empty"]}</div>'), 3)  # GPU, evals, digest
-        self.assertIsNone(re.search(r">[^<]*\d[^<]*<", loc))
+        self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(loc)))
         self.assertEqual(section(page, "limits").count(words["limit_none"]), len(SHIPPED["live"]["agents"]))
         self.assertIn('<div class="big">0</div>', section(page, "merged"))  # a count of nothing is 0
         self.assertIn(words["needs_none"], section(page, "needs_look"))
@@ -459,6 +595,71 @@ class InsidersListTest(unittest.TestCase):
 
     def test_no_block_no_list(self):
         self.assertNotIn("<h4", self.card(None))
+
+
+class FundsCardTest(unittest.TestCase):
+    """The "Who's trading what" card: .review/hub/funds.json (markets/funds.py), already worded."""
+
+    def card(self, data):
+        return board._funds({"funds": data, "words": BOARD["words"]})
+
+    def payload(self):
+        move = {"label": "MLM", "text": "New position · $758 Mil · 9.3% of portfolio", "on_watchlist": True,
+                "fund": "Example Fund", "quarter": "Q3 2026", "filed": "2026-11-14"}
+        other = {"label": "ZEBRA OBSCURE HLDGS", "text": "New position · $50 Mil", "on_watchlist": False}
+        return {"heading": "Who's trading what", "message": None, "small_print": "Filed up to 45 days late.",
+                "watch": [move],
+                "funds": [{"name": "Example Fund", "latest": {"quarter": "Q3 2026", "filed": "2026-11-14"},
+                           "card_moves": [move, other]},
+                          {"name": "Quiet Fund", "latest": None, "card_moves": []}],
+                "insiders": {"heading": "Insiders buying", "message": None, "rows": [
+                    {"ticker": "AMD", "who": "J Person", "role": "CFO", "date": "2026-11-03",
+                     "shares": 2000, "price": 150.25, "value": 300500}]}}
+
+    def test_watchlist_moves_funds_insiders_and_small_print(self):
+        html_text = self.card(self.payload())
+        c = BOARD["funds"]
+        seen = " ".join(read(html_text).chunks)
+        self.assertIn(c["watch_heading"], seen)
+        self.assertIn('<li class="watch"><b>MLM</b>', html_text)
+        self.assertIn(c["fund_head"].format(name="Example Fund", quarter="Q3 2026", filed="2026-11-14"), seen)
+        self.assertIn("ZEBRA OBSCURE HLDGS", seen)  # no ticker: the issuer name
+        self.assertIn(c["fund_none"].format(name="Quiet Fund"), seen)
+        self.assertIn("Insiders buying", seen)
+        self.assertIn("300,500", html_text)
+        self.assertIn("Filed up to 45 days late.", seen)
+        self.assertLess(html_text.index(c["watch_heading"]), html_text.index("Insiders buying"))
+        self.assertLess(html_text.index("Insiders buying"), html_text.index("Filed up to 45 days late."))
+
+    def test_edgar_off_message_and_fallback_small_print(self):
+        html_text = self.card({"message": "SEC EDGAR is off", "funds": [], "watch": []})
+        self.assertIn("SEC EDGAR is off", html_text)
+        self.assertIn(BOARD["funds"]["small_print"], read(html_text).chunks)
+
+    def test_no_file_is_the_empty_state(self):
+        self.assertEqual(self.card(None), f'<div class="none">{BOARD["words"]["empty"]}</div>')
+
+    def test_card_is_on_the_board_with_its_heading(self):
+        self.assertIn("funds", [c["id"] for c in BOARD["cards"]])
+        self.assertTrue(BOARD["headings"]["funds"])
+
+    def test_wording_is_information_only(self):
+        text = json.dumps(BOARD["funds"]).lower() + BOARD["headings"]["funds"].lower()
+        for word in ("should", "sell", " hold", "recommend", "signal", "buy"):
+            self.assertNotIn(word, text)
+
+
+class FundsCardPageTest(BoardBase):
+    """The card on the served page reads .review/<funds.path>; without the file it is empty."""
+
+    def test_card_reads_the_hub_file(self):
+        self.assertIn(f'<div class="none">{BOARD["words"]["empty"]}</div>', section(self.page(), "funds"))
+        payload = FundsCardTest.payload(None)
+        w(self.review, BOARD["funds"]["path"], json.dumps(payload))
+        card = section(self.page(), "funds")
+        self.assertIn(f'<h3>{html.escape(BOARD["headings"]["funds"])}</h3>', card)
+        self.assertIn("MLM", card)
+        self.assertIn("2026-11-14", card)
 
 
 if __name__ == "__main__":

@@ -215,7 +215,11 @@ it in the last `spend_window_h` hours, hold at `reserve`; allowance used from
 the cap can't win. An explicit `Lane: X` is a strong preference: it leaves only for
 the bug-fix lane or, while X can't run, its `lane_fallback`. The reviewer of a risky
 diff is picked the same way from `reviewer_lanes` (claude, codex, copilot; each with a
-read-only command), never the lane that wrote it.
+read-only command), never the lane that wrote it. When no other reviewer lane can run,
+the author's own lane reviews with a model it did not write with
+(`reviewer_model_fallback`, `reviewer_model_argv`; off with `reviewer_model_fallback_on`),
+and the log says so (`reviewer: claude --model ... (author claude/...; codex limited ...)`).
+A `.review/lanes.json` reviewer entry still wins over both.
 `runner.py --dry-run` and `python -m orchestra.lane_pick explain <slug>` show the scores.
 
 ## Handing work to the queue (`new_task.py`)
@@ -287,6 +291,7 @@ The runner decides about battery, not Task Scheduler (`power.py`, `GetSystemPowe
 After the runner's own gate re-run passes, two more steps stand between a PASS and master:
 
 1. **Reviewer** (`review_risky` in `config.json`): a diff touching `orchestra/`, `atrium/hook.py`, `.git/hooks`, any `install_*.ps1`, or over `review_max_lines` changed lines goes to a fresh read-only `claude -p` (Read/Glob/Grep, `git diff`/`git log` only, same guard hook) with the task, report and diff, using the versioned prompt `review_diff_prompt.md`. `VERDICT: block` — or no verdict, a timeout, a missing lane — parks the task with `<slug>.review.md` beside it. Its cost and time count like any lane. Override the reviewer's argv with a `"reviewer"` entry in `.review/lanes.json`.
+   **Automatic fix round** (`auto_fix_round_max`, default 1; 0 = off): a `VERDICT: block` with findings doesn't park at first. The runner rewrites the queued task as the next round, the automatic form of `requeue.py <slug> --note "<the reviewer's points>"`: headers `Fix-Round: <n>`, `Fix-Not-Lane: <the reviewer lane(s) that blocked it>` and `Fix-Base: <the branch tip>` (names in `auto_fix_*_header`), and the findings quoted before `## Gate` (`auto_fix_paragraph`). The review and the session's report are kept as `.review/reports/<slug>.round<n>.review.md` / `.report.md`, and runner.log gets one line, `AUTO-FIX <slug> round <n>: <first finding>`. The round's worktree is `review/<slug>` reset to `Fix-Base`, so it builds on the blocked work; a retry starts there again, and any newer commits are kept under `refs/keep/`. `lane_pick` treats the `Fix-Not-Lane` lanes as unavailable, after any fallback as well, so a limited lane can't hand the round to the reviewer that blocked it. If no other lane can run, the task waits (`fix round: waiting for a lane other than ...`). The round's review is again by a lane other than the one that wrote the fix, and it always happens: a fix round whose diff no longer matches the risky patterns or line count is still reviewed (`auto_fix_review_why`). The task parks as before (listed in hot.md, with `No automatic fix round: <why>` in the reason) when the rounds are used up, when the block has no findings (timeout, no VERDICT line, reviewer missing), on a merge-only run, or when the **review's** findings (never the worker's report) name `auto_fix_forbidden_words` (the guard, hooks, push, sends, the vault, credentials) or `auto_fix_premise_words`. The whole review is read, not the `review_findings_max_chars` cut kept in state and the park reason; the parked review and the round's note are whole too. A word doesn't count if a word from `auto_fix_negation_words` comes at most `auto_fix_negation_window` words before it in the same clause ("no push or vault edits", "doesn't touch hooks"), unless a safeguard word (`auto_fix_safeguard_words`) stands between them or is the word itself: "does not prevent uploads of vault contents" and "no guard" warn of a missing safeguard and park. A parked fix round loses its `Fix-Base`, so a manual `requeue.py` starts fresh as before. Its `Fix-Round` stays, so the manual round gets no further automatic one. LIMITED and NO_REPORT runs don't use a round: only a real block does.
 2. **Combined tree**: the branch is merged (`--no-ff`) onto *current* master in a detached worktree `<slug>--integration`, the task's gate plus `scripts/run_checks.py --fast` (only if the script has that option) re-run there, and master is fast-forwarded to that exact tested commit under the merge lock. A red combined tree parks the task (master untouched, branch kept); if master moved while testing it redoes once, then parks as "master moved twice, retry". The dirty-checkout clash check and the aftercare push are unchanged.
 
 **Merge-only runs swap the order** (`requeue.py <slug> --merge-only`, 12 Nov 2026). There the branch is merged onto current master and the combined-tree gate runs *first*; only a clean merge whose checks pass goes to the reviewer, which then sees exactly the tested merge commit against that master (`<base>..<merge>`, also what `review_risky` judges), not the branch against its old merge-base. Its `ok` lets that same commit fast-forward master; `block` or `unavailable` parks it with nothing landed. A conflict or a red combined tree parks exactly as before, with no review spent (11 Nov 18:17: a $1.64 review passed and the merge conflicted two seconds later; stacked branches made each such review read thousands of lines already on master). If master moves during the review the merge is rebuilt and re-tested once; it is reviewed again (risk check and reviewer) unless the rebuilt merge changes master in exactly the same way as the approved one (same `git diff <base> <merge>`), because an approval covers a diff, not a branch: a stacked change already on master can be reverted there meanwhile, and the rebuilt merge would otherwise restore it unreviewed (review of 12 Nov 2026). A second-round `block` parks it with nothing landed. Lane runs keep review-then-integrate: a lane PASS that conflicts is archived with "merge by hand" (or gets a `-merge` follow-up), so reviewing after the merge there would let unreviewed work leave the queue, and their branches are fresh off master, so the diff is the same either way.
@@ -358,6 +363,26 @@ itself, through `requeue.py`'s own `requeue_merge_only`:
   (`auto_requeue_review_log`), after `requeue.py`'s own `REQUEUED ... merge-only` line.
 
 Tests: `python -m unittest orchestra.test_auto_requeue -v`.
+
+### Merge-only runs keep their author lane
+
+A merge-only task runs no lane, so it is never re-picked (12 Nov 2026: a re-pick moved six
+merge-only re-runs off a capped Claude onto Codex, the reviewer then treated Codex as the
+author and excluded it, and every one parked again as reviewer-unavailable for a morning):
+
+- **Author lane** (`author_lane`): the lane of the task's last PASS in the state, else its last
+  run on a configured lane, else its `Lane-Picked:` header, else `Lane:`. `route()` sets it as
+  the task's lane and drops the picked header from the fields, so there is no `PICK` line and
+  no header rewrite; `merge_only_author_why` is its Pick-Why. The reviewer's independence rule
+  excludes that lane, and the auto-requeue above checks the reviewer against it too.
+- **Not gated by any lane:** `why_not_runnable` skips the lane limit, the pick-none check and the
+  daily spend cap for it (the maintenance cap still applies). Only the reviewer's own
+  availability and cap apply, through `pick_reviewer`.
+- **Its own slot:** with parallel lanes it dispatches through `runner.<merge_only_slot>[.<n>].lock`,
+  at most `merge_only_slots` at once, not its author lane's `lane_slots`; the lock carries
+  `merge_only: true`, so `lane_busy` doesn't count it as that lane busy.
+
+Tests: `python -m unittest orchestra.test_runner -k merge_only -k normal_task_is_still`.
 
 ## Campaigns and the dispatch controls (`campaign.py`)
 
