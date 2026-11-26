@@ -74,13 +74,180 @@ def _dir(p: dict, c: dict) -> Path:
 
 def watch_files() -> list[Path]:
     """What live.fingerprint() watches for this card: each loop's log and its STOP file, so a new
-    line or a stop shows at once. (The session log changes with every tool call; it is read again
-    on the page's own refresh, not watched.) Stat only, by the caller."""
+    line or a stop shows at once, worktree copies included (projects()). (The session log changes
+    with every tool call; it is read again on the page's own refresh, not watched.) Stat only, by
+    the caller."""
     c = cfg()
     out = []
-    for p in c.get("projects") or []:
-        d = _dir(p, c)
+    for p in projects(c):
+        try:
+            d = _dir(p, c)
+        except (KeyError, TypeError):  # a broken entry: the card says so, nothing to watch
+            continue
         out += [d / c["log_file"], d / c["stop_file"]]
+    return out
+
+
+# -- every loop: the configured repos and their git worktrees (Chuen, 25 Nov 2026) ------------
+_TREES: dict[str, tuple[float, list[dict] | None]] = {}  # canonical repo -> (time.time(), its worktrees)
+_TREES_LOCK = threading.Lock()
+
+
+def parse_worktrees(text: str) -> list[dict]:
+    """`git worktree list --porcelain` as [{path, branch, detached, prunable}]: one block per
+    worktree, blank lines between; branch is the short name ("" while detached)."""
+    out, one = [], None
+    for line in text.splitlines() + [""]:
+        if not line.strip():
+            if one and one.get("path"):
+                out.append(one)
+            one = None
+            continue
+        word, _, rest = line.partition(" ")
+        if word == "worktree":
+            one = {"path": rest, "branch": "", "detached": False, "prunable": False}
+        elif one is None:
+            continue
+        elif word == "branch":
+            one["branch"] = rest.removeprefix("refs/heads/")
+        elif word == "detached":
+            one["detached"] = True
+        elif word == "prunable":
+            one["prunable"] = True
+    return out
+
+
+def _git_worktrees(repo: Path, wc: dict) -> list[dict] | None:
+    """The repo's worktrees as git lists them (the main checkout first), None when git cannot say
+    (no git, not a repo, too slow)."""
+    argv = [str(a).replace("{repo}", str(repo)) for a in wc["argv"]]
+    exe = shutil.which(argv[0])
+    if not exe:
+        return None
+    # no inherited GIT_* (a lane's GIT_DIR would point the call at another repo), as in board.py / cursors.py
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(wc.get("env") or {})
+    try:
+        run = subprocess.run([exe, *argv[1:]], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=wc["timeout_s"], env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_worktrees(run.stdout) if run.returncode == 0 else None
+
+
+def worktrees(repo: Path, wc: dict) -> list[dict] | None:
+    """_git_worktrees(repo), kept for worktrees.cache_s seconds (it is asked on every build and
+    every fingerprint)."""
+    key = _canon(repo) or str(repo)
+    with _TREES_LOCK:
+        got = _TREES.get(key)
+        if got and time.time() - got[0] < wc["cache_s"]:
+            return got[1]
+    trees = _git_worktrees(repo, wc)
+    with _TREES_LOCK:
+        _TREES[key] = (time.time(), trees)
+    return trees
+
+
+def projects(c: dict) -> list[dict]:
+    """Every loop the card shows: the config's projects (each given its checkout's folder and
+    branch when git lists it), then each worktree of their repos that holds a loop log of its own
+    (config "worktrees"): {key, name, repo, folder, branch, worktree_of}, with no start command (a
+    copy's loop is started where it was made; Stop still writes its STOP file). A worktree whose
+    folder was removed (prunable, or no folder) is left out; so is one where no loop ever ran.
+    No repo name or path is written here: they all come from the config and from git. A broken
+    worktrees block costs only the copies: the config's own loops are still listed."""
+    try:
+        return _discover(c)
+    except Exception:  # noqa: BLE001
+        return list(c.get("projects") or [])
+
+
+def _discover(c: dict) -> list[dict]:
+    mine = list(c.get("projects") or [])
+    wc = c.get("worktrees") or {}
+    if not wc.get("on"):
+        return mine
+    out, seen, found = [], set(), []
+    for p in mine:
+        if not isinstance(p, dict) or "repo" not in p:
+            out.append(p)
+            continue
+        own = repo_key(p)
+        seen.add(own)
+        trees = worktrees(board._path(p["repo"]), wc) or []
+        here = next((t for t in trees if _canon(t["path"]) == own), None)
+        out.append(dict(p, folder=Path(here["path"]).name, branch=here["branch"]) if here else p)
+        found += [(p, t) for t in trees]
+    strip = re.compile(wc["key_strip"])
+    for p, t in found:
+        path = Path(t["path"])
+        canon = _canon(path)
+        if not canon or canon in seen or t["prunable"] or not path.is_dir():
+            continue  # the checkout itself, one listed twice, or a folder that was removed
+        if not (path / c["dir"] / c["log_file"]).is_file():
+            continue  # no loop has run in this copy
+        seen.add(canon)
+        said = {"key": p["key"], "name": p.get("name", ""), "folder": path.name, "branch": t["branch"]}
+        out.append({"key": strip.sub("-", wc["key"].format(**said)), "name": wc["name"].format(**said),
+                    "repo": str(path), "folder": path.name, "branch": t["branch"], "worktree_of": p["key"]})
+    return out
+
+
+def stale(p: dict, st, c: dict, now: dt.datetime) -> bool:
+    """A worktree copy's loop that is over and long quiet (worktrees.hide_after_h since its log's
+    last line, its process not seen): the card leaves it out. The config's own loops always show."""
+    wc = c.get("worktrees") or {}
+    if not p.get("worktree_of") or st is None or st.get("proc") == ALIVE or st.get("pending"):
+        return False
+    last = st.get("at") or st.get("heard")
+    return last is None or (now - last).total_seconds() > wc["hide_after_h"] * 3600
+
+
+def shown(ob: "Observations") -> list[tuple[dict, object, Exception | None]]:
+    """The build's loops as the cards show them: [(project, its frozen status or None, the error
+    reading it raised or None)], the long-over worktree copies left out (stale)."""
+    c, out = ob.cfg, []
+    for p in ob.projects():
+        try:
+            st, err = ob.of(p), None
+        except Exception as exc:  # noqa: BLE001 -- the card says it, each row its own
+            st, err = None, exc
+        if err is None and stale(p, st, c, ob.now):
+            continue
+        out.append((p, st, err))
+    return out
+
+
+def working(x: dict, lane: str) -> list[tuple[dict, object]]:
+    """The loops that are working now for an agent lane (config "lane": its lane, working_states):
+    in one of those states and live (running, or may be), for the lane card to count as working."""
+    try:
+        ob = observed(x)
+        c = ob.cfg
+        lc = c.get("lane") or {}
+        if not lc.get("lane") or lc["lane"] != lane:
+            return []
+        return [(p, st) for p, st, err in shown(ob)
+                if err is None and st["state"] in lc["working_states"] and st["live"]]
+    except Exception:  # noqa: BLE001 -- a loop that cannot be read is the Loop card's to say, not the lane's
+        return []
+
+
+def lane_rows(loops: list[tuple[dict, object]], now: dt.datetime) -> str:
+    """working()'s loops as lane card rows: the loop's name (and checkout), the item it is on,
+    since when. Words: words.lane_task / lane_since."""
+    c = cfg()
+    e, w = board.e, c["words"]
+    out = ""
+    for p, st in loops:
+        since = st["since"] or st["at"]
+        when = (w["lane_since"].format(time=board._when(since, now, c["time_today"], c["time_other"]),
+                                       dur=_dur((now - since).total_seconds(), w)) if since else "")
+        where = w["lane_where"].format(folder=p.get("folder") or "", branch=p.get("branch") or "") if p.get("folder") else ""
+        out += (f'<div class="task">{e(w["lane_task"].format(name=p.get("name", "")))}</div>'
+                + (f'<div class="file">{e(_title(st["item"], c))}</div>' if st["item"] else "")
+                + (f'<div class="meta">{e(w["join"].join(s for s in (where, when) if s))}</div>' if where or when else ""))
     return out
 
 
@@ -473,12 +640,20 @@ class Observations:
 
     def __init__(self, now: dt.datetime, c: dict | None = None):
         self.now, self._c, self._got, self._lock = now, c, {}, threading.Lock()
+        self._projects = None
 
     @property
     def cfg(self) -> dict:
         if self._c is None:
             self._c = cfg()
         return self._c
+
+    def projects(self) -> list[dict]:
+        """projects(cfg) as first listed in this build: every card sees the same loops."""
+        with self._lock:
+            if self._projects is None:
+                self._projects = projects(self.cfg)
+            return self._projects
 
     def of(self, p: dict):
         """p's frozen status() as first seen in this build."""
@@ -590,6 +765,9 @@ def row(p: dict, c: dict, now: dt.datetime, st=None) -> str:
             # the action log folds away in the compact view (board.fold); the state and buttons stay
             lines += (board.fold(f'loop-actions:{p["key"]}', said, acts) if board.folds("loop_actions")
                       else f'<div class="mh">{e(said)}</div>{acts}')
+    if p.get("folder"):  # which checkout and branch (projects(): from git, worktree copies too)
+        said = w["where_line" if p.get("branch") else "where_no_branch"].format(folder=p["folder"], branch=p.get("branch", ""))
+        lines = board._project_line(w["where"], said, w["where_copy"] if p.get("worktree_of") else "") + lines
     btns = ""
     if buttons(c):
         shown = ((["start"] if p.get("start") and st["startable"] else [])
@@ -604,9 +782,11 @@ def card(x: dict) -> str:
     ob = observed(x)
     c = ob.cfg
     rows = []
-    for p in c.get("projects") or []:
+    for p, st, err in shown(ob):  # the config's loops, then their worktree copies'
         try:
-            rows.append(row(p, c, x["now"], ob.of(p)))
+            if err is not None:
+                raise err
+            rows.append(row(p, c, x["now"], st))
         except Exception as exc:  # noqa: BLE001 -- one loop's failure is its own line, not the card's
             name = p.get("name", "") if isinstance(p, dict) else ""
             why = x["words"].get("cant_build", "{why}").format(why=type(exc).__name__)
@@ -687,7 +867,8 @@ def act(body: dict, popen=subprocess.Popen, now: dt.datetime | None = None) -> d
         raise ValueError(c["words"]["off"])
     if not secrets.compare_digest(str(body.get("token", "")), run_claude.TOKEN):
         raise PermissionError("bad token")
-    p = next((p for p in c.get("projects") or [] if isinstance(p, dict) and p.get("key") == body.get("key")), None)
+    # the config's loops and their worktree copies (Stop only for a copy: it has no start command)
+    p = next((p for p in projects(c) if isinstance(p, dict) and p.get("key") == body.get("key")), None)
     if not p:
         raise ValueError(f"unknown loop {body.get('key')!r}")
     now = now or dt.datetime.now()

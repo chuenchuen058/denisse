@@ -458,6 +458,12 @@ class Base(BoardBase):
         seen = mock.patch.object(loop, "processes", side_effect=self._processes)  # never the real processes
         seen.start()
         self.addCleanup(seen.stop)
+        self.trees = None  # what git says of the repo's worktrees (None: git cannot say); never the real git
+        trees = mock.patch.object(loop, "_git_worktrees", side_effect=lambda repo, wc: self.trees)
+        trees.start()
+        self.addCleanup(trees.stop)
+        loop._TREES.clear()
+        self.addCleanup(loop._TREES.clear)
         loop._PENDING.clear()  # a Start one test launched is not pending in the next
         self.addCleanup(loop._PENDING.clear)
 

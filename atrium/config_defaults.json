@@ -362,7 +362,15 @@
         "draining": "The hub is restarting; this was not done. Try again once the page reconnects."
       }
     },
-    "_look": "atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
+    "_assets": "The page files one server run serves (atrium/live.py Assets; Codex review 3, 25 Nov 2026: a stale server read freshly changed app.js from disk, so a fresh tab, or an open one reloading, ran new page code against old Python). Read once when the server starts and served from memory for the whole run, so the page and /data are always one version; page files changed on disk since are named in the restart notice like changed Python. read_tries = how many times the start re-reads when a file changes while being read; when none gives one consistent set, every page path answers unavailable_status with words.restart_only. config.json \"live\" -> \"assets\" over this (words key by key).",
+    "assets": {
+      "read_tries": 3,
+      "unavailable_status": 503,
+      "words": {
+        "restart_only": "The Atrium hub could not read its page files when it started (they were changing). Restart the hub to load them."
+      }
+    },
+    "_look":"atrium/board.py lays config.json's \"live\" -> \"board\" -> \"look\" over this one (vars key by key), so a config copy older than the 19 Nov 2026 look and feel pass still gets a styled page; see _look there. Edit config.json, not this file.",
     "look": {
       "vars": {
         "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",
@@ -604,6 +612,13 @@
       "anchor": "loop-{key}",
       "_observe": "per_build: each board build reads every loop (by its canonical repo) once and gives that one frozen observation to the Needs a look, Projects, Tree, Limits, Today and Loop cards, so a loop that changes mid-build cannot read two ways on one page; false = each card reads it again (the old way). Start / Stop always look again for themselves.",
       "observe": {"per_build": true},
+      "_worktrees": "Every loop, worktree copies included (Chuen, 25 Nov 2026). on: besides the projects above, each of their repos' git worktrees (argv, run with {repo} = the project's repo; timeout_s; kept cache_s seconds) that holds its own <dir>/<log_file> is a loop of its own on the card, in Needs a look and on the lane: key / name from the project's key and name, the copy's folder and branch (key_strip: what an anchor id cannot hold becomes '-'). A copy has no Start (start it where it was made); Stop writes its STOP file. A worktree whose folder was removed is left out. hide_after_h: a copy whose process is not seen and whose log has been quiet that long is over and left out; the projects above always show.",
+      "worktrees": {"on": true, "argv": ["git", "-C", "{repo}", "worktree", "list", "--porcelain"], "timeout_s": 10,
+                    "env": {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
+                    "cache_s": 60, "key": "{key}-{folder}", "key_strip": "[^A-Za-z0-9_-]+", "name": "{name} · {folder}",
+                    "hide_after_h": 12},
+      "_lane": "The agent lane whose card counts the running loops as working (Claude Code runs them): lane, and the loop states that count (working_states; the loop must also be live: running, or not known to have stopped).",
+      "lane": {"lane": "claude", "working_states": ["starting", "building", "quiet"]},
       "log_lines": 400, "session_tail_lines": 300, "max_actions": 5, "action_chars": 110, "item_chars": 90,
       "time_today": "%H:%M", "time_other": "%d %b %H:%M",
       "line_pattern": "^(?P<stamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}) (?P<rest>.*)$",
@@ -688,7 +703,16 @@
         "failed": "The loop button failed: {why}",
         "busy": "{action}: asked for, waiting for the hub",
         "off": "The loop buttons are off (config: live.board.loop.buttons.on)",
-        "none": "No loop listed (config: live.board.loop.projects)"
+        "none": "No loop listed (config: live.board.loop.projects)",
+        "where": "Where",
+        "where_line": "{folder} · {branch}",
+        "where_no_branch": "{folder} · no branch",
+        "where_copy": "worktree copy",
+        "lane_task": "Loop: {name}",
+        "lane_where": "{folder} · {branch}",
+        "lane_since": "since {time} · {dur}",
+        "lane_more": "+{n} more",
+        "join": " · "
       }
     },
     "_keats": "atrium/keats_pull.py lays config.json's \"live\" -> \"board\" -> \"keats\" over this one, dict by dict. on (off here): a 'KEATS pull' row at the foot of the Loop card - the last pull's state from keats' own state file, the tail of its run log (both in the keats profile folder, paths.log / paths.state in keats/config.json) - and a Pull KEATS button. The button goes through the page's token like the loop buttons and runs argv (python -m keats pull, which never opens a window or waits for a sign-in) with no console window; its own output goes to console_log beside the run log. One pull at a time: refused while one runs (the keats lock or this hub's own launch).",

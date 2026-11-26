@@ -478,15 +478,20 @@ def _rings(x: dict) -> str:
 def _lane_card(a: dict, x: dict, runs: list[dict]) -> str:
     w, c = x["words"], _b()["lane_card"]
     mine = [r for r in runs if r["lane"] == a["lane"]]
+    from . import loop  # atrium/loop.py imports this module
+    loops = loop.working(x, a["lane"])  # the Claude Code loops running on this agent (config live.board.loop.lane)
     u = x["usage"].get(a["lane"], {})
     body, meta = "", []
-    if mine:
+    if mine or loops:
         state = w["state_working"]
         for r in mine[:c["max_tasks"]]:
             body += (f'<div class="task">{e(r["task"])}</div>'
                      + (f'<div class="file">{e(r["file"])}</div>' if r["file"] else "")
                      + f'<div class="prog"><i></i></div><div class="meta" data-timer data-start-h="{r["start_h"]}" '
                        f'data-timeout-s="{r["timeout_s"] or ""}"></div>')
+        body += loop.lane_rows(loops[:max(0, c["max_tasks"] - len(mine))], x["now"])
+        if len(mine) + len(loops) > c["max_tasks"]:
+            body += f'<div class="meta">{e(loop.cfg()["words"]["lane_more"].format(n=len(mine) + len(loops) - c["max_tasks"]))}</div>'
     elif a["until"]:
         state = w["state_limited"]
         meta.append(w["resets"].format(time=_until(_dt(a["until"]), x["now"])))
@@ -572,10 +577,11 @@ def need_rows(x: dict, runs: list[dict], c: dict) -> tuple[list[dict], list[str]
     ob = loop.observed(x)  # the build's one look at each loop, shared with the other cards
     lc = ob.cfg
     on = loop.buttons(lc)
-    for p in lc.get("projects") or []:
+    for p, st, err in loop.shown(ob):  # the config's loops and their worktree copies
         name = p.get("name", "") if isinstance(p, dict) else ""
         try:
-            st = ob.of(p)
+            if err is not None:
+                raise err
             key = ("loop", loop.repo_key(p))
         except Exception as exc:  # noqa: BLE001 -- one loop that cannot be read is said, not taken for a need
             problems.append(nw["cant_loop"].format(name=name, why=type(exc).__name__))
@@ -2070,7 +2076,7 @@ def build(x: dict) -> dict:
         if cid == "lanes":
             foot = src(cid)
             for a in x["agents"]:
-                busy = any(r["lane"] == a["lane"] for r in runs)
+                busy = any(r["lane"] == a["lane"] for r in runs) or bool(loop.working(x, a["lane"]))
                 cards.append({"key": f'lane:{a["lane"]}', "section": "lane",
                               "cls": f'agent {cls}{"" if busy else " idle"}'.strip(),
                               "style": f'--c:{a["colour"]}', "html": _with_note(guard(_lane_card, a, x, runs), note) + foot})

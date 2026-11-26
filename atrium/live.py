@@ -48,19 +48,81 @@ def _fresh() -> dict:
     return conf.layered(("live", "fresh"), ("live", "fresh"), ("words",))
 
 
-def page_stamp() -> str:
-    """The page's own files (size and mtime of each) as one short word. A tab that sees it change
-    reloads itself: after a restart with new code it runs the new app.js, not the one it loaded."""
-    c = _c()
+def _assets_cfg() -> dict:
+    """ "live" -> "assets": how the page files one run serves are read (Assets); config.json's keys
+    over atrium/config_defaults.json's, words key by key."""
+    return conf.layered(("live", "assets"), ("live", "assets"), ("words",))
+
+
+def _page_dir() -> Path:
+    return HERE / _c()["page_dir"]
+
+
+def _page_stats() -> list[tuple]:
+    """(name, mtime_ns, size) of each page file on disk now, by name. Stat only."""
     seen = []
     try:
-        for p in sorted((HERE / c["page_dir"]).iterdir()):
+        for p in sorted(_page_dir().iterdir()):
             if p.suffix in TYPES:
                 st = p.stat()
                 seen.append((p.name, st.st_mtime_ns, st.st_size))
     except OSError:
         pass
+    return seen
+
+
+def _stamp_of(seen: list[tuple]) -> str:
     return hashlib.sha1(repr(seen).encode("utf-8")).hexdigest()[:_fresh()["stamp_chars"]]
+
+
+def page_stamp() -> str:
+    """The page's own files on disk (size and mtime of each) as one short word."""
+    return _stamp_of(_page_stats())
+
+
+def _read_page(p: Path) -> bytes:
+    return p.read_bytes()
+
+
+class Assets:
+    """The page files one server run serves, read once when it starts and served from memory.
+
+    Codex review 3 (25 Nov 2026): every GET read the page files from disk, so once new code
+    landed a server still running the old Python handed a fresh tab (or an open one that
+    reloaded) the new app.js against its old /data; and with the stale check spaced by check_s,
+    an open tab saw the new page stamp before the restart notice and reloaded into the mismatch.
+    Now one run serves one generation: stamp is that generation's, so it changes only with
+    another server run, and a tab reloads only into page files that match the Python serving it.
+    Files that change while being read are read again (read_tries); when no read gives one
+    consistent set, files is None and every page path serves the restart-only line.
+    Numbers and words: "live" -> "assets"."""
+
+    def __init__(self):
+        self.dir = _page_dir()
+        self.files: dict[str, bytes] | None = None
+        self.seen: list[tuple] = []
+        self.stamp = ""
+        for _ in range(max(1, int(_assets_cfg()["read_tries"]))):
+            before = _page_stats()
+            try:
+                files = {name: _read_page(self.dir / name) for name, _, _ in before}
+            except OSError:
+                continue
+            if _page_stats() == before and all(len(files[n]) == size for n, _, size in before):
+                self.files, self.seen, self.stamp = files, before, _stamp_of(before)
+                return
+        self.stamp = _stamp_of(_page_stats())  # nothing served; a tab still learns this run's word
+
+    def get(self, name: str) -> bytes | None:
+        return None if self.files is None else self.files.get(name)
+
+    def changed(self) -> list[str]:
+        """The page files that differ on disk from the ones this run serves (added, gone or
+        rewritten), as paths, for the restart notice. Stat only."""
+        if self.files is None:
+            return []
+        old, now = {n: (m, s) for n, m, s in self.seen}, {n: (m, s) for n, m, s in _page_stats()}
+        return [str(self.dir / n) for n in sorted(set(old) | set(now)) if old.get(n) != now.get(n)]
 
 
 def _review() -> Path:
@@ -492,21 +554,27 @@ class Hub:
         self.boot = uuid.uuid4().hex  # this server's run: a page that sees another one starts afresh
         self.built_at = None  # the wall clock of the last build that worked (self.at: the same, monotonic)
         self.unwatched = []  # watched folders the last poll could not list (fingerprint)
-        # the Python this run imported, to tell when the disk has newer (atrium/backend.py)
-        self.code = _safe(backend.Identity, None, _safe(page_stamp, ""))
+        # the page files this run serves (one generation, read now) and the Python it imported, to
+        # tell when the disk has newer of either (atrium/backend.py)
+        self.assets = Assets()
+        self.code = _safe(backend.Identity, None, self.assets.stamp)
 
     def stamp(self) -> dict:
-        """What the page's 'last updated' line needs: this run, the page files' stamp, when the data
-        was last built (as text) and how many seconds ago. A build that keeps failing, or game mode,
-        leaves the time where it was: that is the point of showing it. unwatched: the line's tail
-        naming folders the last poll could not list ('' when every watch was read). code: whether
-        the hub's own Python changed on disk since this run imported it (backend.view)."""
+        """What the page's 'last updated' line needs: this run, the stamp of the page files it
+        serves (Assets: fixed for the run, so a tab reloads only into page files this Python
+        matches), when the data was last built (as text) and how many seconds ago. A build that
+        keeps failing, or game mode, leaves the time where it was: that is the point of showing it.
+        unwatched: the line's tail naming folders the last poll could not list ('' when every watch
+        was read). code: whether the hub's own Python or page files changed on disk since this run
+        loaded them (backend.view)."""
         f = _fresh()
         at = self.built_at
-        code = _safe(backend.view, {"stale": False}, self.code) if self.code else {"stale": False}
+        code = {"stale": False}
+        if self.code:
+            code = _safe(backend.view, code, self.code, _safe(self.assets.changed, []))
         # the hub's own refreshes and restarts (atrium/upkeep.py): the newest of each, and failures
         up = _safe(upkeep.view, {"text": "", "warn": False}, bool(code.get("stale")))
-        return {"boot": self.boot, "page": page_stamp(),
+        return {"boot": self.boot, "page": self.assets.stamp,
                 "built": at.strftime(f["time_format"]) if at else "",
                 "age_s": max(0, round(time.monotonic() - self.at)) if at else None,
                 "unwatched": _safe(unwatched_text, "", list(self.unwatched)),
@@ -635,12 +703,20 @@ class Handler(BaseHTTPRequestHandler):
             found, html_text = interact.task_detail(tid)
             return self._send(200 if found else 404, wire({"html": html_text}).encode("utf-8"),
                               "application/json; charset=utf-8")
-        page = HERE / _c()["page_dir"]
+        # the page files this run read when it started (Assets), never the disk's newer ones
+        assets = self.hub.assets
         name = "index.html" if path in ("/", "") else path.lstrip("/")
-        f = (page / name).resolve()
-        if f.parent != page.resolve() or not f.is_file() or f.suffix not in TYPES:
+        f = (assets.dir / name).resolve()
+        if f.parent != assets.dir.resolve() or f.suffix not in TYPES:
             return self._send(404, b"not found", "text/plain; charset=utf-8")
-        self._send(200, f.read_bytes(), TYPES[f.suffix])
+        if assets.files is None:  # no consistent set at start: only a restart can serve the page
+            a = _assets_cfg()
+            return self._send(int(a["unavailable_status"]), a["words"]["restart_only"].encode("utf-8"),
+                              "text/plain; charset=utf-8")
+        body = assets.get(f.name)
+        if body is None:
+            return self._send(404, b"not found", "text/plain; charset=utf-8")
+        self._send(200, body, TYPES[f.suffix])
 
     def _refuse(self):
         self._send(405, b"read-only", "text/plain; charset=utf-8")

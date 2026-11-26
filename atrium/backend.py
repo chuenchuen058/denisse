@@ -8,8 +8,9 @@ nothing on the page saying why. Here:
 - Identity: each module the hub has imported from the config's roots (tests skipped), as the size
   and mtime of its file when the server started, or when it was first seen imported after that.
 - view(): which of those files differ on disk now (stat only, at most every check_s). Any: the
-  page says the hub needs a restart and names them; and a tab does not reload into new page
-  files while its server is stale (app.js and /data stay one version; atrium/live_page/app.js).
+  page says the hub needs a restart and names them. The page files are one generation per run
+  (live.Assets: read at start, served from memory), so app.js and /data are always one version;
+  page files changed on disk since are named here too (Codex review 3, 25 Nov 2026).
 - request() / relaunch(): the page's Restart hub button (a POST with the page's token). Refused
   while a loop's Start or Stop is being handled, a Start the hub launched has not shown yet, or
   another write is in flight; else the server stops, closes its socket, starts the same command
@@ -108,10 +109,12 @@ def _name(f: str) -> str:
         return Path(f).name
 
 
-def view(ident: Identity) -> dict:
-    """What the page's stamp carries: {"stale": False}, or the restart notice's parts and words."""
+def view(ident: Identity, pages=()) -> dict:
+    """What the page's stamp carries: {"stale": False}, or the restart notice's parts and words.
+    pages: the page files changed on disk since this run read the ones it serves (live.Assets);
+    they too need a restart, and are named with the Python files."""
     c = cfg()
-    changed = ident.check()
+    changed = ident.check() + sorted(pages)
     if not changed:
         return {"stale": False, "page": ident.page}
     w, fmt = c["words"], c["time_format"]
