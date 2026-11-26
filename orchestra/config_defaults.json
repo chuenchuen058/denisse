@@ -463,5 +463,13 @@
     ],
     "task_disabled_word": "Disabled",
     "task_timeout_s": 30
-  }
+  },
+  "atrium_live_restart": true,
+  "_atrium_live_restart": "The runner starts the hub's live page when nothing is listening on its address; what each key means: config.json _atrium_live_restart.",
+  "atrium_live_restart_every_s": 600,
+  "atrium_live_restart_confirm_s": 5,
+  "atrium_live_restart_when_paused": false,
+  "atrium_live_restart_stamp": "atrium_live_restart.json",
+  "atrium_live_restart_log": "ATRIUM live restarted pid={pid}",
+  "atrium_live_restart_failed_log": "ATRIUM live not restarted: {error}"
 }

@@ -631,5 +631,13 @@
     ],
     "task_disabled_word": "Disabled",
     "task_timeout_s": 30
-  }
+  },
+  "atrium_live_restart": true,
+  "_atrium_live_restart": "Orchestra keeps the hub's live page up (Chuen, 15 Nov 2026: it went dead after a sleep or a crash until he reopened the hub app; ported onto master 26 Nov). Each tick of the real runner (never a test's or the soak's temp repo, never in game mode), if atrium_live_restart is true and nothing is listening on the hub's address (atrium/live_probe.py listening(), shared with scripts/atrium_app.pyw; address, start command and interpreter from atrium config \"live\" and \"live\" -> \"probe\"), the runner waits atrium_live_restart_confirm_s and looks again (a hub restarting itself for new code or from its Restart hub button is away for a moment and comes back by itself), then starts it hidden and logs atrium_live_restart_log ({pid}). At most one start per atrium_live_restart_every_s, recorded in .review/<atrium_live_restart_stamp>. atrium_live_restart_when_paused false = no start while Orchestra is paused, stopped or its schedule is off (campaign.py). A failed start logs atrium_live_restart_failed_log ({error}) and the tick carries on. A hub that is listening is never touched, and no process is ever stopped.",
+  "atrium_live_restart_every_s": 600,
+  "atrium_live_restart_confirm_s": 5,
+  "atrium_live_restart_when_paused": false,
+  "atrium_live_restart_stamp": "atrium_live_restart.json",
+  "atrium_live_restart_log": "ATRIUM live restarted pid={pid}",
+  "atrium_live_restart_failed_log": "ATRIUM live not restarted: {error}"
 }

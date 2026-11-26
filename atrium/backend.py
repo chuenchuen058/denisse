@@ -30,7 +30,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import conf
+from . import conf, live_probe
 
 HERE = Path(__file__).resolve().parent
 CWD = os.getcwd()  # where this process started: the restarted one starts there too (python -m atrium)
@@ -216,8 +216,6 @@ def relaunch(server, popen=subprocess.Popen) -> bool:
     rec = getattr(server, "relaunch", None)
     if not rec:
         return False
-    flags = 0
-    for name in cfg()["restart"].get("creationflags") or []:
-        flags |= int(getattr(subprocess, name, 0) or 0)
+    flags = live_probe.flags(cfg()["restart"].get("creationflags"))
     popen(rec["argv"], cwd=rec["cwd"], creationflags=flags, close_fds=True)
     return True

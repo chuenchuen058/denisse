@@ -33,7 +33,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import backend, conf, snapshot
+from . import backend, conf, live_probe, snapshot
 
 REPO = Path(__file__).resolve().parent.parent
 _LOG_LOCK = threading.Lock()
@@ -44,11 +44,7 @@ def cfg() -> dict:
     return conf.layered(("live", "upkeep"), ("live", "upkeep"))
 
 
-def _flags(names) -> int:
-    flags = 0
-    for name in names or []:
-        flags |= int(getattr(subprocess, name, 0) or 0)
-    return flags
+_flags = live_probe.flags  # creation flags by name, the one copy (atrium/live_probe.py)
 
 
 def _short(text: str, c: dict) -> str:

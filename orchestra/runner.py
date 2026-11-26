@@ -3668,6 +3668,59 @@ def exams_step(state: dict, at: dt.datetime | None = None, spawn=None) -> str:
         return f"error: {e!r}"
 
 
+def atrium_live_enabled() -> bool:
+    """The real runner only: any ORCHESTRA_REPO (a test's or the soak harness's temp repo, even
+    with ORCHESTRA_AFTERCARE=1) never probes or starts the laptop's real hub."""
+    return "ORCHESTRA_REPO" not in os.environ
+
+
+def atrium_live_step(at: dt.datetime | None = None, probe=None, start=None, sleep=time.sleep) -> str:
+    """Start the hub's live page (`atrium live`) when nothing is listening on its address (Chuen,
+    15 Nov 2026: it went dead after a sleep or a crash until he reopened the hub app). The probe
+    and the start are atrium/live_probe.py, the ones scripts/atrium_app.pyw uses. A hub that is
+    restarting itself (atrium/upkeep.py for new code, its Restart hub button) is away for a
+    moment, so a hub found down is looked at again atrium_live_restart_confirm_s later before
+    one is started. At most one start per atrium_live_restart_every_s (a stamp file in .review),
+    so a hub that dies at once is not started every tick. Never stops a process, never touches a
+    hub that is listening. Returns what it did, for the tests. Never raises."""
+    try:
+        if not C.get("atrium_live_restart"):
+            return "off"
+        if not C.get("atrium_live_restart_when_paused"):
+            block = campaign.dispatch_block(REVIEW)
+            if block:
+                return f"skipped: {block}"
+        if str(HERE.parent) not in sys.path:
+            sys.path.insert(0, str(HERE.parent))
+        from atrium import live_probe
+        up = probe or live_probe.listening
+        if up():
+            return "up"
+        at = at or now()
+        every = float(C["atrium_live_restart_every_s"])
+        stamp = REVIEW / C["atrium_live_restart_stamp"]
+        with _FileLock(stamp.with_suffix(".lock"), wait=0, stale=every):
+            last = (_read_json_object(stamp, lambda _msg: None) if stamp.exists() else None) or {}
+            try:
+                started = dt.datetime.fromisoformat(last.get("started") or "")
+            except (TypeError, ValueError):
+                started = None
+            if started and 0 <= (at - started).total_seconds() < every:
+                return "down: started recently"
+            sleep(float(C["atrium_live_restart_confirm_s"]))
+            if up():
+                return "up: it came back by itself"
+            proc = (start or live_probe.start_hidden)(sys.executable)
+            stamp.write_text(json.dumps({"started": at.isoformat(), "pid": proc.pid}), encoding="utf-8")
+        log(C["atrium_live_restart_log"].format(pid=proc.pid))
+        return "started"
+    except TimeoutError:
+        return "busy: another tick is starting it"
+    except Exception as e:  # noqa: BLE001 -- the hub page must never stop a tick
+        log(C["atrium_live_restart_failed_log"].format(error=repr(e)))
+        return f"error: {e!r}"
+
+
 def tick(dry_run: bool = False) -> str:
     """One tick. Any exception reaches runner.log with its traceback before the process exits:
     under pythonw there is no stderr, and on 2 Nov 2026 a tick died between PASS and merge with
@@ -3748,6 +3801,8 @@ def _tick(dry_run: bool = False) -> str:
               f"power: {power.describe(power.power_status(), C)}")
         return "dry-run"
     install_pre_push()
+    if atrium_live_enabled():  # before the battery return: starting the hub page is cheap and read-only
+        atrium_live_step()
     global LOCK_FILE, _BASE
     parallel = bool(C.get("parallel_lanes") and aftercare_on())
     if parallel:

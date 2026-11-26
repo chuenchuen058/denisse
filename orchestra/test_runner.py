@@ -1210,6 +1210,117 @@ class RunnerTest(unittest.TestCase):
             self.R.C.update(original)
             importlib.reload(status)
 
+    # ------------------------------------------------ the hub's live page (atrium/live_probe.py)
+
+    def live_starts(self):
+        calls = []
+        return calls, lambda python: calls.append(python) or mock.Mock(pid=4343)
+
+    def live_step(self, **kw):
+        kw.setdefault("sleep", lambda s: None)
+        return self.R.atrium_live_step(**kw)
+
+    def test_atrium_live_down_is_started_once_per_interval(self):
+        self.R.C.update(atrium_live_restart=True, atrium_live_restart_every_s=600)
+        calls, start = self.live_starts()
+        t0 = dt.datetime(2026, 11, 15, 14, 0)
+        down = lambda: False
+        self.assertEqual(self.live_step(at=t0, probe=down, start=start), "started")
+        self.assertEqual(self.live_step(at=t0 + dt.timedelta(minutes=2), probe=down, start=start),
+                         "down: started recently")
+        self.assertEqual(len(calls), 1, "not twice inside the interval")
+        self.assertEqual(calls[0], sys.executable)
+        self.assertEqual(self.R.LOG_FILE.read_text().count("ATRIUM live restarted"), 1)
+        self.assertIn("pid=4343", self.R.LOG_FILE.read_text())
+        self.assertEqual(self.live_step(at=t0 + dt.timedelta(minutes=11), probe=down, start=start), "started")
+        self.assertEqual(len(calls), 2, "once the interval has passed it may start again")
+        self.assertFalse((self.R.REVIEW / self.R.C["atrium_live_restart_stamp"]).with_suffix(".lock").exists())
+
+    def test_atrium_live_up_starts_nothing(self):
+        self.R.C.update(atrium_live_restart=True)
+        calls, start = self.live_starts()
+        self.assertEqual(self.live_step(probe=lambda: True, start=start), "up")
+        self.assertEqual(calls, [])
+        self.assertFalse((self.R.REVIEW / self.R.C["atrium_live_restart_stamp"]).exists())
+
+    def test_atrium_live_restarting_itself_is_given_time_and_not_doubled(self):
+        """The hub restarting for new code (atrium/upkeep.py) or from its Restart hub button is
+        away for a moment: down at the first look, back at the second, so nothing is started."""
+        self.R.C.update(atrium_live_restart=True, atrium_live_restart_confirm_s=5)
+        calls, start = self.live_starts()
+        looks, waits = iter([False, True]), []
+        self.assertEqual(self.live_step(probe=lambda: next(looks), start=start, sleep=waits.append),
+                         "up: it came back by itself")
+        self.assertEqual(waits, [5.0], "the wait between the two looks is the config's")
+        self.assertEqual(calls, [])
+        self.assertFalse((self.R.REVIEW / self.R.C["atrium_live_restart_stamp"]).exists())
+        self.assertNotIn("ATRIUM", self.R.LOG_FILE.read_text() if self.R.LOG_FILE.exists() else "")
+
+    def test_atrium_live_inside_the_interval_does_not_wait_again(self):
+        self.R.C.update(atrium_live_restart=True, atrium_live_restart_every_s=600)
+        calls, start = self.live_starts()
+        t0, waits = dt.datetime(2026, 11, 15, 14, 0), []
+        self.live_step(at=t0, probe=lambda: False, start=start)
+        self.live_step(at=t0 + dt.timedelta(minutes=1), probe=lambda: False, start=start, sleep=waits.append)
+        self.assertEqual(waits, [], "a tick that will not start anything is not held up")
+
+    def test_atrium_live_broken_stamp_does_not_block_a_start(self):
+        self.R.C.update(atrium_live_restart=True)
+        self.R.REVIEW.mkdir(parents=True, exist_ok=True)
+        (self.R.REVIEW / self.R.C["atrium_live_restart_stamp"]).write_text("{not json", encoding="utf-8")
+        calls, start = self.live_starts()
+        self.assertEqual(self.live_step(probe=lambda: False, start=start), "started")
+        self.assertEqual(len(calls), 1)
+
+    def test_atrium_live_switch_off_does_nothing(self):
+        self.R.C.update(atrium_live_restart=False)
+        calls, start = self.live_starts()
+        probe = mock.Mock(return_value=False)
+        self.assertEqual(self.live_step(probe=probe, start=start), "off")
+        self.assertEqual(calls, [])
+        probe.assert_not_called()
+
+    def test_atrium_live_not_restarted_while_paused_unless_config_says(self):
+        import campaign
+        campaign.pause(self.R.REVIEW)
+        calls, start = self.live_starts()
+        self.R.C.update(atrium_live_restart=True, atrium_live_restart_when_paused=False)
+        self.assertIn("skipped", self.live_step(probe=lambda: False, start=start))
+        self.assertEqual(calls, [])
+        self.R.C.update(atrium_live_restart_when_paused=True)
+        self.assertEqual(self.live_step(probe=lambda: False, start=start), "started")
+        self.assertEqual(len(calls), 1)
+
+    def test_atrium_live_failed_start_is_logged_and_the_tick_goes_on(self):
+        self.R.C.update(atrium_live_restart=True)
+        def boom(python):
+            raise OSError("no pythonw")
+        self.assertTrue(self.live_step(probe=lambda: False, start=boom).startswith("error"))
+        self.assertIn("ATRIUM live not restarted", self.R.LOG_FILE.read_text())
+
+    def test_a_test_repo_tick_never_probes_the_real_server(self):
+        self.assertFalse(self.R.atrium_live_enabled())
+        with mock.patch.object(self.R, "atrium_live_step") as step:
+            self.R.tick()
+        step.assert_not_called()
+
+    def test_the_real_runners_tick_starts_the_hub_when_it_is_down(self):
+        """The tick itself, hub down: the step runs with the tick's own probe and start (stubbed
+        at atrium/live_probe.py, where the real ones live) and one hub is started."""
+        sys.path.insert(0, str(Path(self.R.HERE).parent))
+        self.addCleanup(sys.path.remove, str(Path(self.R.HERE).parent))
+        from atrium import live_probe
+        self.R.C.update(atrium_live_restart=True, atrium_live_restart_confirm_s=0)
+        started = mock.Mock(return_value=mock.Mock(pid=4343))
+        with mock.patch.object(self.R, "atrium_live_enabled", return_value=True), \
+                mock.patch.object(live_probe, "listening", return_value=False) as look, \
+                mock.patch.object(live_probe, "start_hidden", started):
+            self.R.tick()
+            self.R.tick()
+        started.assert_called_once_with(sys.executable)
+        self.assertEqual(look.call_count, 3, "two looks before the start, one on the next tick")
+        self.assertIn("ATRIUM live restarted pid=4343", self.R.LOG_FILE.read_text())
+
     # ------------------------------------------------ daily exams (orchestra/exams/daily.py)
 
     def exam_spawns(self):

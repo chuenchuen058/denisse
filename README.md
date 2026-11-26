@@ -210,6 +210,12 @@ Coding loops are never touched. The page's "last updated" line shows the last
 refresh and the last restart. Intervals and limits are in `atrium/config.json`
 under `live` → `upkeep`.
 
+If the hub is not running at all (after a crash or a reboot), Orchestra's runner
+starts it hidden on its next tick, at most once every ten minutes, and the open
+page reconnects by itself. It does not do this while Orchestra is paused or in
+game mode. Switch and interval: `atrium_live_restart*` in `orchestra/config.json`;
+the start command: `live` → `probe` in `atrium/config_defaults.json`.
+
 The local assistant needs [Ollama](https://ollama.com):
 
 ```powershell
