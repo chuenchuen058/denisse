@@ -1101,11 +1101,16 @@ document.addEventListener("click", e => {
 // one POST with the page's token. The countdown runs from the seconds the server said were left;
 // at nothing it sends what was typed as out of time (the server keeps its own clock too). While
 // a press is out (a mark is a model call) the buttons and the box wait and the countdown stands.
-let dv = null, dvBusy = null, dvSays = null, dvTyped = "", dvEnd = 0, dvClock = null, dvAuto = 0;
+// Nothing here starts or moves a dive but a press. A countdown that ran out while nobody could see
+// the page (k.away: the tab hidden, or no tick in view for gap_ms) is sent as "again": the prompt
+// goes back unscored and is asked again at the next press (Chuen, 26 Nov 2026).
+let dv = null, dvBusy = null, dvSays = null, dvTyped = "", dvEnd = 0, dvClock = null, dvAuto = 0, dvSeen = 0;
 const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
 function diveLeft() {
   const k = D && D.dive, cur = dv && dv.current, stage = document.querySelectorAll("[data-dive-stage]")[0];
   if (!k || !cur) { if (dvClock) { clearInterval(dvClock); dvClock = null; } return; }
+  const now = Date.now(), away = k.away.again && (document.hidden || now - dvSeen > k.away.gap_ms);
+  if (!document.hidden) dvSeen = now;
   if (dvBusy) return;
   const left = Math.max(0, (dvEnd - Date.now()) / 1000);
   if (stage) {
@@ -1115,7 +1120,11 @@ function diveLeft() {
     if (bar) bar.style.transform = `translateX(${(cur.seconds ? Math.min(100, 100 * left / cur.seconds) : 0) - 100}%)`;
   }
   // sent once for a prompt: if that press fails, the Answer button is his to press (the server's clock rules)
-  if (left <= 0 && dvAuto !== cur.n) { dvAuto = cur.n; diveSend("answer", {n: cur.n, answer: dvTyped, expired: true}, k.words.time_up); }
+  if (left <= 0 && dvAuto !== cur.n) {
+    dvAuto = cur.n;
+    if (away) diveSend("again", {n: cur.n}, k.words.unseen);  // run out unseen: put back, not scored
+    else diveSend("answer", {n: cur.n, answer: dvTyped, expired: true}, k.words.time_up);
+  }
 }
 function diveShow() {
   const k = D && D.dive;
@@ -1179,9 +1188,13 @@ function diveSend(action, more, label) {
     .then(j => {
       if (j.dive) {
         const same = dv && dv.current && j.dive.current && dv.current.n === j.dive.current.n;
+        if (!j.ok && !same) j.dive.current = null;  // a refused press puts no prompt on screen by itself
+        if (!j.ok && !j.dive.last && dv) j.dive.last = dv.last;  // and leaves the mark he was reading
         dv = j.dive;
         if (!same) dvTyped = "";  // another prompt (or none): the box starts empty
         dvEnd = dv.current ? Date.now() + dv.current.left_s * 1000 : 0;
+        dvSeen = Date.now();
+        if (j.ok) dvAuto = 0;
       }
       dvSays = j.said ? {text: j.said, at: Date.now()} : null;
       return fetchData();

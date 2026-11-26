@@ -801,6 +801,8 @@
       "low_s": 5,
       "answer_chars": 600,
       "submit_key": "Enter",
+      "_away": "Chuen, 26 Nov 2026: prompts ran out before he saw them, one when the Dive page was only opened for a look. Opening the card or the page never starts or moves a dive; an open prompt goes on screen only after a press. again (true): a Dive / Carry on / Next press comes from a page that was not showing the open prompt, so that prompt is shown with its whole countdown again instead of being scored as out of time, and a countdown that ran out while nobody could see it (the tab hidden, or no tick with the page visible for gap_ms: the laptop slept, the tab was frozen) is put back unscored and asked again at the next press; false = the old rule, the server's clock alone. gap_ms must be well above tick_ms and page.timing.tick_ms. The line said then is tutor/tutor.json dive.say.again; the Ollama check and its line are tutor.json dive.model_check and dive.say.no_model.",
+      "away": {"again": true, "gap_ms": 2000},
       "line_chars": 200,
       "colour": "accent",
       "state_class": {"none": "idle", "open": "run", "running": "run", "unmarked": "warn", "done": ""},
@@ -831,6 +833,7 @@
         "submit": "Answer",
         "left": "{s} s",
         "time_up": "Time is up",
+        "unseen": "Putting that prompt back",
         "yours": "You said: {answer}",
         "no_answer": "No answer",
         "depth": "{depth} m of {max} m",
@@ -989,7 +992,8 @@
             "next": "Don is writing the next prompt",
             "answer": "Don is marking your answer",
             "mark": "Don is marking again",
-            "expired": "Time is up"
+            "expired": "Time is up",
+            "again": "Putting that prompt back"
           },
           "points": "+{points} points · {metres} m deeper",
           "yours": "You said: {answer}",

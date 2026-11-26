@@ -1116,6 +1116,8 @@
     "answer_chars": 600,
     "never_sources": ["(?i)coursework"],
     "sources_cache_s": 900,
+    "_model_check": "Chuen, 26 Nov 2026: a dive was started with Ollama closed, so its prompts were the plain fallback line and two ran out unseen. on: before a set is drawn or a prompt is shown, ask the local model's server (local_llm's host + path, waiting timeout_s) whether it answers; when it does not, say.no_model is said and nothing is drawn, shown, timed or scored. engines: which of prompt.engine / mark.engine need that server. prompt.fallback_on_failure (false): whether a model that answers but writes no usable prompt may be replaced by prompt.fallback; false = say.no_prompt is said and the prompt is not shown (prompt.fallback is then only for a topic no note covers, which is never scored).",
+    "model_check": {"on": true, "engines": ["local"], "path": "/api/tags", "timeout_s": 3},
     "pick": {
       "recent_weeks": 4,
       "weights": {"base": 1.0, "recent": 2.0, "weak": 2.0, "review": 3.0},
@@ -1130,7 +1132,8 @@
       "avoid_sep": " | ",
       "schema": "{\"prompt\": \"one open prompt, a single line\"}",
       "chars": 240,
-      "fallback": "Name one thing your notes say about {topic} ({module})."
+      "fallback": "Name one thing your notes say about {topic} ({module}).",
+      "fallback_on_failure": false
     },
     "ground": {
       "query": "{topic}",
@@ -1177,6 +1180,10 @@
                   "refused": "not marked", "unmarked": "not marked yet"},
       "expired": "Out of time: {seconds} s was the limit, so this one scores nothing.",
       "empty": "No answer given, so this one scores nothing.",
+      "no_model": "Open the Ollama app so {tutor} can write and mark your prompts.",
+      "no_prompt": "{tutor} could not write prompt {n} just now ({why}). Nothing was shown and no time was used; try again.",
+      "no_prompt_empty": "the model gave no prompt",
+      "again": "Prompt {n} ran out while this page was hidden, so it was not scored. It is asked again when you carry on.",
       "refused_no_notes": "{tutor} did not mark this: no note of yours covers '{topic}', so there is nothing to mark it against.",
       "refused_thin": "{tutor} did not mark this: your notes barely cover '{topic}', so a mark would be a guess.",
       "refused_unsupported": "{tutor} did not mark this: your notes do not state it, so it cannot be confirmed from them (it may still be true).",

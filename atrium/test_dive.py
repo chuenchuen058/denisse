@@ -42,10 +42,12 @@ class Setup:
         self.paths = make_vault(str(self.tmp / "tutor"))
         self.model_log = []
         self.at = self.now
+        self.model_up = True  # whether the local model's server answers (tutor/dive.py reachable)
         store = pathlib.Path(self.paths.vault, "Dev", "learner", "model.json")
         note = pathlib.Path(self.paths.vault, "Atlas", "Concepts", "Learning", "Learner-Model.md")
         for p in (mock.patch.object(dive, "paths", side_effect=lambda: self.paths),
                   mock.patch.object(tdive, "_now", side_effect=lambda now=None: (now or self.at).replace(microsecond=0)),
+                  mock.patch.object(tdive, "reachable", side_effect=lambda: self.model_up),
                   mock.patch.object(tcards.model, "ollama_call", fake_model(self.model_log)),
                   mock.patch.multiple("learner.core", STORE=store, NOTE=note)):
             p.start()
@@ -56,6 +58,10 @@ class Setup:
 
     def on(self, **more):
         self.edit(lambda live: live["board"].update(dive=dict({"on": True, "module": COVERED}, **more)))
+
+    def off(self):
+        """The card as it ships (config_defaults.json: off), whatever his own config.json says today."""
+        self.edit(lambda live: live["board"].pop("dive", None))
 
     def press(self, action, **body):
         return dive.act(dict({"token": run_claude.TOKEN, "action": action}, **body))
@@ -71,9 +77,12 @@ class DiveBase(Setup, Fixture):
 
 
 class OffTest(DiveBase):
+    def setUp(self):
+        super().setUp()
+        self.off()  # his config.json may turn it on (26 Nov 2026 it does): these are about the defaults
+
     def test_the_card_ships_off(self):
-        self.assertIs(DEFAULTS["on"], False)
-        self.assertNotIn("dive", BOARD)  # the shipped config does not turn it on
+        self.assertIs(DEFAULTS["on"], False)  # off unless config.json's live.board.dive says on
         self.assertIn("dive", [c["id"] for c in BOARD["cards"]])  # its place in the grid is there for when it is
         self.assertFalse(dive.on())
         self.assertIsNone(dive.page_cfg())
@@ -118,8 +127,8 @@ class CardTest(DiveBase):
         k = json.loads(self.live.payload(self.live.collect(), 1))["dive"]
         self.assertEqual((k["http_path"], k["token"]), (DEFAULTS["http_path"], run_claude.TOKEN))
         self.assertEqual(k["words"], PW)
-        self.assertEqual((k["tick_ms"], k["low_s"], k["submit_key"]),
-                         (DEFAULTS["tick_ms"], DEFAULTS["low_s"], DEFAULTS["submit_key"]))
+        self.assertEqual((k["tick_ms"], k["low_s"], k["submit_key"], k["away"]),
+                         (DEFAULTS["tick_ms"], DEFAULTS["low_s"], DEFAULTS["submit_key"], DEFAULTS["away"]))
         self.assertEqual(dive.watch_files(), [pathlib.Path(tdive.sidecar(self.paths))])
 
     def test_a_dive_through_the_presses(self):
@@ -176,6 +185,71 @@ class CardTest(DiveBase):
             out = self.press("mark")
             self.assertEqual((out["dive"]["results"][0]["state"], out["dive"]["status"]), (tdive.MARKED, "done"))
 
+    def day(self):
+        return tdive.load(self.paths)["days"].get(self.now.date().isoformat())
+
+    def test_without_the_model_nothing_starts_and_the_line_says_what_to_open(self):
+        said = TK["say"]["no_model"].format(tutor="Don")
+        self.assertEqual(said, "Open the Ollama app so Don can write and mark your prompts.")
+        self.model_up = False
+        out = self.press("start")
+        self.assertEqual((out["ok"], out["said"]), (False, said))
+        self.assertEqual((out["dive"]["status"], out["dive"]["current"]), ("none", None))
+        self.assertIsNone(self.day())  # no set was drawn: today's dive is not used up
+        self.assertEqual(self.model_log, [])
+        self.assertIn(f'>{W["start"]}</button>', self.card())
+        self.model_up = True
+        first = self.press("start")["dive"]["current"]
+        self.assertEqual((first["n"], first["left_s"]), (1, TK["seconds"]))
+        self.assertNotIn(TK["prompt"]["fallback"].split("{")[0], first["prompt"])
+        # the model goes away mid-dive and the open prompt's time passes: nothing runs out, nothing is shown
+        self.model_up = False
+        self.at += dt.timedelta(seconds=TK["seconds"] * 4)
+        before = self.day()
+        for action in ("start", "next"):
+            out = self.press(action)
+            self.assertEqual((out["ok"], out["said"], out["dive"]["answered"]), (False, said, 0), action)
+        self.assertEqual(self.day(), before)
+        self.model_up = True
+        again = self.press("start")["dive"]["current"]  # the same prompt, all its seconds, not scored
+        self.assertEqual((again["n"], again["prompt"], again["left_s"]), (1, first["prompt"], TK["seconds"]))
+        self.assertEqual(self.day()["prompts"][0]["by"], TK["prompt"]["engine"])
+
+    def test_reading_the_card_or_the_dive_never_starts_or_moves_it(self):
+        self.page()
+        dive.page_data(self.at)
+        self.assertIsNone(self.day())
+        self.press("start")
+        self.at += dt.timedelta(seconds=TK["seconds"] * 4)  # the open prompt's time is long gone
+        before = self.day()
+        self.page()
+        v = dive.page_data(self.at)["dive"]
+        self.assertEqual((v["answered"], v["current"]["n"], v["current"]["left_s"]), (0, 1, 0))
+        self.assertEqual(self.day(), before)  # read only: not settled, not put back
+
+    def test_a_prompt_that_ran_out_unseen_is_put_back_not_scored(self):
+        self.assertIs(DEFAULTS["away"]["again"], True)
+        self.assertGreater(DEFAULTS["away"]["gap_ms"], 4 * max(DEFAULTS["tick_ms"], DEFAULTS["page"]["timing"]["tick_ms"]))
+        first = self.press("start")["dive"]["current"]
+        self.at += dt.timedelta(seconds=TK["seconds"] + 1)
+        bad = self.press("again", n=2)
+        self.assertEqual((bad["ok"], bad["dive"]["current"]["n"]), (False, 1))
+        out = self.press("again", n=1)  # the page: its countdown ran out while the tab was hidden
+        self.assertEqual((out["ok"], out["said"]), (True, TK["say"]["again"].format(n=1, tutor="Don")))
+        v = out["dive"]
+        self.assertEqual((v["current"], v["answered"], v["results"], v["left"]), (None, 0, [], TK["count"]))
+        self.assertIn(f'>{W["resume"]}</button>', self.card())
+        self.at += dt.timedelta(minutes=30)
+        again = self.press("next")["dive"]["current"]
+        self.assertEqual((again["n"], again["prompt"], again["left_s"]), (1, first["prompt"], TK["seconds"]))
+
+    def test_the_old_rule_is_a_setting(self):
+        self.on(away={"again": False})
+        self.press("start")
+        self.at += dt.timedelta(seconds=TK["seconds"] + TK["grace_s"] + 1)
+        out = self.press("start")
+        self.assertEqual((out["dive"]["last"], out["dive"]["results"][0]["state"]), (1, tdive.EXPIRED))
+
     def test_a_failing_card_is_its_own_line(self):
         with mock.patch.object(tdive, "status", side_effect=KeyError("days")):
             page = self.page()
@@ -218,6 +292,10 @@ STAGE = """() => {
           rows: document.querySelectorAll('.dive > .lg').length,
           scroll: root.scrollWidth, inner: innerWidth, right: card.right};
 }"""
+
+
+# the tab hidden (or back in view), as document.hidden tells the page's countdown
+HIDE = "h => Object.defineProperty(document, 'hidden', {configurable: true, get: () => h})"
 
 
 class BrowserTest(Setup, BrowserBase):
@@ -279,6 +357,37 @@ class BrowserTest(Setup, BrowserBase):
         day = tdive.load(self.paths)["days"][self.now.date().isoformat()]
         self.assertEqual(day["prompts"][0]["result"]["state"], tdive.EXPIRED)
         self.assertLessEqual(s["scroll"], s["inner"])
+
+    def test_a_countdown_that_runs_out_in_a_hidden_tab_is_not_scored(self):
+        with mock.patch.dict(TK, seconds=1, grace_s=0):
+            page = self.go()
+            page.evaluate(HIDE, True)
+            page.click("button[data-dive-act=start]")
+            page.wait_for_function("t => document.querySelector('[data-dive-said]').textContent === t",
+                                   arg=TK["say"]["again"].format(n=1, tutor="Don"), timeout=10000)
+            s = page.evaluate(STAGE)
+            self.assertEqual((s["q"], s["out"], s["buttons"], s["go"]), (None, None, [], True))  # Carry on is back
+            p = tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][0]
+            self.assertEqual((p["result"], p["shown_at"], p["again"]), (None, None, 1))
+            page.wait_for_timeout(1500)  # and nothing more happens by itself
+            self.assertEqual(tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][0]["again"], 1)
+        page.evaluate(HIDE, False)
+        page.click("button[data-dive-act=start]")  # he is back: the same prompt, all its seconds
+        page.wait_for_selector("input[data-dive-answer='1']")
+        self.assertEqual(page.evaluate(STAGE)["left"], PW["left"].format(s=TK["seconds"]))
+        page.keyboard.type("it obeys superposition")
+        page.keyboard.press(DEFAULTS["submit_key"])
+        page.wait_for_selector(".dv-out.marked")
+
+    def test_without_the_model_the_card_says_what_to_open_and_shows_no_prompt(self):
+        said = TK["say"]["no_model"].format(tutor="Don")
+        self.press("start")  # a prompt is open from earlier
+        self.model_up = False
+        page = self.go()
+        page.click("button[data-dive-act=start]")
+        page.wait_for_function("t => document.querySelector('[data-dive-said]').textContent === t", arg=said)
+        s = page.evaluate(STAGE)
+        self.assertEqual((s["q"], s["buttons"], s["go"]), (None, [], True))
 
 
 if __name__ == "__main__":

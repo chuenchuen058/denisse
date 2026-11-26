@@ -33,6 +33,7 @@ SS, EM = "5CCYB020 Signals and Systems", "5CCYB010 Electromagnetism"
 SECRET = "COURSEWORK-ONLY the answer to question 2 is forty-two"
 T0 = dt.datetime(2026, 11, 25, 9, 0, 0)
 CANDIDATES = dive.candidates  # the real one: DiveFixture.only() patches the module's
+REACHABLE = dive.reachable  # the real one: NoModelTests patches the module's
 MARKING = '"verdict"'  # in a marking prompt's schema, not in a prompt writer's
 COVERED = "electromagnetism"  # a module whose every topic has a note (Signals has UNCOVERED)
 
@@ -436,12 +437,155 @@ class GroundingTests(DiveFixture):
         self.assertTrue(any(SECRET in s.text for s in sources.collect(self.paths, ss)))  # it is a source elsewhere
         self.assertFalse(any(SECRET in s.text for s in dive.material_sources(self.paths, ss)))
 
-    def test_a_model_that_writes_no_prompt_gives_the_plain_line(self):
+    def test_a_model_that_writes_no_prompt_is_said_and_nothing_is_shown(self):
+        self.assertIs(_K["prompt"]["fallback_on_failure"], False)
         self.calls = {"local": lambda system, user: "I would rather not."}
-        v = self.only("Gauss law", EM)
+        with self.assertRaises(dive.DiveError) as said:
+            self.only("Gauss law", EM)
+        self.assertEqual(str(said.exception), _K["say"]["no_prompt"].format(
+            n=1, topic="Gauss law", why=CFG["say"]["no_json"], **don.ctx()))
+        p = self.day()["prompts"][0]
+        self.assertEqual((p["prompt"], p["shown_at"], p["result"]), ("", None, None))  # no plain line, no countdown
+        self.clock.tick(_K["seconds"] * 4)
+        self.calls = {"local": fake_model(self.log)}  # the model is back: the same prompt, written and timed now
+        v = self.start()
+        self.assertEqual((v["current"]["n"], v["current"]["left_s"]), (1, _K["seconds"]))
+        self.assertIn("Name one property of Gauss law", v["current"]["prompt"])
+
+    def test_the_plain_line_for_a_failing_model_is_a_setting(self):
+        self.calls = {"local": lambda system, user: "I would rather not."}
+        with unittest.mock.patch.dict(_K["prompt"], fallback_on_failure=True):
+            v = self.only("Gauss law", EM)
         self.assertEqual(v["current"]["prompt"], _K["prompt"]["fallback"].format(
             topic="Gauss law", module="Electromagnetism", **don.ctx()))
         self.assertEqual(self.day()["prompts"][0]["by"], dive.FALLBACK)
+
+
+class NoModelTests(DiveFixture):
+    """Chuen, 26 Nov 2026: a dive started with Ollama closed gave plain-line prompts and two ran out unseen."""
+
+    def setUp(self):
+        super().setUp()
+        self.up = False
+        p = unittest.mock.patch.object(dive, "reachable", side_effect=lambda: self.up)
+        p.start()
+        self.addCleanup(p.stop)
+        self.said = _K["say"]["no_model"].format(**don.ctx())
+
+    def test_the_line_names_the_app_to_open(self):
+        self.assertEqual(self.said, "Open the Ollama app so Don can write and mark your prompts.")
+
+    def test_no_model_no_set_is_drawn(self):
+        with self.assertRaises(dive.DiveError) as said:
+            dive.start(self.paths, "", self.clock())  # the real engine, and its server is not there
+        self.assertEqual(str(said.exception), self.said)
+        self.assertEqual(dive.load(self.paths)["days"], {})
+        self.assertFalse(os.path.exists(dive.sidecar(self.paths)))  # nothing was written at all
+        self.assertEqual(self.log, [])
+        said = []
+        self.assertEqual(dive.run_cli(self.paths, say=said.append, clock=self.clock), 1)
+        self.assertEqual(said, [self.said])
+
+    def test_no_model_no_prompt_is_shown_and_none_runs_out(self):
+        v = self.start()  # the model was there for prompt 1
+        self.clock.tick(_K["seconds"] * 4)  # then it went, and he with it
+        before = self.day()
+        for unseen in (False, True):
+            with self.assertRaises(dive.DiveError) as said:
+                dive.next_prompt(self.paths, self.clock(), unseen=unseen)
+            self.assertEqual(str(said.exception), self.said)
+        self.assertEqual(self.day(), before)  # not settled as out of time, not put back, not shown
+        self.assertEqual(dive.status(self.paths, self.clock())["answered"], 0)
+        self.answer(v, after=0, expired=True)
+        with self.assertRaises(dive.DiveError):
+            dive.next_prompt(self.paths, self.clock())
+        self.assertEqual(self.day()["prompts"][1]["shown_at"], None)
+        self.up = True
+        with unittest.mock.patch.object(cards.model, "ollama_call", fake_model(self.log)):
+            v = dive.next_prompt(self.paths, self.clock())
+        self.assertEqual((v["current"]["n"], v["current"]["left_s"]), (2, _K["seconds"]))
+
+    def test_the_check_is_only_for_engines_that_need_the_server(self):
+        self.assertEqual(dive.model_down(), self.said)
+        self.assertIsNone(dive.model_down({"local": lambda s, u: ""}))  # the caller's own engine: no server
+        with unittest.mock.patch.dict(_K["model_check"], on=False):
+            self.assertIsNone(dive.model_down())
+        with unittest.mock.patch.dict(_K["model_check"], engines=[]):
+            self.assertIsNone(dive.model_down())
+        self.up = True
+        self.assertIsNone(dive.model_down())
+
+    def test_reachable_asks_the_server_with_the_configured_wait(self):
+        import urllib.request
+        asked = []
+
+        class Reply:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(url, timeout=None):
+            asked.append((url, timeout))
+            if len(asked) > 1:
+                raise OSError("connection refused")
+            return Reply()
+        for p in (unittest.mock.patch.object(dive, "reachable", REACHABLE),
+                  unittest.mock.patch.object(urllib.request, "urlopen", opener)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertIs(dive.reachable(), True)
+        self.assertIs(dive.reachable(), False)
+        self.assertTrue(asked[0][0].endswith(_K["model_check"]["path"]))
+        self.assertEqual(asked[0][1], _K["model_check"]["timeout_s"])
+
+
+class UnseenTests(DiveFixture):
+    """A prompt nobody was looking at is asked again, never scored as out of time (the hub's rule)."""
+
+    def test_a_caller_that_was_not_showing_the_prompt_gets_it_again_in_full(self):
+        v = self.start()
+        first = v["current"]["prompt"]
+        asked = len(self.log)
+        self.clock.tick(_K["seconds"] * 4)  # the page was closed all that time
+        v = dive.start(self.paths, "", self.clock(), self.calls, unseen=True)
+        self.assertEqual((v["current"]["n"], v["current"]["prompt"], v["current"]["left_s"]), (1, first, _K["seconds"]))
+        self.assertEqual((v["answered"], v["results"], len(self.log)), (0, [], asked))  # not scored, not rewritten
+        self.assertEqual(self.day()["prompts"][0]["again"], 1)
+        self.clock.tick(3)  # and one still inside its time starts again too: the page was not showing it
+        v = dive.next_prompt(self.paths, self.clock(), self.calls, unseen=True)
+        self.assertEqual((v["current"]["n"], v["current"]["left_s"]), (1, _K["seconds"]))
+        v = self.answer(v)
+        self.assertEqual(v["results"][0]["state"], dive.MARKED)
+
+    def test_the_page_can_put_back_a_prompt_that_ran_out_unseen(self):
+        v = self.start()
+        self.clock.tick(_K["seconds"] + 1)
+        with self.assertRaises(dive.DiveError):
+            dive.offer_again(self.paths, 2, self.clock())  # not the open prompt
+        back = dive.offer_again(self.paths, 1, self.clock())
+        self.assertEqual(back["said"], _K["say"]["again"].format(n=1, **don.ctx()))
+        self.assertEqual((back["current"], back["answered"], back["left"], back["status"]),
+                         (None, 0, _K["count"], "running"))
+        self.assertEqual(dive.load(self.paths)["review"], {})  # no miss was recorded
+        with self.assertRaises(dive.DiveError):
+            dive.offer_again(self.paths, 1, self.clock())  # nothing is open now
+        again = self.next()
+        self.assertEqual((again["current"]["n"], again["current"]["prompt"], again["current"]["left_s"]),
+                         (1, v["current"]["prompt"], _K["seconds"]))
+
+    def test_a_plain_line_kept_from_before_is_written_properly_when_asked_again(self):
+        with unittest.mock.patch.dict(_K["prompt"], fallback_on_failure=True):
+            self.calls = {"local": lambda system, user: "I would rather not."}
+            v = self.start()
+        self.assertEqual(self.day()["prompts"][0]["by"], dive.FALLBACK)
+        self.calls = {"local": fake_model(self.log)}
+        v = dive.next_prompt(self.paths, self.clock(), self.calls, unseen=True)
+        self.assertIn("Name one property of", v["current"]["prompt"])
+        self.assertEqual(self.day()["prompts"][0]["by"], _K["prompt"]["engine"])
 
 
 class FeedbackTests(DiveFixture):

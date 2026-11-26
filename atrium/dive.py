@@ -21,6 +21,15 @@ its answer, a sea creature per tier, a last screen with the day. It has no rules
 reads today's dive from page_data() (tutor/dive.py status) and presses through the same act()
 above, with the same token, so the card and the page are one dive. Its colours, timings,
 creatures and words are the block's "page", handed to dive.js inside the HTML (page_html).
+
+Never by itself, never unseen (Chuen, 26 Nov 2026: a dive was started with Ollama closed and two
+prompts ran out before he saw them, one when the page was only opened for a look). Opening the
+card or the page reads; only a press starts or moves a dive, and an open prompt is put on screen
+only by a press. The block's "away": again = a press from a page that was not showing the open
+prompt gets it with its whole countdown again (tutor/dive.py unseen), and a countdown that ran
+out while the tab was hidden or the laptop asleep (no tick with the page visible for gap_ms) is
+sent as "again", not as an answer out of time: the prompt goes back unscored. With the local
+model unreachable tutor/dive.py refuses to draw or show anything and its line is said here.
 """
 from __future__ import annotations
 
@@ -33,7 +42,7 @@ from pathlib import Path
 
 from . import board, conf, context, run_claude
 
-ACTIONS = ("start", "next", "answer", "mark")
+ACTIONS = ("start", "next", "answer", "mark", "again")
 _LOCK = threading.Lock()  # one press at a time: a mark is a model call, and the day is one file
 
 
@@ -52,6 +61,7 @@ def page_cfg() -> dict | None:
         return None
     return {"http_path": c["http_path"], "token": run_claude.TOKEN, "said_s": c["said_s"],
             "tick_ms": c["tick_ms"], "answer_chars": c["answer_chars"], "low_s": c["low_s"], "submit_key": c["submit_key"],
+            "away": dict(c["away"]),
             "words": dict(c["page_words"])}
 
 
@@ -72,6 +82,7 @@ def page_boot() -> dict:
     out = {k: pg[k] for k in pg["send"]}
     out.update(http_path=c["http_path"], data_path=pg["data_path"], token=run_claude.TOKEN,
                submit_key=c["submit_key"], answer_chars=c["answer_chars"], result_class=dict(c["result_class"]),
+               away=dict(c["away"]),
                tiers=[{"key": t["key"], "name": t["name"], "points": int(t["points"]),
                        "metres": tdive.metres(t["points"])} for t in tdive.tiers()])
     return out
@@ -151,8 +162,8 @@ def card(x: dict) -> str:
 
 
 def act(body: dict, now: dt.datetime | None = None, calls: dict | None = None) -> dict:
-    """The POST's work: {"action": start | next | answer | mark, "token", and for answer "n",
-    "answer", "expired"}. Returns {"ok", "said", "dive"}: dive = today's dive as tutor/dive.py
+    """The POST's work: {"action": start | next | answer | mark | again, "token", and for answer
+    "n", "answer", "expired"; for again "n": that prompt ran out with the page hidden}. Returns {"ok", "said", "dive"}: dive = today's dive as tutor/dive.py
     views it (the open prompt with the seconds it has left, each marked answer). `now`, `calls`
     (tests): the time, and the model."""
     c = cfg()
@@ -169,14 +180,17 @@ def act(body: dict, now: dt.datetime | None = None, calls: dict | None = None) -
         return {"ok": False, "said": w["busy"], "dive": None}
     try:
         p = paths()
+        unseen = bool(c["away"]["again"])  # a start or next press comes from a page with no prompt on screen
         try:
             if action == "start":
-                v = tdive.start(p, str(c.get("module") or ""), now, calls)
+                v = tdive.start(p, str(c.get("module") or ""), now, calls, unseen=unseen)
             elif action == "next":
-                v = tdive.next_prompt(p, now, calls)
+                v = tdive.next_prompt(p, now, calls, unseen=unseen)
             elif action == "answer":
                 v = tdive.answer(p, body.get("n"), str(body.get("answer") or ""), now, calls,
                                  expired=body.get("expired") is True)
+            elif action == "again":
+                v = tdive.offer_again(p, body.get("n"), now)
             else:
                 v = tdive.mark_again(p, now, calls)
         except tdive.DiveError as exc:  # said on the card; the day as it stands

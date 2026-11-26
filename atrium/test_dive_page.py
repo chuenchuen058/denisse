@@ -24,7 +24,7 @@ from unittest import mock
 from atrium import dive, run_claude
 from atrium.test_board import SHIPPED, read, strings
 from atrium.test_compact import BrowserBase, Fixture, tearDownModule as _close_browser
-from atrium.test_dive import DEFAULTS, Setup, TK
+from atrium.test_dive import DEFAULTS, HIDE, Setup, TK
 from atrium.test_look import AA, contrast
 from tutor import cards as tcards
 from tutor import dive as tdive
@@ -130,6 +130,7 @@ class RouteBase(Setup, Fixture):
 
 class RouteTest(RouteBase):
     def test_off_there_is_no_page(self):
+        self.off()
         self.assertIsNone(dive.page())
         srv = self.serve()
         for path in (PG["path"], PG["data_path"]):
@@ -160,6 +161,7 @@ class RouteTest(RouteBase):
         self.assertEqual([t["key"] for t in k["tiers"]], [t["key"] for t in TIERS])
         self.assertEqual(k["tiers"][-1]["metres"], TIERS[-1]["points"] * TK["metres_per_point"])
         self.assertEqual((k["submit_key"], k["answer_chars"]), (DEFAULTS["submit_key"], DEFAULTS["answer_chars"]))
+        self.assertEqual(k["away"], DEFAULTS["away"])
         self.assertNotIn("file", k)
         for name in ("css", "js"):  # its two files, from the page folder like the hub's own
             self.assertEqual(self.get(srv, "/" + pathlib.Path(PG["file"]).with_suffix("." + name).name)[0], 200)
@@ -385,10 +387,89 @@ class DiveTest(PageBase):
         page.click("button[data-act=start]")
         page.wait_for_selector("input.ans[data-n='2']")
         page.keyboard.type("half typed")
-        page.reload()  # the open prompt is still the open prompt: its countdown went on
-        page.wait_for_selector("input.ans[data-n='2']")
-        self.assertEqual(self.look(page)["value"], "")
         self.assertEqual(out["dive"]["current"]["n"], 1)
+
+    def test_opening_the_page_never_shows_times_or_scores_an_open_prompt(self):
+        """Chuen, 26 Nov 2026: a prompt ran out when the page was only opened for a look."""
+        first = self.press("start")["dive"]["current"]
+        self.at += dt.timedelta(seconds=TK["seconds"] * 4)  # prompt 1 is open and its time is long gone
+        before = tdive.load(self.paths)
+        asked = len(self.model_log)
+        page = self.go()
+        page.wait_for_timeout(1200)  # longer than a tick: nothing is sent by itself
+        s = self.look(page)
+        f = {"n": 1, "count": TK["count"], "depth": 0}
+        self.assertEqual((s["screen"], s["acts"], s["ring"], s["q"]), ("intro", ["start"], None, None))
+        self.assertEqual((s["lead"], s["said"]), (PW["intro"]["running"].format(**f), ""))
+        self.assertEqual(page.inner_text("button[data-act=start]"), PW["resume"])
+        self.assertEqual(tdive.load(self.paths), before)  # not settled, not put back, not timed
+        self.assertEqual(len(self.model_log), asked)
+        page.keyboard.press("Enter")  # his press: the same prompt, on screen, with all its seconds
+        page.wait_for_selector("input.ans[data-n='1']")
+        s = self.look(page)
+        self.assertEqual((s["q"], s["ring"]["n"]), (first["prompt"], str(TK["seconds"])))
+        self.assertEqual(tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][0]["result"], None)
+        page.reload()  # and a reload is an opening too
+        page.wait_for_selector("[data-screen=intro]")
+        self.assertEqual(self.look(page)["acts"], ["start"])
+
+    def test_without_the_model_the_page_says_what_to_open_and_does_nothing_else(self):
+        said = TK["say"]["no_model"].format(tutor="Don")
+        self.model_up = False
+        page = self.go()
+        page.keyboard.press("Enter")
+        page.wait_for_function("t => document.getElementById('said').textContent === t", arg=said)
+        s = self.fits(page, "no model")
+        self.assertEqual((s["screen"], s["acts"], s["focus"], s["lead"]),
+                         ("intro", ["start"], "start", PW["intro"]["none"].format(
+                             count=TK["count"], seconds=TK["seconds"],
+                             max=metres(TK["count"] * TIERS[-1]["points"] * TK["metres_per_point"]))))
+        self.assertEqual(tdive.load(self.paths)["days"], {})  # no set drawn: today's dive is not used up
+        self.assertEqual(self.model_log, [])
+        self.model_up = True  # he opened the app: the same button now dives
+        page.keyboard.press("Enter")
+        page.wait_for_selector("input.ans[data-n='1']")
+        self.assertIn("Name one property of", self.look(page)["q"])
+        self.model_up = False  # and it goes away again with prompt 1 on screen, answered in time
+        page.keyboard.type("it adds simply, tier 1")
+        page.keyboard.press(DEFAULTS["submit_key"])
+        page.wait_for_selector(".mk-tier[data-state=marked]")
+        page.keyboard.press("Enter")  # Next prompt: refused, the mark stays, no prompt 2 is shown or timed
+        page.wait_for_function("t => document.getElementById('said').textContent === t", arg=said)
+        self.assertEqual(self.look(page)["screen"], "mark")
+        self.assertIsNone(tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][1]["shown_at"])
+
+    def test_a_countdown_that_runs_out_in_a_hidden_tab_is_asked_again(self):
+        said = TK["say"]["again"].format(n=1, tutor="Don")
+        page = self.go()
+        with mock.patch.dict(TK, seconds=1, grace_s=0):
+            page.keyboard.press("Enter")
+            page.wait_for_selector("input.ans[data-n='1']")
+            first = self.look(page)["q"]
+            page.evaluate(HIDE, True)  # he switched tabs
+            page.wait_for_function("t => document.getElementById('said').textContent === t", arg=said, timeout=10000)
+            s = self.look(page)
+            self.assertEqual((s["screen"], s["acts"], s["ring"]), ("intro", ["start"], None))
+            p = tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][0]
+            self.assertEqual((p["result"], p["shown_at"], p["again"]), (None, None, 1))
+            self.assertEqual(self.marking(), 0)
+        page.evaluate(HIDE, False)
+        page.click("button[data-act=start]")
+        page.wait_for_selector("input.ans[data-n='1']")
+        s = self.look(page)
+        self.assertEqual((s["q"], s["ring"]["n"]), (first, str(TK["seconds"])))
+
+    def test_a_page_that_stopped_ticking_does_not_score_the_prompt_it_slept_through(self):
+        """The laptop slept with the prompt on screen: no tick in view for longer than away.gap_ms."""
+        self.on(away={"gap_ms": 300})
+        page = self.go()
+        with mock.patch.dict(TK, seconds=2, grace_s=0):
+            page.keyboard.press("Enter")
+            page.wait_for_selector("input.ans[data-n='1']")
+            page.evaluate("() => { const t = Date.now() + 2500; while (Date.now() < t); }")  # frozen past the end
+            page.wait_for_selector("[data-screen=intro]", timeout=10000)
+        day = tdive.load(self.paths)["days"][self.now.date().isoformat()]
+        self.assertEqual((day["prompts"][0]["result"], day["prompts"][0]["again"]), (None, 1))
 
     def test_a_press_that_does_not_get_through_is_said(self):
         page = self.go()

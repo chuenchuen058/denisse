@@ -11,6 +11,7 @@ that shows real understanding scores most. Points become metres of depth.
                                    first prompt; a later call the same day carries on
     next_prompt(paths)             the prompt now open, or the next one (its countdown starts here)
     answer(paths, n, text)         mark prompt n's answer now; out of time scores nothing
+    offer_again(paths, n)          the open prompt n back among those not shown: nobody saw it run out
     mark_again(paths)              answers the model could not mark, tried again
     status(paths)                  where today's dive stands; reads only, no model
     run_cli(paths, ...)            python -m tutor dive [--module M] [--status]
@@ -33,6 +34,15 @@ the Don data folder. A missed topic goes into that queue (it comes round
 again on a spaced schedule) and into the learner model as a measured belief.
 Every number, word, tier and prompt is tutor.json "dive"; nothing here
 names a module, a model or the tutor.
+
+Never without the model (Chuen, 26 Nov 2026: a dive was started with Ollama closed, the prompts
+came out as the config's plain line and two ran out before he saw them). Before a set is drawn
+or a prompt shown, model_down() asks whether the local model answers (model_check); when it does
+not, the caller gets say.no_model as a DiveError and nothing is drawn, shown, timed or settled.
+A model that answers but writes no usable prompt is said too (say.no_prompt): the plain line is
+only for a topic no note covers, which is never scored. And a caller that was not showing the
+open prompt (unseen: the hub's page was just opened, hidden or closed) gets it again with its
+whole countdown; offer_again() is the page saying a prompt ran out while nobody could see it.
 """
 from __future__ import annotations
 
@@ -58,6 +68,38 @@ FALLBACK = "fallback"  # a prompt's "by" when the config's line was used, not a 
 
 class DiveError(ValueError):
     """Something he can be told in one line: no such module, nothing to dive on, no such prompt."""
+
+
+def reachable() -> bool:
+    """Whether the local model's server answers at all (model_check: its path and timeout)."""
+    import urllib.request
+
+    import local_llm
+    k = _K["model_check"]
+    try:
+        with urllib.request.urlopen(local_llm.base_url() + k["path"], timeout=float(k["timeout_s"])) as r:
+            return 200 <= int(r.status) < 300
+    except (OSError, ValueError):
+        return False
+
+
+def model_down(calls: dict | None = None) -> str | None:
+    """The line to say when the model that writes and marks the prompts cannot be reached; None
+    when it can, when the check is off, or when no engine of the dive is one the check covers
+    (model_check.engines; an engine the caller supplies itself, `calls`, needs no server)."""
+    k = _K["model_check"]
+    if not k["on"]:
+        return None
+    used = {_K["prompt"]["engine"], _K["mark"]["engine"]} & set(k["engines"])
+    if not any(e not in (calls or {}) for e in used) or reachable():
+        return None
+    return _SAY["no_model"].format(**don.ctx())
+
+
+def _need_model(calls: dict | None) -> None:
+    down = model_down(calls)
+    if down:
+        raise DiveError(down)
 
 
 def _clip(text, limit: int) -> str:
@@ -279,7 +321,9 @@ def _ground(paths: Paths, module: Module, p: dict) -> dict:
 
 def write_prompt(paths: Paths, day: dict, p: dict, calls: dict | None = None) -> tuple:
     """(text, by): the open prompt for one drawn topic, written by prompt.engine from the notes;
-    the config's fallback line when there is no engine, no note, or no usable reply."""
+    the config's fallback line when there is no engine or no note (marking refuses those, so
+    they are never scored). A model that fails or gives no usable prompt: DiveError
+    (say.no_prompt), unless prompt.fallback_on_failure allows the plain line there too."""
     module = _module(paths, p["module"])
     c = dict(don.ctx(), module=p["module_title"], code=p["code"], topic=p["topic"])
     fallback = (_K["prompt"]["fallback"].format(**c), FALLBACK)
@@ -295,11 +339,15 @@ def write_prompt(paths: Paths, day: dict, p: dict, calls: dict | None = None) ->
         avoid = _K["prompt"]["avoid"].format(asked=_K["prompt"]["avoid_sep"].join(asked)) if asked else ""
         system = _K["prompt"]["system"].format(**c)
         user = _K["prompt"]["user"].format(avoid=avoid, schema=_K["prompt"]["schema"], text=found["text"], **c)
-        data = _ask(_K["prompt"], calls, system, user)
-    except Exception:  # noqa: BLE001 -- a dive never waits on a model that is down: the plain line
+        text = _clip(_ask(_K["prompt"], calls, system, user).get("prompt"), _K["prompt"]["chars"])
+        why = "" if text else _SAY["no_prompt_empty"]
+    except Exception as exc:  # noqa: BLE001 -- said, never a made-up line in a scored dive
+        text, why = "", _clip(exc, _K["mark"]["explanation_chars"]) or type(exc).__name__
+    if text:
+        return text, engine
+    if _K["prompt"]["fallback_on_failure"]:
         return fallback
-    text = _clip(data.get("prompt"), _K["prompt"]["chars"])
-    return (text, engine) if text else fallback
+    raise DiveError(_SAY["no_prompt"].format(n=p["n"], topic=p["topic"], why=why, **don.ctx()))
 
 
 def _refused(key: str, p: dict) -> dict:
@@ -505,14 +553,15 @@ def status(paths: Paths, now: dt.datetime | None = None) -> dict:
 
 
 def start(paths: Paths, module_text: str = "", now: dt.datetime | None = None, calls: dict | None = None,
-          core=None, say=None) -> dict:
+          core=None, say=None, unseen: bool = False) -> dict:
     """Today's dive: drawn on the day's first call (for one module when named), the same set
-    for the rest of the day; then next_prompt()."""
+    for the rest of the day; then next_prompt(). Nothing is drawn while the model is down."""
     stamp = _now(now)
     today = stamp.date()
     rules.load(paths)
     data = load(paths)
     if today.isoformat() not in data["days"]:
+        _need_model(calls)
         module = None
         if (module_text or "").strip():
             known = conf.modules(paths)
@@ -526,14 +575,25 @@ def start(paths: Paths, module_text: str = "", now: dt.datetime | None = None, c
             raise DiveError(_SAY["no_topics"].format(module=where, **don.ctx()))
         data["days"][today.isoformat()] = day
         save(paths, data, today)
-    return next_prompt(paths, now, calls, core, say)
+    return next_prompt(paths, now, calls, core, say, unseen)
+
+
+def _put_back(p: dict) -> None:
+    """An open prompt back among those not shown yet: its wording is kept, its countdown is not."""
+    p["shown_at"] = None
+    p["again"] = int(p.get("again", 0)) + 1
 
 
 def next_prompt(paths: Paths, now: dt.datetime | None = None, calls: dict | None = None, core=None,
-                say=None) -> dict:
+                say=None, unseen: bool = False) -> dict:
     """The open prompt with the time it has left; one whose time ran out unanswered is settled
     at nothing first; else the next prompt, written now, its countdown starting as it is
-    returned. Nothing left to show: the day as it stands."""
+    returned. Nothing left to show: the day as it stands.
+
+    unseen: the caller was not showing the open prompt (a page just opened, or one that was
+    hidden or closed), so nobody saw its countdown: it is shown again with all its seconds and
+    never settled as out of time here. With the model down nothing is shown, put back or
+    settled: DiveError (say.no_model)."""
     say = say or (lambda line: None)
     stamp = _now(now)
     today = stamp.date()
@@ -546,9 +606,13 @@ def next_prompt(paths: Paths, now: dt.datetime | None = None, calls: dict | None
         v = view(data, stamp)
         return dict(v, said=_locked(v))
     cur = _open(day)
-    if cur is not None:
-        if _elapsed(cur, stamp) <= _K["seconds"] + _K["grace_s"]:
-            return view(data, stamp)
+    if cur is not None and not unseen and _elapsed(cur, stamp) <= _K["seconds"] + _K["grace_s"]:
+        return view(data, stamp)
+    if cur is not None or any(not p["shown_at"] for p in day["prompts"]):
+        _need_model(calls)
+    if cur is not None and unseen:
+        _put_back(cur)
+    elif cur is not None:
         cur["answered_at"] = stamp.isoformat()
         _settle(paths, data, day, cur, {"state": EXPIRED, "tier": "", "points": 0, "sources": [],
                                         "explanation": _SAY["expired"].format(seconds=_K["seconds"])}, stamp, core)
@@ -559,6 +623,8 @@ def next_prompt(paths: Paths, now: dt.datetime | None = None, calls: dict | None
     nxt = next((p for p in day["prompts"] if not p["shown_at"]), None)
     if nxt is None:
         return view(data, stamp)
+    if nxt["by"] == FALLBACK:  # a plain line kept from before (put back, unseen) is written properly now
+        nxt["prompt"] = ""
     if not nxt["prompt"]:
         nxt["prompt"], nxt["by"] = write_prompt(paths, day, nxt, calls)
     stamp = _now(now)  # after the wording was written: the countdown is his, not the model's
@@ -599,6 +665,22 @@ def answer(paths: Paths, n, text: str, now: dt.datetime | None = None, calls: di
     if day["status"] == "done":
         _commit(paths, day, core, say)
     return view(data, _now(now), last=cur["n"])
+
+
+def offer_again(paths: Paths, n, now: dt.datetime | None = None) -> dict:
+    """The open prompt n back among those not shown yet, unscored: the page says its countdown
+    ran out while nobody could see it (the tab was hidden, the laptop asleep). It is shown
+    again, with all its seconds, at the next start() or next_prompt()."""
+    stamp = _now(now)
+    today = stamp.date()
+    data = load(paths)
+    day = data["days"].get(today.isoformat())
+    cur = _open(day) if day else None
+    if cur is None or str(cur["n"]) != str(n).strip():
+        raise DiveError(_SAY["bad_prompt"].format(n=n))
+    _put_back(cur)
+    save(paths, data, today)
+    return view(data, stamp, said=_SAY["again"].format(n=cur["n"], **don.ctx()))
 
 
 def mark_again(paths: Paths, now: dt.datetime | None = None, calls: dict | None = None, core=None,
@@ -660,32 +742,36 @@ def run_cli(paths: Paths, module_text: str = "", status_only: bool = False, call
     except DiveError as exc:
         say(str(exc))
         return 1
-    if v["unmarked"]:
-        v = mark_again(paths, now(), calls, core, say)
-        _say_result(v, v["last"], say)
-        v = next_prompt(paths, now(), calls, core, say)
     asked = False
-    while True:
-        if v.get("last"):  # a prompt left open earlier ran out of time
+    try:
+        if v["unmarked"]:
+            v = mark_again(paths, now(), calls, core, say)
             _say_result(v, v["last"], say)
             v = next_prompt(paths, now(), calls, core, say)
-            continue
-        cur = v["current"]
-        if cur is None:
-            break
-        if not asked:
-            say(_SAY["cli_intro"].format(date=v["date"], count=v["count"], seconds=v["seconds"], max=v["max_m"],
-                                         **don.ctx()))
-            asked = True
-        say(_SAY["cli_prompt"].format(n=cur["n"], count=cur["of"], module=cur["module"], topic=cur["topic"],
-                                      prompt=cur["prompt"]))
-        try:
-            text = ask(_SAY["cli_ask"].format(seconds=int(cur["left_s"])))
-        except (EOFError, KeyboardInterrupt):
-            return 1  # he left: the open prompt runs out by itself
-        v = answer(paths, cur["n"], text, now(), calls, core, say=say)
-        _say_result(v, cur["n"], say)
-        v = next_prompt(paths, now(), calls, core, say)
+        while True:
+            if v.get("last"):  # a prompt left open earlier ran out of time
+                _say_result(v, v["last"], say)
+                v = next_prompt(paths, now(), calls, core, say)
+                continue
+            cur = v["current"]
+            if cur is None:
+                break
+            if not asked:
+                say(_SAY["cli_intro"].format(date=v["date"], count=v["count"], seconds=v["seconds"], max=v["max_m"],
+                                             **don.ctx()))
+                asked = True
+            say(_SAY["cli_prompt"].format(n=cur["n"], count=cur["of"], module=cur["module"], topic=cur["topic"],
+                                          prompt=cur["prompt"]))
+            try:
+                text = ask(_SAY["cli_ask"].format(seconds=int(cur["left_s"])))
+            except (EOFError, KeyboardInterrupt):
+                return 1  # he left: the open prompt runs out by itself
+            v = answer(paths, cur["n"], text, now(), calls, core, say=say)
+            _say_result(v, cur["n"], say)
+            v = next_prompt(paths, now(), calls, core, say)
+    except DiveError as exc:  # the model went away part way: said, and the day stays as it stands
+        say(str(exc))
+        return 1
     if v["unmarked"]:
         say(_SAY["cli_unmarked"].format(n=v["unmarked"]))
         return 1

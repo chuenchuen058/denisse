@@ -5,6 +5,9 @@
 // sea, which darkens as the depth gauge sinks, the bubbles, and a creature for the tier an
 // answer earned. Every word, colour, timing and creature is K: the settings the server wrote
 // into the page (atrium/config_defaults.json "live" -> "dive" -> "page").
+// Opening the page never starts or moves a dive (Chuen, 26 Nov 2026): a prompt left open is held
+// off the screen until he presses, and a countdown that ran out while nobody could see the page
+// (K.away) is sent as "again", so the prompt is asked again, not scored as out of time.
 "use strict";
 (() => {
   const $ = id => document.getElementById(id);
@@ -24,7 +27,10 @@
   let said = "";      // what the server, or a failure, last said
   let typed = "";     // the answer box, kept across redraws
   let end = 0;        // when the open prompt's countdown reaches nothing (this clock)
+  let held = true;    // an open prompt is not on screen until a press of his is answered
+  let seen = 0;       // when the countdown last ticked with the page in view (this clock)
   let clock = 0, auto = 0, drawn = "", swum = "", shown = 0, tween = 0;
+  const open = () => (dv && !held ? dv.current : null);  // the prompt on screen, its countdown running
 
   for (const [k, v] of Object.entries(Object.assign({}, K.vars, theme.vars))) put(root, k, v);
   root.lang = K.lang;
@@ -210,8 +216,11 @@
 
   // -- the countdown ----------------------------------------------------------------------
   function tick() {
-    const cur = dv && dv.current, el = stage.querySelector(".ring");
+    const cur = open(), el = stage.querySelector(".ring");
     if (!cur) { clearInterval(clock); clock = 0; return; }
+    // nobody could see the page: the tab is hidden, or it has not ticked in view for a while (asleep, frozen)
+    const now = Date.now(), away = K.away.again && (document.hidden || now - seen > K.away.gap_ms);
+    if (!document.hidden) seen = now;
     if (busy) return;  // a press is out: the countdown stands
     const left = Math.max(0, (end - Date.now()) / 1000), s = String(Math.ceil(left));
     if (el) {
@@ -223,7 +232,12 @@
       }
     }
     // sent once for a prompt: if that press fails, Answer is his to press (the server's clock rules)
-    if (left <= 0 && auto !== cur.n) { auto = cur.n; send("answer", {n: cur.n, answer: typed, expired: true}, "expired"); }
+    // run out unseen: the prompt goes back, unscored, and is asked again at his next press
+    if (left <= 0 && auto !== cur.n) {
+      auto = cur.n;
+      if (away) send("again", {n: cur.n}, "again");
+      else send("answer", {n: cur.n, answer: typed, expired: true}, "expired");
+    }
   }
 
   // -- drawing and pressing ---------------------------------------------------------------
@@ -232,7 +246,7 @@
     line.textContent = busy || said;
     line.classList.toggle("busy", !!busy);
     if (dv) {
-      const cur = dv.current, res = !cur && dv.last ? dv.results.find(r => r.n === dv.last) : null;
+      const cur = open(), res = !cur && dv.last ? dv.results.find(r => r.n === dv.last) : null;
       const done = dv.status === "done";
       const key = cur ? `q${cur.n}` : res ? `r${res.n}:${res.state}:${dv.left}:${dv.unmarked}` : done ? "done" : `i:${dv.status}:${dv.unmarked}:${dv.left}`;
       if (key !== drawn) {
@@ -257,6 +271,7 @@
     dv = v;
     if (!same) typed = "";  // another prompt (or none): the box starts empty
     end = v.current ? Date.now() + v.current.left_s * 1000 : 0;
+    seen = Date.now();
   }
   const answered = r => (r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }));
   function send(action, more, why) {
@@ -267,7 +282,14 @@
     fetch(K.http_path, {method: "POST", headers: {"Content-Type": "application/json"},
                         body: JSON.stringify(Object.assign({token: K.token, action}, more))})
       .then(answered)
-      .then(j => { said = j.said || ""; if (j.dive) take(j.dive); })
+      // a press that was refused (no model, not that prompt) puts no prompt on screen by itself
+      // (and leaves the mark he was reading where it is)
+      .then(j => {
+        const last = dv && dv.last;
+        said = j.said || "";
+        if (j.dive) take(j.dive);
+        if (j.ok) { held = false; auto = 0; } else if (j.dive && !j.dive.last) dv.last = last;
+      })
       .catch(err => { said = fill(W.failed, {why: err.message}); })
       .finally(() => { busy = null; draw(); });
   }
@@ -277,7 +299,7 @@
     draw();
     fetch(K.data_path)
       .then(answered)
-      .then(j => { take(j.dive); paint(0); })
+      .then(j => { held = true; take(j.dive); paint(0); })
       .catch(err => {
         said = fill(W.load_failed, {why: err.message});
         const sc = screen("retry");
@@ -287,7 +309,7 @@
       .finally(() => { busy = null; draw(); });
   }
   function answer() {
-    const cur = dv && dv.current;
+    const cur = open();
     if (!cur || busy) return;
     if (!typed.trim()) { said = W.empty; return draw(); }  // an empty Enter does not use the prompt up
     send("answer", {n: cur.n, answer: typed});
