@@ -182,13 +182,9 @@ def request(body: dict, server) -> dict:
     argv = command(c)
     if not argv:
         return {"ok": False, "said": w["no_command"]}
-    with getattr(server, "counting", None) or _LOCK:
-        if getattr(server, "relaunch", None) or getattr(server, "draining", False):
-            return {"ok": False, "said": w["already"]}
-        if getattr(server, "inflight", 1) - 1 > 0 or busy():
-            return {"ok": False, "said": w["busy"]}
-        server.relaunch = {"argv": argv, "cwd": CWD}
-        server.draining = True
+    why = admit(server, argv, own=1)
+    if why:
+        return {"ok": False, "said": w[why]}
 
     def stop():
         time.sleep(float(r["delay_s"]))
@@ -196,6 +192,22 @@ def request(body: dict, server) -> dict:
 
     threading.Thread(target=stop, name="atrium-hub-restart", daemon=True).start()
     return {"ok": True, "said": w["restarting"]}
+
+
+def admit(server, argv: list[str], own: int = 0) -> str | None:
+    """Let one restart in, or say why not ("already" / "busy", keys of the words). One step under
+    the server's write lock: no other write in flight (own: the asker's own POSTs among them), no
+    loop control pending; then the command line is recorded and draining set, so no write slips
+    in after the check. The caller then stops the server. Restart hub and the hub's own relaunch
+    for new code (atrium/upkeep.py) both come through here."""
+    with getattr(server, "counting", None) or _LOCK:
+        if getattr(server, "relaunch", None) or getattr(server, "draining", False):
+            return "already"
+        if getattr(server, "inflight", own) - own > 0 or busy():
+            return "busy"
+        server.relaunch = {"argv": argv, "cwd": CWD}
+        server.draining = True
+    return None
 
 
 def relaunch(server, popen=subprocess.Popen) -> bool:

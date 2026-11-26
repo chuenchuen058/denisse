@@ -199,6 +199,13 @@ The live Atrium page:
 .venv\Scripts\python.exe -m atrium live --open
 ```
 
+While it runs, the hub refreshes its snapshot tables by itself. It also restarts
+itself when its own code changes on disk: the new code is checked first, it waits
+until no button is being handled, and it does at most a few restarts per half hour.
+Coding loops are never touched. The page's "last updated" line shows the last
+refresh and the last restart. Intervals and limits are in `atrium/config.json`
+under `live` → `upkeep`.
+
 The local assistant needs [Ollama](https://ollama.com):
 
 ```powershell

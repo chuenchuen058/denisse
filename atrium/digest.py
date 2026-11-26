@@ -375,9 +375,9 @@ def _cut(s: str, n: int) -> str:
     return s if len(s) <= n else s[:n - len(ell)] + ell
 
 
-def _roadmap_parts(p: dict, start, end, c: dict, w: dict) -> tuple[dict, bool]:
-    """{section: lines} for completed / added / dropped / blockers / next, and whether the
-    roadmap changed in the week."""
+def _roadmap_parts(p: dict, start, end, c: dict, w: dict) -> tuple[dict, bool, str]:
+    """{section: lines} for completed / added / dropped / blockers / next, whether the
+    roadmap changed in the week, and why its history is not known ("" = it is)."""
     from . import board
     hist = _history(p, start, end, c)
     n, ref = c["title_chars"], re.compile(c["commit_ref"])
@@ -419,7 +419,7 @@ def _roadmap_parts(p: dict, start, end, c: dict, w: dict) -> tuple[dict, bool]:
     lines["blockers"] = [item(it, []) for it in end_items if it["status"] == c["blocked_status"]]
     nxt = next((it for it in end_items if it["status"] == c["todo_status"]), None)
     lines["next"] = [item(nxt, [])] if nxt else [w["next_none"] if end_items else w["no_items"]]
-    return lines, changed
+    return lines, changed, hist["why"]
 
 
 def _commit_lines(p: dict, start, end, c: dict, w: dict) -> list[str] | None:
@@ -517,18 +517,22 @@ def _link(name: str, path: Path, w: dict) -> str:
         return w["code"].format(name=name)
 
 
-def project_week(p: dict, start: dt.datetime, repo: Path, vault: Path) -> tuple[str, bool]:
-    """(markdown body, active) of one project's week [start, start + 7 days). p: a
-    live.board.roadmaps project, with digest.weekly.projects[its key] laid over it."""
+def project_week(p: dict, start: dt.datetime, repo: Path, vault: Path) -> tuple[str, bool, bool]:
+    """(markdown body, active, unavailable) of one project's week [start, start + 7 days). p: a
+    live.board.roadmaps project, with digest.weekly.projects[its key] laid over it. unavailable:
+    a source that may come back (git failing on the roadmap history, retry_history, or on the
+    commits) was not read, so a week that looks idle is not known to be idle."""
     from . import board
     c = _wc()
     w = c["words"]
     end = start + dt.timedelta(days=7)
     p = {**p, **(c["projects"].get(p.get("key")) or {})}
-    parts, changed = _roadmap_parts(p, start, end, c, w)
+    parts, changed, why = _roadmap_parts(p, start, end, c, w)
+    unavailable = why in c["retry_history"]
     commits = _commit_lines(p, start, end, c, w)
     if commits is None:
         parts["unknown"].append(w["commits_failed"])
+        unavailable = True
     parts["commits"] = commits or []
     parts["loop"], ran = _loop_lines(p, start, end, c, w)
     parts["orchestra"] = _orchestra_lines(p, start, end, c, repo, vault)
@@ -556,7 +560,7 @@ def project_week(p: dict, start: dt.datetime, repo: Path, vault: Path) -> tuple[
         if len(lines) > len(shown):
             shown.append(_c()["more"].format(n=len(lines) - len(shown)))
         blocks.append(w["section_heading"].format(title=w["titles"][name]) + "\n\n" + "\n".join(shown))
-    return "\n\n".join(blocks), active
+    return "\n\n".join(blocks), active, unavailable
 
 
 def _wstate_path(vault: Path) -> Path:
@@ -565,7 +569,8 @@ def _wstate_path(vault: Path) -> Path:
 
 def _wstate(vault: Path) -> dict:
     """{"done": {project key: {week id: "written" | "idle"}}}; an unreadable file reads as empty
-    (the marker in the day's note still keeps a written entry from being written twice that day)."""
+    (the marker in the chat notes since the week began still keeps a written entry from being
+    written twice, on any day)."""
     try:
         data = json.loads(_wstate_path(vault).read_text(encoding="utf-8"))
         return data if isinstance(data.get("done"), dict) else {"done": {}}
@@ -590,7 +595,7 @@ def _lock(vault: Path) -> Path | None:
     lock_stale_s is a run that died holding it, and is taken over."""
     p = _wstate_path(vault).with_suffix(_wc()["lock_suffix"])
     p.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(2):
+    for _ in range(max(1, int(_wc()["lock_attempts"]))):
         try:
             fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
@@ -607,12 +612,28 @@ def _lock(vault: Path) -> Path | None:
     return None
 
 
-def _in_note(vault: Path, now: dt.datetime, marker: str) -> bool:
-    """The entry is already in today's chat note (a run that wrote it but lost its state)."""
-    try:
-        return marker in chatlog.note_path(vault, now.date().isoformat()).read_text(encoding="utf-8")
-    except OSError:
-        return False
+def _note_days(start: dt.datetime, now: dt.datetime, explicit: bool) -> list[str]:
+    """The dates whose chat note may hold the entry for the week starting at start, newest first:
+    every day from the week's first through today (a scheduled run writes it on any day while the
+    week is due, and a --week run may have written it before that). explicit (a --week run, which
+    reports the week written or not before): today's note only, so it is not written twice there."""
+    today = now.date()
+    first = today if explicit else min(start.date(), today)
+    return [(today - dt.timedelta(days=k)).isoformat() for k in range((today - first).days + 1)]
+
+
+def _in_note(vault: Path, days: list[str], marker: str, seen: dict) -> str | None:
+    """The date of the chat note that already holds the entry (a run that wrote it but lost its
+    state), or None. Only the chat notes of those days are read; seen caches their text per run."""
+    for d in days:
+        if d not in seen:
+            try:
+                seen[d] = chatlog.note_path(vault, d).read_text(encoding="utf-8")
+            except OSError:
+                seen[d] = ""
+        if marker in seen[d]:
+            return d
+    return None
 
 
 def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = None,
@@ -634,25 +655,30 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
         return w["busy"]
     msgs = [w["dry_header"]] if dry else []
     try:
-        state = _wstate(vault)
+        state, seen = _wstate(vault), {}
         for start in weeks:
             wid = _week_id(start)
+            days = _note_days(start, now, bool(week))
             for p in projects:
                 key = p.get("key") or p.get("name", "")
                 said = dict(project=p.get("name", key), week=start.strftime(c["week_format"]), week_id=wid)
                 if not week and wid in state["done"].get(key, {}):
                     continue
                 try:
-                    body, active = project_week(p, start, repo, vault)
+                    body, active, unavailable = project_week(p, start, repo, vault)
                 except Exception as exc:  # noqa: BLE001 -- one project's failure is its own line; the next hour tries again
                     msgs.append(w["failed"].format(why=f"{type(exc).__name__}: {exc}", **said))
                     continue
                 if dry:
                     msgs.append(w["heading_dry"].format(**said) + "\n\n" + body)
                     continue
-                if _in_note(vault, now, w["marker"].format(key=key, week=wid)):
-                    msgs.append(w["already"].format(**said))
+                found = _in_note(vault, days, w["marker"].format(key=key, week=wid), seen)
+                if found:
+                    msgs.append(w["already"].format(date=found, **said))
                     what = "written"
+                elif not active and unavailable:  # not known to be idle: nothing recorded, the next hour tries again
+                    msgs.append(w["unavailable"].format(**said))
+                    continue
                 elif not active and not c["write_idle"]:
                     msgs.append(w["idle_skip"].format(**said))
                     what = "idle"
@@ -664,6 +690,7 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
                         continue
                     msgs.append(w["saved"].format(note=out["note"], **said)
                                 + (w["not_committed"].format(error=out["error"]) if out["error"] else ""))
+                    seen.pop(now.date().isoformat(), None)  # that note changed: read it again if asked
                     what = "written"
                 state["done"].setdefault(key, {})[wid] = what
                 _save_wstate(vault, state, now)

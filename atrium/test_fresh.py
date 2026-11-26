@@ -126,7 +126,8 @@ class StreamTest(Base):
         at = lines.index("event: stamp\n")
         self.assertEqual(lines[at - 1], ": keepalive\n")
         beat = json.loads(lines[at + 1][len("data: "):])
-        self.assertEqual(sorted(beat), ["age_s", "boot", "built", "code", "day", "now_h", "page", "unwatched"])
+        self.assertEqual(sorted(beat), ["age_s", "boot", "built", "code", "day", "now_h", "page", "unwatched",
+                                        "upkeep", "upkeep_warn"])  # the hub's own refresh/restart (atrium/upkeep.py)
         self.assertEqual(beat["built"], self.now.strftime(FRESH["time_format"]))
         self.assertEqual(beat["day"], self.now.date().isoformat())
         first = json.loads(next(l for l in lines if l.startswith("data: "))[len("data: "):])
