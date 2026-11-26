@@ -636,6 +636,20 @@ class Handler(BaseHTTPRequestHandler):
             found, html_text = interact.task_detail(tid)
             return self._send(200 if found else 404, wire({"html": html_text}).encode("utf-8"),
                               "application/json; charset=utf-8")
+        from . import dive
+        dp = _safe(dive.page, None)  # the Dive page and today's dive for it (atrium/dive.py); None while off
+        if dp and path in (dp["path"], dp["data_path"]):
+            # both carry what a press needs (the token, the open prompt): for this laptop's own browser only
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+            if host not in _c()["loopback"]:
+                return self._send(403, b"forbidden", "text/plain; charset=utf-8")
+            try:
+                if path == dp["path"]:
+                    return self._send(200, dive.page_html().encode("utf-8"), TYPES[".html"])
+                return self._send(200, wire(dive.page_data()).encode("utf-8"), "application/json; charset=utf-8")
+            except Exception as exc:  # noqa: BLE001 -- the tutor not set up here: say why, not a dropped socket
+                why = _c()["board"]["words"]["cant_build"].format(why=type(exc).__name__)
+                return self._send(500, why.encode("utf-8"), "text/plain; charset=utf-8")
         page = HERE / _c()["page_dir"]
         name = "index.html" if path in ("/", "") else path.lstrip("/")
         f = (page / name).resolve()

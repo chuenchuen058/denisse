@@ -379,3 +379,5 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
 .dv-out.marked{color:var(--ok-text,var(--ok))}.dv-out.wrong,.dv-out.expired{color:var(--bad-text,var(--bad))}
 .dv-stage .lbtn{margin-top:var(--sp-3)}
 .dive .lg .x{white-space:normal}
+.dv-link{font-size:var(--fs-sm);color:var(--sub)}
+.dv-link:hover{color:var(--text)}

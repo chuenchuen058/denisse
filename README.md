@@ -74,7 +74,11 @@ Day-to-day operation: [docs/operator_guide.md](docs/operator_guide.md).
   new Claude Code window ([`atrium/run_claude.py`](atrium/run_claude.py)), and
   a Loop card shows each project's Claude Code loop with Start and Stop
   buttons ([`atrium/loop.py`](atrium/loop.py)); the page's writes accept only
-  loopback, same-origin JSON and, for those two, a per-run token. Its four
+  loopback, same-origin JSON and, for those two, a per-run token. A Dive card
+  (off by default) runs the tutor's daily dive of open prompts, and `/dive`
+  plays the same dive full screen: an ocean that darkens with the depth, a
+  countdown ring, and a sea creature for each tier
+  ([`atrium/dive.py`](atrium/dive.py)). The live page's four
   themes and every size it uses (type scale, spacing, corners, motion) are
   config values (`live.board.theme` and `live.board.look`); the look follows
   an [unslop](https://x.com/heydamir) pass (Damir Sokolovsky, CC BY 4.0).

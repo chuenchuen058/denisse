@@ -453,8 +453,21 @@ def _result_view(p: dict) -> dict:
     r = p["result"]
     return {"n": p["n"], "module": p["module_title"], "topic": p["topic"], "prompt": p["prompt"],
             "answer": p["answer"], "state": r["state"], "tier": _tier_name(r.get("tier")),
+            "tier_key": r.get("tier") or "",
             "points": r.get("points", 0), "metres": metres(r.get("points", 0)), "outcome": outcome(r),
             "explanation": r.get("explanation", ""), "sources": list(r.get("sources") or [])}
+
+
+def streak(data: dict, today: dt.date) -> int:
+    """Days in a row with a finished dive, up to today; while today's is not finished yet, up
+    to yesterday (a streak is not lost until a day has gone by without one)."""
+    done = {d for d, day in data["days"].items() if day.get("status") == "done"}
+    at = today if today.isoformat() in done else today - dt.timedelta(days=1)
+    n = 0
+    while at.isoformat() in done:
+        n += 1
+        at -= dt.timedelta(days=1)
+    return n
 
 
 def view(data: dict, now: dt.datetime, said: str = "", last: int | None = None) -> dict:
@@ -465,7 +478,7 @@ def view(data: dict, now: dt.datetime, said: str = "", last: int | None = None) 
     out = {"date": today, "status": day["status"] if day else "none", "count": count,
            "seconds": int(_K["seconds"]), "points": 0, "depth_m": 0, "max_m": metres(count * top_points()),
            "answered": 0, "unmarked": 0, "current": None, "results": [], "left": 0, "best": data.get("best"),
-           "said": said, "last": last}
+           "streak": streak(data, now.date()), "said": said, "last": last}
     if not day:
         return out
     results = [_result_view(p) for p in day["prompts"] if p["result"]]

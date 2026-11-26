@@ -356,6 +356,21 @@ class MarkingTests(DiveFixture):
         self.assertEqual(data["best"]["date"], self.clock().date().isoformat())
         self.assertGreater(data["best"]["depth_m"], depth)
 
+    def test_a_streak_counts_finished_days_in_a_row(self):
+        status = lambda: dive.status(self.paths, self.clock())  # noqa: E731
+        self.assertEqual(status()["streak"], 0)
+        v = self.start(COVERED)
+        self.assertEqual(v["streak"], 0)  # under way is not finished
+        v = self.finish(v)
+        self.assertEqual(v["streak"], 1)
+        self.assertEqual(v["results"][0]["tier_key"], _K["tiers"][0]["key"])  # the tier's key, beside its name
+        self.clock.tick(86400)
+        self.assertEqual(status()["streak"], 1)  # the next day, before its dive: yesterday's still stands
+        self.assertEqual(self.finish(self.start(COVERED))["streak"], 2)
+        self.clock.tick(2 * 86400)  # a day with no dive went by
+        self.assertEqual(status()["streak"], 0)
+        self.assertEqual(self.finish(self.start(COVERED))["streak"], 1)
+
     def test_a_model_that_fails_leaves_the_answer_to_mark_again(self):
         self.marks(fail=True)
         v = self.only("Fourier transform")

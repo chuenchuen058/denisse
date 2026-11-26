@@ -13,10 +13,19 @@ same-origin Origin and the JSON body like its other writes, and this checks the 
 and limit: config_defaults.json "live" -> "dive", under config.json "live" -> "board" ->
 "dive" (off unless that says "on": true; the dive's own numbers, tiers and prompts are
 tutor/tutor.json "dive").
+
+The Dive page (Chuen, 26 Nov 2026: "I want it in a website with animations"): the same dive,
+full screen, at the block's "page" -> "path" (live_page/dive.html, dive.css, dive.js): an ocean
+that darkens with the depth, a depth gauge, a countdown ring, each mark sliding up straight after
+its answer, a sea creature per tier, a last screen with the day. It has no rules of its own: it
+reads today's dive from page_data() (tutor/dive.py status) and presses through the same act()
+above, with the same token, so the card and the page are one dive. Its colours, timings,
+creatures and words are the block's "page", handed to dive.js inside the HTML (page_html).
 """
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import secrets
 import threading
@@ -44,6 +53,43 @@ def page_cfg() -> dict | None:
     return {"http_path": c["http_path"], "token": run_claude.TOKEN, "said_s": c["said_s"],
             "tick_ms": c["tick_ms"], "answer_chars": c["answer_chars"], "low_s": c["low_s"], "submit_key": c["submit_key"],
             "words": dict(c["page_words"])}
+
+
+def page(c: dict | None = None) -> dict | None:
+    """The Dive page's block ("page"), or None while the card, or the page alone, is off."""
+    c = c or cfg()
+    pg = c.get("page") or {}
+    return pg if on(c) and pg.get("on") else None
+
+
+def page_boot() -> dict:
+    """What dive.js starts from: the page block's own keys named in its "send", the POST path
+    and this run's token, the answer box's limits, and the tiers (shallowest first, as
+    tutor.json has them: a creature is matched to a tier by its place in that list)."""
+    from tutor import dive as tdive
+    c = cfg()
+    pg = c["page"]
+    out = {k: pg[k] for k in pg["send"]}
+    out.update(http_path=c["http_path"], data_path=pg["data_path"], token=run_claude.TOKEN,
+               submit_key=c["submit_key"], answer_chars=c["answer_chars"], result_class=dict(c["result_class"]),
+               tiers=[{"key": t["key"], "name": t["name"], "points": int(t["points"]),
+                       "metres": tdive.metres(t["points"])} for t in tdive.tiers()])
+    return out
+
+
+def page_html() -> str:
+    """The page's HTML with its settings written in where the file has boot_mark (JSON inside a
+    script element: every "<" escaped, so no word of the config can end the element)."""
+    pg = cfg()["page"]
+    text = (Path(__file__).resolve().parent / conf.section("live")["page_dir"] / pg["file"]).read_text(encoding="utf-8")
+    return text.replace(pg["boot_mark"], json.dumps(page_boot(), ensure_ascii=True).replace("<", "\\u003c"))
+
+
+def page_data(now: dt.datetime | None = None) -> dict:
+    """Today's dive for the page as it opens or reloads: tutor/dive.py's status (reads only: no
+    model, nothing drawn, nothing timed out), in the shape act() answers with."""
+    from tutor import dive as tdive
+    return {"ok": True, "said": "", "dive": tdive.status(paths(), now)}
 
 
 def paths():
@@ -85,6 +131,9 @@ def card(x: dict) -> str:
         label = w["start"] if state == "none" else w["resume"]
         ask = f' data-confirm="{e(w["confirm_start"].format(**f))}"' if state == "none" and w.get("confirm_start") else ""
         head += f'<span class="lbtn dv-go"><button type="button" data-dive-act="start"{ask}>{e(label)}</button></span>'
+    pg = page(c)
+    if pg:  # the same dive, full screen (the Dive page)
+        head += f'<a class="dv-link" href="{e(pg["path"].lstrip("/"))}">{e(w["page_link"])}</a>'
     bar = ""
     if v["status"] != "none":
         pct = round(100 * v["depth_m"] / v["max_m"]) if v["max_m"] else 0
