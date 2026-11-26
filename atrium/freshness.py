@@ -157,7 +157,10 @@ def status(key: str, src: dict, x: dict, b: dict, c: dict) -> dict:
 
 
 def gather(x: dict, b: dict, c: dict | None = None) -> dict[str, dict]:
-    """Every configured source's status once per build (several cards share state.json)."""
+    """Every configured source's status once per build (several cards share state.json).
+    While Orchestra is paused (x["idle_paused"]), a source of paused.sources that is only old
+    (stale) is "paused" instead: Orchestra is not writing it, so its age is said once, in the
+    header (paused_notice), not on every card it feeds (Chuen, 25 Nov 2026)."""
     c = c or cfg()
     out = {}
     for key, src in (c.get("sources") or {}).items():
@@ -168,7 +171,25 @@ def gather(x: dict, b: dict, c: dict | None = None) -> dict[str, dict]:
         except Exception as exc:  # noqa: BLE001 -- that source's row says so; the others stand
             out[key] = {"key": key, "name": src.get("name", key), "state": "failed", "at": None, "read": None,
                         "why": type(exc).__name__, "limit_s": None}
+    p = c.get("paused") or {}
+    if x.get("idle_paused") and p.get("sources"):
+        for key in p["sources"]:
+            if key in out and out[key]["state"] == "stale":
+                out[key] = dict(out[key], state="paused")
     return out
+
+
+def paused_notice(seen: dict[str, dict], now: dt.datetime, idle: str, c: dict) -> str:
+    """The one line, under the header, for the sources gather() marked paused: why Orchestra
+    is not writing them and how old the oldest is. '' when none is."""
+    p = c.get("paused") or {}
+    rows = [s for s in seen.values() if s.get("state") == "paused" and s.get("at")]
+    if not rows or not p.get("notice"):
+        return ""
+    oldest = min(rows, key=lambda s: s["at"])
+    names = p.get("join", ", ").join(s["name"] for s in sorted(rows, key=lambda s: s["at"]))
+    text = p["notice"].format(idle=idle, names=names, age=_age((now - oldest["at"]).total_seconds(), c))
+    return f'<div class="{e(p.get("class", ""))}" data-section="paused_sources">{e(text)}</div>'
 
 
 def _age(seconds: float, c: dict) -> str:
@@ -205,6 +226,8 @@ def _row(s: dict, now: dt.datetime, c: dict, why_words: dict) -> str:
         text = w["row_ok"].format(name=s["name"], time=at, age=age, read=read)
         if st == "stale":
             text += w["row_stale"].format(limit=_age(s["limit_s"], c))
+        elif st == "paused":
+            text += w["row_paused"]
     return f'<div class="src-r"><i class="sd {e(c["classes"].get(st, ""))}"></i><span>{e(text)}</span></div>'
 
 
@@ -214,7 +237,7 @@ def _summary(rows: list[dict], now: dt.datetime, c: dict) -> tuple[str, str]:
     by = {}
     for s in rows:
         by.setdefault(s["state"], []).append(s)
-    worst = next((st for st in c["order"] if st in by), "unknown")
+    worst = next((st for st in [*c["order"], *by] if st in by), "unknown")  # a state order leaves out: last
     pick = by[worst]
     more = w["more"].format(n=len(pick) - 1) if len(pick) > 1 else ""
     if worst == "failed":
@@ -224,6 +247,8 @@ def _summary(rows: list[dict], now: dt.datetime, c: dict) -> tuple[str, str]:
         age = _age((now - oldest["at"]).total_seconds(), c)
         word = w["sum_stale"] if worst == "stale" else w["sum_ok"] if len(rows) > 1 else w["sum_one"]
         return word.format(name=oldest["name"], age=age, more=more), worst
+    if worst == "paused":  # its age is the header's one notice, not this card's
+        return w["sum_paused"], worst
     return (w["sum_live"] if worst == "live" else w["sum_unknown"]), worst
 
 

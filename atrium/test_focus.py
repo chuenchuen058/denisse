@@ -356,6 +356,32 @@ class FocusBrowserTest(BrowserBase):
         self.assertTrue(s["folds"]["why"])
         self.assertTrue(all(v for k, v in s["folds"].items()))  # a wide window: every fold open again
 
+    def test_a_fold_whose_own_card_is_redrawn_while_on_comes_back(self):
+        # Codex review 3 (25 Nov): the fold was remembered as an element, and an update to its own
+        # card replaces it, so leaving focus could not open the new one.
+        page = self.go()
+        page.click(".why-these > summary")  # the reader opened Why these
+        page.evaluate("() => { window.oldWhy = document.querySelector('.why-these'); }")
+        page.click("#focus")
+        self.assertFalse(page.evaluate(LOOK)["folds"]["why"])
+        page.evaluate("""() => { const c = D.board.cards.find(c => c.key === 'do_next');
+                          c.html = c.html.replace('<li>fact</li>', '<li>fact</li><li>another</li>'); D.version += 1; draw(); }""")
+        self.assertFalse(page.evaluate("() => window.oldWhy.isConnected"))  # the same card, its fold replaced
+        self.assertTrue(page.evaluate(LOOK)["on"])
+        page.click("#focus")
+        s = page.evaluate(LOOK)
+        self.assertFalse(s["on"])
+        self.assertTrue(s["folds"]["why"])  # the new Why these, opened again
+        self.assertEqual(self.posts, [])
+
+    def test_a_fold_shut_when_focus_came_on_stays_shut_after_its_card_is_redrawn(self):
+        page = self.go()
+        page.click("#focus")  # Why these was shut
+        page.evaluate("""() => { const c = D.board.cards.find(c => c.key === 'do_next');
+                          c.html += ' '; D.version += 1; draw(); }""")
+        page.click("#focus")
+        self.assertFalse(page.evaluate(LOOK)["folds"]["why"])
+
     def test_it_sends_nothing_however_it_is_used(self):
         page = self.go()
         for _ in range(3):

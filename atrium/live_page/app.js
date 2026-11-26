@@ -180,7 +180,7 @@ function cards() {
     order.push(el);
     guard(card, el, c);  // a card that fails keeps what it showed; the others are drawn
   }
-  for (const el of [...grid.children]) if (!order.includes(el)) el.remove();
+  for (const el of [...grid.children]) if (!order.includes(el)) { if (sizes) sizes.unobserve(el); el.remove(); }
   // only touch the document order when it changed: moving a card would restart its pointers
   if (order.some((el, i) => grid.children[i] !== el)) grid.append(...order);
   for (const el of fresh) guard(grow, el, []);  // a card new to the page: its bars fill once, from empty
@@ -259,9 +259,10 @@ function stamp() {
   const age = (f.age_s || 0) + (Date.now() - got) / 1000;
   const old = age > f.amber_after_s && (f.amber_in_game_mode || !(D.gamemode && D.gamemode.on));
   el.textContent = D.board.clock.join + fill(old ? f.words.old : f.words.updated, {time: f.built, min: Math.floor(age / 60)})
-    + (f.unwatched || "");  // folders the server could not list on its last poll (live.fingerprint)
+    + (f.unwatched || "")  // folders the server could not list on its last poll (live.fingerprint)
+    + (f.upkeep || "");  // the hub's own last data refresh and restart for new code (atrium/upkeep.py)
   el.classList.toggle("warn", old);
-  if (f.unwatched) el.classList.add("warn");
+  if (f.unwatched || f.upkeep_warn) el.classList.add("warn");
 }
 
 // -- the hub's own code changed on disk since this server started (atrium/backend.py) ----------
@@ -348,8 +349,19 @@ function readKept() {
 // study task picked, its deadline, what failed); every fold shut; nothing moves. Off again: the page
 // as it was. It sends nothing to the server: no loop, KEATS, game mode or task runner request.
 let focusOn = false, hand;  // on now; the reader's own choice {on, until, to_h, day}, null = the slots decide
-let reopen = [];  // the folds that were open when focus came on: opened again when it ends
+// The folds that were open when focus came on, opened again when it ends: kept by who they are, not
+// as elements, because a live update replaces a card's HTML (and every fold in it) while focus is on.
+let reopen = new Set();
 const FC = () => (D && D.board.focus) || {};
+// Who a fold is across a redraw: its card's key, what it is (its data-fold, its data-src, else its
+// class) and which of that kind it is in the card.
+function foldId(d) {
+  const sel = FC().folds, scope = d.closest("[data-key]") || document;
+  const kind = x => x.dataset.fold !== undefined ? "fold:" + x.dataset.fold
+                  : x.dataset.src !== undefined ? "src:" + x.dataset.src : "class:" + x.className;
+  const k = kind(d), same = sel ? [...scope.querySelectorAll(sel)].filter(x => kind(x) === k) : [d];
+  return [scope.dataset ? scope.dataset.key : "", k, same.indexOf(d)].join("|");
+}
 function hhmm(h, w) {
   if (h >= 24) return w.midnight;
   const m = Math.round(h * 60);
@@ -418,10 +430,10 @@ function setFocus(on) {
   if (!on) {
     if (was) {  // the page as it was: card order and folds (fit), source lines, what was open
       guard(fit); guard(sources);
-      for (const d of reopen) if (d.isConnected) d.open = true;
-      reopen = [];
+      if (f.folds && reopen.size) for (const d of document.querySelectorAll(f.folds)) if (reopen.has(foldId(d))) d.open = true;
+      reopen = new Set();
     }
-    return;
+    return guard(pack);
   }
   const grid = $("grid"), keep = f.cards || [];
   const card = k => grid.querySelector(`:scope > [data-key="${CSS.escape(k)}"]`);
@@ -444,9 +456,137 @@ function setFocus(on) {
     if (c) for (const r of c.querySelectorAll(sel)) if (!(f.keep && r.matches(f.keep))) r.setAttribute("data-focus-off", "");
   }
   if (f.folds) for (const d of document.querySelectorAll(f.folds)) {
-    if (!was && d.open) reopen.push(d);
+    if (!was && d.open) reopen.add(foldId(d));
     d.open = false;
   }
+  guard(pack);  // fewer cards and rows: packed again (the grid's columns may be fewer too)
+}
+
+// -- packing: every card as tall as what it holds and as wide as it needs (config "layout") ----------
+// 25 Nov 2026, "too much blank stuff in the hub": a card one line long stretched to the height of
+// the tall card beside it, a card with one task spanned the page, Focus mode's three cards left a
+// column empty. Now the grid is "packed": its columns are the config's for the window's width
+// name (fewer when the cards on show need fewer: fill), each card spans what its class asks, what
+// its items need (count: the suggestions card, one column a task) or, when it holds little text (light), less;
+// and it takes as many rows of row_px as its own height needs, so the next card moves up under it
+// and a later one fills a hole (dense). It runs after every redraw, focus change and resize, and
+// when a card changes size by itself (a row or fold opened, the filter): a ResizeObserver asks.
+const LY = () => (D && D.board.layout) || {};
+const shows = el => el.getClientRects().length > 0;
+function widthName(cols) {  // of the window's width names, the narrowest the map has; else the default
+  const px = (D.board.compact && D.board.compact.widths) || {};
+  const on = (root.dataset.width || "").split(" ").filter(n => cols && n in cols).sort((a, b) => px[a] - px[b]);
+  return on[0] || LY().default_width;
+}
+function put(style, prop, v) { if (style[prop] !== v) style[prop] = v; }
+function ownText(el, skip) {  // the card's text a reader sees, without its heading and the skip parts
+  const len = n => n.innerText.replace(/\s+/g, " ").trim().length;
+  let n = len(el);
+  if (skip) for (const s of el.querySelectorAll(skip)) {
+    const outer = s.parentElement && s.parentElement.closest(skip);
+    if (!(outer && el.contains(outer)) && shows(s)) n -= len(s);
+  }
+  return n;
+}
+function classSpan(el, L) {
+  let s = 1;
+  for (const [cls, n] of Object.entries(L.spans || {})) if (el.classList.contains(cls)) s = Math.max(s, Number(n) || 1);
+  return s;
+}
+function overflows(card) {  // whether anything in the card reaches past its inner edges
+  const r = card.getBoundingClientRect(), s = getComputedStyle(card);
+  const left = r.left + (parseFloat(s.borderLeftWidth) || 0), right = r.right - (parseFloat(s.borderRightWidth) || 0);
+  if (card.scrollWidth > card.clientWidth + 1) return true;
+  for (const el of card.querySelectorAll("*")) {
+    const b = el.getBoundingClientRect();
+    if (b.width && (b.right > right + 1 || b.left < left - 1)) return true;
+  }
+  return false;
+}
+let sizes = null, packing = false, packAsked = false;  // the ResizeObserver; pack running; one asked for
+function unpack(grid) {
+  if (!grid.classList.contains("packed")) return;
+  grid.classList.remove("packed");
+  for (const p of ["grid-template-columns", "grid-auto-rows"]) grid.style.removeProperty(p);
+  for (const el of grid.children) for (const p of ["grid-column", "grid-row"]) el.style.removeProperty(p);
+  for (const c of Object.values(LY().count || {})) for (const n of c.inner ? grid.querySelectorAll(c.inner) : []) n.style.removeProperty("grid-template-columns");
+  const box = $("rings");
+  if (box) { box.style.removeProperty("grid-template-columns"); for (const n of box.children) n.style.removeProperty("grid-column"); }
+}
+function ringCols(L) {  // the stat tiles side by side, and the line the quiet ones collapsed into
+  const box = $("rings"), R = L.rings;
+  if (!box || !R) return;
+  const tiles = box.querySelectorAll(":scope > [data-ring]").length, q = box.querySelector(":scope > [data-ring-quiet]");
+  const most = Math.max(1, Number((R.columns || {})[widthName(R.columns)]) || 1);
+  const qs = q ? Math.max(1, Number(q.dataset.span) || 1) : 0;
+  const cols = Math.max(1, Math.min(most, tiles + qs));
+  put(box.style, "gridTemplateColumns", `repeat(${cols}, minmax(0, 1fr))`);
+  if (!q) return;
+  const left = cols - tiles % cols;  // what is left of the tiles' last row; too little: a row of its own
+  put(q.style, "gridColumn", `span ${left >= Math.min(qs, cols) ? left : cols}`);
+}
+// A tooltip hangs from its element's left; one that would run past the window's right edge (it
+// counts there even while hidden: the page scrolled sideways) hangs from its right instead.
+function tipsFit() {
+  const edge = root.clientWidth;
+  const px = v => parseFloat(v) || 0;
+  for (const el of document.querySelectorAll("[data-tip]")) {
+    el.removeAttribute("data-tip-end");  // measured where it hangs by default
+    const r = el.getBoundingClientRect(), a = getComputedStyle(el, "::after"), at = px(a.left);
+    const width = px(a.width) + px(a.paddingLeft) + px(a.paddingRight) + px(a.borderLeftWidth) + px(a.borderRightWidth);
+    if (r.left + at + width > edge && r.right - at - width >= 0) el.setAttribute("data-tip-end", "");
+  }
+}
+function pack() {
+  const L = LY(), grid = $("grid");
+  if (!grid || !D) return;
+  if (!L.on) { unpack(grid); return tipsFit(); }
+  packing = true;
+  try {
+    grid.classList.add("packed");
+    ringCols(L);
+    const base = Math.max(1, Number((L.columns || {})[widthName(L.columns)]) || 1);
+    const cards = [...grid.children].filter(shows), want = new Map(), counted = new Map(), narrowed = new Map();
+    for (const el of cards) {
+      const sec = el.dataset.section, c = (L.count || {})[sec], light = L.light;
+      let s = classSpan(el, L);
+      if (c) {
+        const n = [...el.querySelectorAll(c.items)].filter(shows).length, per = Number(c.per) || 1;
+        s = Math.min(Math.max(n * per, Number(c.min) || 1), Number(c.max) || base);
+        counted.set(el, {c, n, per});
+      } else if (light && !(light.except || []).includes(sec) && s > light.span && ownText(el, light.skip) <= light.chars) {
+        narrowed.set(el, s);  // its own span, for when the narrow one is too tight for it
+        s = light.span;
+      }
+      want.set(el, Math.max(1, s));
+    }
+    const total = [...want.values()].reduce((a, b) => a + b, 0);
+    const cols = L.fill && total > 0 && total < base ? total : base, row = Math.max(1, Number(L.row_px) || 1);
+    put(grid.style, "gridTemplateColumns", `repeat(${cols}, minmax(0, 1fr))`);
+    put(grid.style, "gridAutoRows", `${row}px`);
+    for (const el of cards) {
+      const s = Math.min(want.get(el), cols), k = counted.get(el);
+      put(el.style, "gridColumn", `span ${s}`);
+      const inner = k && k.c.inner && el.querySelector(k.c.inner);
+      if (inner) put(inner.style, "gridTemplateColumns", `repeat(${Math.max(1, Math.min(k.n, Math.floor(s / k.per)))}, minmax(0, 1fr))`);
+    }
+    // a card narrowed for having little text whose rows then run past its edge (fixed name and
+    // value columns, 25 Nov 2026) widens again, a column at a time, up to its own span
+    if (L.fit) for (const [el, own] of narrowed) {
+      for (let s = want.get(el); s < Math.min(own, cols) && overflows(el); s++) put(el.style, "gridColumn", `span ${s + 1}`);
+    }
+    // the rows once every width is in: a card's own height, and the gap under it
+    const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+    for (const el of cards) put(el.style, "gridRow", `span ${Math.max(1, Math.ceil((el.getBoundingClientRect().height + gap) / row))}`);
+  } finally { packing = false; }
+  tipsFit();
+  if (typeof ResizeObserver !== "function") return;
+  sizes = sizes || new ResizeObserver(() => {
+    if (packing || packAsked) return;
+    packAsked = true;
+    requestAnimationFrame(() => { packAsked = false; guard(pack); });
+  });
+  for (const el of grid.children) if (!el.sized) { sizes.observe(el); el.sized = true; }
 }
 addEventListener("storage", e => { if (D && e.key === FC().storage_key) { hand = undefined; guard(focus, true); } });  // another tab
 

@@ -26,7 +26,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import backend, board, conf, context, cursors, loop, markets_job, snapshot, usage_ledger
+from . import backend, board, conf, context, cursors, loop, markets_job, snapshot, upkeep, usage_ledger
 
 HERE = Path(__file__).resolve().parent
 
@@ -518,11 +518,15 @@ class Hub:
         the hub's own Python changed on disk since this run imported it (backend.view)."""
         f = _fresh()
         at = self.built_at
+        code = _safe(backend.view, {"stale": False}, self.code) if self.code else {"stale": False}
+        # the hub's own refreshes and restarts (atrium/upkeep.py): the newest of each, and failures
+        up = _safe(upkeep.view, {"text": "", "warn": False}, bool(code.get("stale")))
         return {"boot": self.boot, "page": page_stamp(),
                 "built": at.strftime(f["time_format"]) if at else "",
                 "age_s": max(0, round(time.monotonic() - self.at)) if at else None,
                 "unwatched": _safe(unwatched_text, "", list(self.unwatched)),
-                "code": _safe(backend.view, {"stale": False}, self.code) if self.code else {"stale": False}}
+                "upkeep": up.get("text", ""), "upkeep_warn": bool(up.get("warn")),
+                "code": code}
 
     def get(self) -> tuple[int, dict]:
         """(version, data). A build that fails keeps the last good copy (tried again next poll);
@@ -541,8 +545,13 @@ class Hub:
                 except Exception:  # noqa: BLE001 -- unknown: rebuild on the clock, as if unchanged
                     fp = self.fp
                 self.unwatched = miss
+                # a working tree that moved inside its min_s gave the last build its old answer, under
+                # the new fingerprint: build again once that read is owed (board.work_status)
+                now = time.monotonic()
+                due = _safe(board.work_due, None)
                 if (self.data is None or fp != self.fp or self.day != today
-                        or time.monotonic() - self.at >= _c()["refresh_s"]):
+                        or now - self.at >= _c()["refresh_s"] or (due is not None and now >= due)):
+                    _safe(board.work_settle, None, now)
                     try:
                         self.data = collect()
                         self.fp, self.at, self.built, self.day = fp, time.monotonic(), self.built + 1, today
@@ -884,7 +893,9 @@ def _port_busy(host: str, port: int) -> bool:
         return False
 
 
-def make_server(host: str | None = None, port: int | None = None) -> "LiveServer":
+def make_server(host: str | None = None, port: int | None = None, hub: "Hub | None" = None) -> "LiveServer":
+    """hub: the Hub to serve (live.serve passes the old one after a failed restart, so the page
+    still says the code is out of date: a new Hub would take the newer disk as what it runs)."""
     c = _c()
     host = host or c["host"]
     if host not in c["loopback"]:
@@ -900,7 +911,7 @@ def make_server(host: str | None = None, port: int | None = None) -> "LiveServer
                 raise OSError(f"address in use on loopback: {host}:{chosen}")
         else:
             raise OSError(f"address in use on loopback: {host}:{chosen}")
-    handler = type("LiveHandler", (Handler,), {"hub": Hub()})
+    handler = type("LiveHandler", (Handler,), {"hub": hub or Hub()})
     return LiveServer((host, chosen), handler)
 
 
@@ -938,10 +949,15 @@ def serve(port: int | None = None, open_browser: bool = False, browser: str | No
             webbrowser.get("atrium-browser").open(where)
         else:
             webbrowser.open(where)
+    up = upkeep.Upkeep(srv).start()  # the snapshot on its interval, a restart for new code (atrium/upkeep.py)
     while True:
         try:
             run(srv)
+            up.stop.set()
             return 0
         except OSError as exc:  # the new hub could not be started: this one serves on, and says so
             print(f"restart failed: {exc}", file=sys.stderr, flush=True)
-            srv = make_server(host=srv.server_address[0], port=srv.server_address[1])
+            # the same Hub: it still runs the old code, and the page keeps saying so
+            srv = make_server(host=srv.server_address[0], port=srv.server_address[1],
+                              hub=srv.RequestHandlerClass.hub)
+            up.failed(srv, exc)
