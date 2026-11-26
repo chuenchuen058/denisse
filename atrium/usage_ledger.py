@@ -334,10 +334,12 @@ def _quota_sample(obj, src: dict, data: dict) -> None:
 
 def _tidy_quota(data: dict, c: dict, now: dt.datetime) -> None:
     """Each entry's samples in time order, a reset written a few seconds apart (Codex: 1795501179
-    vs ...181 for one window) snapped to the earlier one, a repeat of the level before dropped
-    (the first time a level was seen is what the rate needs; "at" keeps the newest sighting),
-    nothing older than keep_h but the newest, at most keep samples; an entry not seen for
-    keep_h is dropped. Malformed entries (an older or hand-edited ledger) are dropped."""
+    vs ...181 for one window) snapped to the earlier one, a run of one level kept as its first
+    and its last sighting (the rate needs when a level was reached, and a plateau needs how long
+    it held: dropping every repeat left a flat hour invisible behind the climb before it, Codex
+    review 3, 25 Nov 2026), the very same observation from two sessions kept once, nothing
+    older than keep_h but the newest, at most keep samples; an entry not seen for keep_h is
+    dropped. Malformed entries (an older or hand-edited ledger) are dropped."""
     quotas = {s["agent"]: s["quota"] for s in c["sources"] if isinstance(s.get("quota"), dict)}
     try:
         now_s = now.timestamp()
@@ -362,7 +364,12 @@ def _tidy_quota(data: dict, c: dict, now: dt.datetime) -> None:
             if prev and prev[2] == mins and abs(reset - prev[3]) <= q["reset_jitter_s"]:
                 reset = prev[3]
                 if used == prev[1]:
-                    continue
+                    if t == prev[0]:
+                        continue  # another session's copy of the same observation
+                    before = kept[-2] if len(kept) > 1 else None
+                    if before and before[1:] == prev[1:]:
+                        prev[0] = t  # prev is this run's last sighting: the run now ends here
+                        continue
             kept.append([t, used, int(mins), int(reset)])
         old = now_s - q["keep_h"] * 3600
         kept = [r for r in kept[:-1] if r[0] >= old] + kept[-1:]
@@ -402,6 +409,11 @@ def forecast(entry: dict, now: dt.datetime, a: dict) -> dict | None:
         return dict(out, state="out")
     since = at.timestamp() - a["fit_h"] * 3600
     same = [r for r in rows if r[2] == mins and r[3] == reset_s and r[0] >= since]
+    at_s = entry.get("at") if _num(entry.get("at")) else t
+    if same and same[-1] is rows[-1] and at_s > t:
+        # seen since at the same level (a ledger saved before plateaus were kept): the flat
+        # stretch to "at" is evidence too
+        same.append([at_s, used, mins, reset_s])
     if len(same) < a["min_samples"] or same[-1][0] - same[0][0] < a["min_span_min"] * 60:
         return dict(out, state="few")
     n = len(same)

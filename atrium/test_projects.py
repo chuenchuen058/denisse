@@ -474,6 +474,66 @@ class WorkTest(Base):
             self.assertEqual(asked.call_count, 2)
         self.assertIn(WW["staged"].format(n=1), line)
 
+    def test_an_index_change_inside_min_s_reaches_the_open_page_once_it_is_owed(self):
+        """Codex review 3 (25 Nov 2026): the index moved inside min_s, so the build that saw the new
+        fingerprint got the old status; the Hub must build again once min_s has passed, not wait
+        for refresh_s. A controlled clock, the real Hub, the real git."""
+        w(self.repo, "a.txt", "x\n")
+        self.projects(self.demo())
+        refresh = self.live._c()["refresh_s"]
+        self.assertGreater(refresh, WORK["min_s"] + 2)  # else the clock alone would hide the bug
+        clock = [1000.0]
+        real = board._git_status
+
+        def said(d) -> str:
+            card = next(c for c in d["board"]["cards"] if c["key"] == "roadmaps")["html"]
+            return self.said(card)
+        with mock.patch("time.monotonic", side_effect=lambda: clock[0]), \
+                mock.patch.object(board, "_git_status", side_effect=real) as asked:
+            hub = self.live.Hub()
+            v1, d1 = hub.get()
+            self.assertIn(WW["untracked"].format(n=1), said(d1))
+            self.assertIsNone(board.work_due())
+            self.git("add", "a.txt")  # the index moves 1s after the read: inside min_s
+            clock[0] += 1
+            v2, d2 = hub.get()
+            self.assertEqual(asked.call_count, 1)  # deferred: the old answer under the new fingerprint
+            self.assertNotIn(WW["staged"].format(n=1), said(d2))
+            self.assertEqual(board.work_due(), 1000.0 + WORK["min_s"])
+            clock[0] = 1000.0 + WORK["min_s"] - 0.5  # not owed yet: nothing is asked
+            self.assertEqual(hub.get()[0], v2)
+            self.assertEqual(asked.call_count, 1)
+            clock[0] = 1000.0 + WORK["min_s"]  # owed: built and read again, long before refresh_s
+            v3, d3 = hub.get()
+            self.assertEqual(asked.call_count, 2)
+            self.assertGreater(v3, v2)
+            self.assertIn(WW["staged"].format(n=1), said(d3))
+            self.assertIsNone(board.work_due())
+            clock[0] += 1  # settled: no build on every poll after it
+            built = hub.built
+            self.assertEqual(hub.get()[0], v3)
+            self.assertEqual((hub.built, asked.call_count), (built, 2))
+
+    def test_a_deferred_read_for_a_project_no_longer_shown_is_not_owed_forever(self):
+        w(self.repo, "a.txt", "x\n")
+        self.projects(self.demo())
+        clock = [1000.0]
+        with mock.patch("time.monotonic", side_effect=lambda: clock[0]):
+            hub = self.live.Hub()
+            hub.get()
+            self.git("add", "a.txt")
+            clock[0] += 1
+            hub.get()
+            self.assertIsNotNone(board.work_due())
+            self.projects(self.demo(repo=""))  # the repo leaves the card before its read is owed
+            clock[0] = 1000.0 + WORK["min_s"]
+            hub.get()
+            self.assertIsNone(board.work_due())
+            built = hub.built
+            clock[0] += 1
+            hub.get()
+            self.assertEqual(hub.built, built)
+
     def test_off_or_an_older_config_without_the_block(self):
         self.projects(self.demo(), work=dict(WORK, on=False))
         with mock.patch.object(board.subprocess, "run", wraps=subprocess.run) as run:

@@ -349,8 +349,19 @@ function readKept() {
 // study task picked, its deadline, what failed); every fold shut; nothing moves. Off again: the page
 // as it was. It sends nothing to the server: no loop, KEATS, game mode or task runner request.
 let focusOn = false, hand;  // on now; the reader's own choice {on, until, to_h, day}, null = the slots decide
-let reopen = [];  // the folds that were open when focus came on: opened again when it ends
+// The folds that were open when focus came on, opened again when it ends: kept by who they are, not
+// as elements, because a live update replaces a card's HTML (and every fold in it) while focus is on.
+let reopen = new Set();
 const FC = () => (D && D.board.focus) || {};
+// Who a fold is across a redraw: its card's key, what it is (its data-fold, its data-src, else its
+// class) and which of that kind it is in the card.
+function foldId(d) {
+  const sel = FC().folds, scope = d.closest("[data-key]") || document;
+  const kind = x => x.dataset.fold !== undefined ? "fold:" + x.dataset.fold
+                  : x.dataset.src !== undefined ? "src:" + x.dataset.src : "class:" + x.className;
+  const k = kind(d), same = sel ? [...scope.querySelectorAll(sel)].filter(x => kind(x) === k) : [d];
+  return [scope.dataset ? scope.dataset.key : "", k, same.indexOf(d)].join("|");
+}
 function hhmm(h, w) {
   if (h >= 24) return w.midnight;
   const m = Math.round(h * 60);
@@ -419,8 +430,8 @@ function setFocus(on) {
   if (!on) {
     if (was) {  // the page as it was: card order and folds (fit), source lines, what was open
       guard(fit); guard(sources);
-      for (const d of reopen) if (d.isConnected) d.open = true;
-      reopen = [];
+      if (f.folds && reopen.size) for (const d of document.querySelectorAll(f.folds)) if (reopen.has(foldId(d))) d.open = true;
+      reopen = new Set();
     }
     return guard(pack);
   }
@@ -445,7 +456,7 @@ function setFocus(on) {
     if (c) for (const r of c.querySelectorAll(sel)) if (!(f.keep && r.matches(f.keep))) r.setAttribute("data-focus-off", "");
   }
   if (f.folds) for (const d of document.querySelectorAll(f.folds)) {
-    if (!was && d.open) reopen.push(d);
+    if (!was && d.open) reopen.add(foldId(d));
     d.open = false;
   }
   guard(pack);  // fewer cards and rows: packed again (the grid's columns may be fewer too)
@@ -481,6 +492,16 @@ function classSpan(el, L) {
   let s = 1;
   for (const [cls, n] of Object.entries(L.spans || {})) if (el.classList.contains(cls)) s = Math.max(s, Number(n) || 1);
   return s;
+}
+function overflows(card) {  // whether anything in the card reaches past its inner edges
+  const r = card.getBoundingClientRect(), s = getComputedStyle(card);
+  const left = r.left + (parseFloat(s.borderLeftWidth) || 0), right = r.right - (parseFloat(s.borderRightWidth) || 0);
+  if (card.scrollWidth > card.clientWidth + 1) return true;
+  for (const el of card.querySelectorAll("*")) {
+    const b = el.getBoundingClientRect();
+    if (b.width && (b.right > right + 1 || b.left < left - 1)) return true;
+  }
+  return false;
 }
 let sizes = null, packing = false, packAsked = false;  // the ResizeObserver; pack running; one asked for
 function unpack(grid) {
@@ -525,7 +546,7 @@ function pack() {
     grid.classList.add("packed");
     ringCols(L);
     const base = Math.max(1, Number((L.columns || {})[widthName(L.columns)]) || 1);
-    const cards = [...grid.children].filter(shows), want = new Map(), counted = new Map();
+    const cards = [...grid.children].filter(shows), want = new Map(), counted = new Map(), narrowed = new Map();
     for (const el of cards) {
       const sec = el.dataset.section, c = (L.count || {})[sec], light = L.light;
       let s = classSpan(el, L);
@@ -533,7 +554,10 @@ function pack() {
         const n = [...el.querySelectorAll(c.items)].filter(shows).length, per = Number(c.per) || 1;
         s = Math.min(Math.max(n * per, Number(c.min) || 1), Number(c.max) || base);
         counted.set(el, {c, n, per});
-      } else if (light && !(light.except || []).includes(sec) && s > light.span && ownText(el, light.skip) <= light.chars) s = light.span;
+      } else if (light && !(light.except || []).includes(sec) && s > light.span && ownText(el, light.skip) <= light.chars) {
+        narrowed.set(el, s);  // its own span, for when the narrow one is too tight for it
+        s = light.span;
+      }
       want.set(el, Math.max(1, s));
     }
     const total = [...want.values()].reduce((a, b) => a + b, 0);
@@ -545,6 +569,11 @@ function pack() {
       put(el.style, "gridColumn", `span ${s}`);
       const inner = k && k.c.inner && el.querySelector(k.c.inner);
       if (inner) put(inner.style, "gridTemplateColumns", `repeat(${Math.max(1, Math.min(k.n, Math.floor(s / k.per)))}, minmax(0, 1fr))`);
+    }
+    // a card narrowed for having little text whose rows then run past its edge (fixed name and
+    // value columns, 25 Nov 2026) widens again, a column at a time, up to its own span
+    if (L.fit) for (const [el, own] of narrowed) {
+      for (let s = want.get(el); s < Math.min(own, cols) && overflows(el); s++) put(el.style, "gridColumn", `span ${s + 1}`);
     }
     // the rows once every width is in: a card's own height, and the gap under it
     const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
