@@ -26,7 +26,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import backend, board, conf, context, cursors, loop, snapshot, upkeep, usage_ledger
+from . import backend, board, conf, context, cursors, loop, markets_job, snapshot, upkeep, usage_ledger
 
 HERE = Path(__file__).resolve().parent
 
@@ -291,6 +291,7 @@ def _markets_read() -> tuple[list, dict | None, dict]:
         info["why"] = why or "not_object"
         return [], None, info
     tickers = data.get("tickers") if isinstance(data.get("tickers"), list) else []
+    info["scope"] = str(data.get("scope") or "")  # markets/config.json "scope": sample data says so
     return tickers, (data.get("insiders") if isinstance(data.get("insiders"), dict) else None), info
 
 
@@ -318,11 +319,19 @@ def _collect() -> dict:
     for r in t["tasks"]:
         if r["status"] == "queued" and r["id"] not in held:
             queued[r["lane"]] = queued.get(r["lane"], 0) + 1
+    # what the providers report left (board.allowance_limits): a lane at or below the threshold is
+    # limited until that window resets, on its card, the verdict and the Limits card alike
+    allow = _safe(board.allowance_limits, {}, state, now)
     agents = []
     for a in c["agents"]:  # a reset not today shows its day, as on the Limits card (board._until)
         u = usage.get(a["lane"], {})
         busy, slots = u.get("busy", 0), u.get("slots", 0)
-        lim = limits.get(a["lane"])
+        lim, since, note, source = limits.get(a["lane"]), None, "", "runner"
+        if not (lim and lim > now):  # a provider's limit message with its reset (snapshot._usage)
+            lim, source = _iso(u.get("limited_until") or ""), "message"
+        hit = allow.get(a["lane"])
+        if hit and not (lim and lim >= hit["until"]):
+            lim, since, note, source = hit["until"], hit["since"], board.allowance_note(hit), "allowance"
         # a quota hit with no run since: still limited after the runner's own reset guess passed
         quota = "" if (lim and lim > now) or busy else board.lane_quota(state, a["lane"], now)
         limited = u.get("state") == "bad" or bool(lim and lim > now) or bool(quota)
@@ -342,7 +351,11 @@ def _collect() -> dict:
                        "queued": words["queued"].format(n=n) if n else "",
                        "held": words["held"] if n and limited else "", "why": why,
                        # explicitly zoned (this laptop's offset), as the usage rows' limited_until
-                       "until": snapshot._iso_local(lim) if lim and lim > now else "", "quota": quota})
+                       "until": snapshot._iso_local(lim) if lim and lim > now else "", "quota": quota,
+                       # where that limit comes from, and the allowance's own window (Limits card bar)
+                       "limit_source": source if lim and lim > now else "",
+                       "since": snapshot._iso_local(since) if since and lim and lim > now else "",
+                       "limit_note": note if lim and lim > now else ""})
     icons = c["needs_icons"]
     nobody = {"cursors": [], "files": [], "overlaps": [], "more_files": "",
               "cursor_cfg": {k: c["cursors"][k] for k in c["cursors"]["page"]}}
@@ -368,9 +381,11 @@ def _collect() -> dict:
                          "pct": round(min(100, 100 * v["v"] / v["m"]), 1) if v["m"] else 0,
                          "text": labels.get(f'progress_{b["key"]}', b["text"]).format(**v)})
     markets, insiders, markets_info = _safe(_markets_read, ([], None, {}))
+    markets_run = _safe(markets_job.view, None, now)  # the hub's own snapshot job (atrium/markets_job.py)
     mission = board.build({"now": now, "t": t, "state": state, "agents": agents, "usage": usage, "where": where,
                            "timeline": timeline, "progress": progress, "markets": markets, "insiders": insiders,
-                           "markets_info": markets_info, "gamemode": gamemode_view(), "power": pw,
+                           "markets_info": markets_info, "markets_job": markets_run,
+                           "gamemode": gamemode_view(), "power": pw,
                            "live_words": words, "titles": titles, "counts": counts, "failed": failed})
     return {"title": c["title"], "subtitle": c["subtitle"], "panels": c["panels"], "headings": c["headings"],
             "board": mission,
@@ -998,6 +1013,7 @@ def serve(port: int | None = None, open_browser: bool = False, browser: str | No
     # a page build waits on neither the catch-up through the session logs nor git in the worktrees
     usage_ledger.background(True)
     cursors.background(True)
+    _safe(markets_job.start, None)  # the Markets card's snapshot, on its own interval (off: nothing)
     where = url(srv.server_address[1])
     print(where, flush=True)
     if open_browser:

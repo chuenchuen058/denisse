@@ -499,8 +499,12 @@ class BoardEmptyTest(BoardBase):
         for key in ("credits", "today", "lane:claude"):
             self.assertIn(never, section(page, key), key)
             self.assertNotIn(words["empty"], section(page, key), key)
-        self.assertIn(html.escape(BOARD["markets"]["none_missing"].format(file=SHIPPED["live"]["markets_file"])),
+        # the hub runs the markets snapshot itself (atrium/markets_job.py): its words, not "nothing runs it"
+        from atrium import markets_job
+        mw = markets_job.cfg()["words"]
+        self.assertIn(html.escape(mw["none_missing"].format(file=SHIPPED["live"]["markets_file"])),
                       section(page, "markets"))
+        self.assertIn(html.escape(mw["never"]), section(page, "markets"))
         for key in ("credits", "today", "markets"):
             self.assertIsNone(re.search(r">[^<]*\d[^<]*<", unsourced(section(page, key))), key)
         self.assertIn(lw["nobody_working"], section(page, "cursors"))

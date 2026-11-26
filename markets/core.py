@@ -547,8 +547,10 @@ def build_snapshot_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
         for ticker in members:
             raw = _resolve_price_record(ticker, group)
             tickers.append(_snapshot_entry(ticker, group, raw))
+    # scope: where the prices come from (config "scope"; "offline fixture" = sample data), so a
+    # reader such as the Atrium Markets card can say so instead of passing them off as quotes
     payload = {"fetched_at": _iso_now(), "tickers": tickers, "footer": "Information only, not financial advice",
-               "insiders": _insiders.panel(cfg)}
+               "insiders": _insiders.panel(cfg), "scope": cfg.get("scope") or ""}
     return payload
 
 

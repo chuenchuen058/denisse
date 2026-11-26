@@ -468,6 +468,8 @@
     },
     "_markets_file": "The Markets card's data, in snapshot paths.hub under the served .review (markets/ writes it).",
     "markets_file": "markets.json",
+    "_markets_job": "The Markets card fills itself (Chuen, 25 Nov 2026): while the hub runs it runs `python -m markets snapshot` every interval_min (retry_min after a failure) with no window, and the card says when it last ran and why it failed. Read-only market data only. Every other key and word: atrium/config_defaults.json live.markets_job (laid under this one). on: false stops it.",
+    "markets_job": {"on": true, "interval_min": 60, "retry_min": 15, "timeout_s": 600},
     "tables": [
       "tasks",
       "waiting",
@@ -488,7 +490,9 @@
         "parked",
         "archive",
         "exams/scores.json",
-        "hub/suggestions_state.json"
+        "hub/suggestions_state.json",
+        "hub/markets.json",
+        "hub/markets_job.json"
       ],
       "vault": [
         "hot.md"
@@ -884,7 +888,9 @@
           {"agent": "codex", "label": "Codex", "lanes": ["codex"], "loops": []},
           {"agent": "claude", "label": "Claude", "lanes": ["claude"], "loops": ["roblox", "atrium"]}
         ],
-        "stale_min": 90, "min_samples": 3, "min_span_min": 15, "fit_h": 5
+        "stale_min": 90, "min_samples": 3, "min_span_min": 15, "fit_h": 5,
+        "_limit_left_pct": "A lane of a group whose provider reports a window at or below this % left (not yet reset) is Limited until that window resets: its lane card, the verdict, the Agents ready ring and the Limits card all read it from one place (live._collect via board.allowance_limits; 25 Nov 2026 Codex at 1% left said 'not limited' and 'Free'). Beside the reset: words.lane_out. No samples: no limit from this.",
+        "limit_left_pct": 2
       },
       "_idle": "Why a card about today's runs is empty (Today, Credits per task, a lane's Finished today), instead of 'no data yet' (Chuen, 18 Nov 2026: they said that all day while game mode had Orchestra paused). atrium/board.py idle_reason, first that applies: game mode on (orchestra/gamemode.py's state) -> words.gamemode; the runner's control_file says paused -> words.paused; the runner's uptime_file last_tick older than tick_stale_min minutes -> words.not_ticking; on battery while orchestra/config.json's battery_key is false -> words.battery; else words.no_runs. {last} = words.last_run with the newest run's end, or words.never. A limited lane's own card says words.lane_limited unless Orchestra is paused. time_today / time_other: strftime for those times. While game mode is on the board is not rebuilt, so live.dress swaps the game mode reason into the idle lines of the board it already has.",
       "idle": {
@@ -1169,8 +1175,8 @@
           "join": " · "
         }
       },
-      "_markets": "Tickers from snapshot paths.hub/<markets_file>. With no ticker to show the card says why: none_missing (the file was never written; 18 Nov 2026: nothing schedules `python -m markets snapshot`, and it still prices from sample data, so the card must not pretend), words.cant_read for a broken file, none_empty for a file with no tickers. Tickers from a file older than stale_hours get the stale line under them. time_today / time_other: strftime for the file's time.",
-      "markets": {"row_change": "{sign}{pct:.1f}%", "up": "+", "down": "",
+      "_markets": "Tickers from snapshot paths.hub/<markets_file>. With no ticker to show the card says why: none_missing (the file was never written; 18 Nov 2026: nothing schedules `python -m markets snapshot`, and it still prices from sample data, so the card must not pretend), words.cant_read for a broken file, none_empty for a file with no tickers. Tickers from a file older than stale_hours get the stale line under them. time_today / time_other: strftime for the file's time. price_keys: a ticker's price is the first of these it has (markets/ writes last_price; until 25 Nov 2026 the card read only price and showed none). Since 25 Nov 2026 the hub runs the snapshot itself (live.markets_job): the card's last line says when it last ran or why it failed, none_missing is the job's own words while it is on, and sample-data prices say so.",
+      "markets": {"row_change": "{sign}{pct:.1f}%", "up": "+", "down": "", "price_keys": ["price", "last_price"],
                   "none_missing": "No markets data · {file} has never been written (nothing runs `python -m markets snapshot`)",
                   "none_empty": "No tickers in {file} · written {time}",
                   "stale": "markets job last ran {time}",
