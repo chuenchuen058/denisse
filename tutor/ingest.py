@@ -48,6 +48,51 @@ _IN_PLACE_EXT = {e.lower() for e in _IN_PLACE["extensions"]}
 
 # -- state -------------------------------------------------------------------
 
+class Written(dict):
+    """state["written"] (note path -> fingerprint of what the tutor wrote
+    there) that knows which entries THIS run set and where the state is
+    saved. A run that loaded its state long ago (an ingest, a card run)
+    used to save its old copy over what a shorter run (a consult, a
+    progress run) had recorded meanwhile; the note then no longer fitted
+    its fingerprint and was taken for one he had edited (Chuen, 26 Nov
+    2026). So: notes.is_ours also asks fresh(), and save_state() merges."""
+
+    def __init__(self, data=(), source: str = ""):
+        super().__init__(data)
+        self.source = source
+        self.mine = set()
+
+    def __setitem__(self, key, value):
+        self.mine.add(key)
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key):
+        self.mine.add(key)
+        super().__delitem__(key)
+
+    def pop(self, key, *default):
+        self.mine.add(key)
+        return super().pop(key, *default)
+
+    def on_disk(self) -> dict:
+        try:
+            with open(self.source, encoding="utf-8") as f:
+                found = json.load(f).get("written")
+        except (OSError, ValueError, AttributeError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    def fresh(self, path: str):
+        """What the saved state says about `path` right now."""
+        return self.on_disk().get(path)
+
+    def merge(self) -> None:
+        """Take over every entry another run saved since; ours stay ours."""
+        for key, value in self.on_disk().items():
+            if key not in self.mine:
+                super().__setitem__(key, value)
+
+
 def load_state(paths: Paths) -> dict:
     """The ingest state: from the vault's Don area, else (not moved yet)
     from the old private place."""
@@ -58,12 +103,14 @@ def load_state(paths: Paths) -> dict:
         state = {}
     state.setdefault("files", {})
     state.setdefault("lectures", {})
-    state.setdefault("written", {})
+    state["written"] = Written(state.get("written") or {}, paths.state_file())
     return state
 
 
 def save_state(paths: Paths, state: dict) -> None:
     os.makedirs(paths.data_dir, exist_ok=True)
+    if isinstance(state.get("written"), Written):
+        state["written"].merge()
     tmp = paths.state_file() + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, ensure_ascii=False)

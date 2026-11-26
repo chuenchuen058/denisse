@@ -8,32 +8,145 @@ one. The frontmatter carries name/description/updated/tags as the contract
 asks, with a name slug unique to the module and week.
 
 Overwrite rule (the same as study_brief.py's drafts): the state remembers
-the hash of every note she wrote. A note on disk whose hash differs is his
--- edited or written by him -- and is never touched; her new version goes
-beside it with a copy suffix and its own name slug.
+a fingerprint of every note she wrote. A note on disk that no longer fits
+it is his -- edited or written by him -- and is never touched; her new
+version goes beside it with a copy suffix and its own name slug.
+
+The fingerprint is of the note's normalised text (tutor.json note.ours),
+so line endings, a BOM, trailing blanks or a tool rewriting the front
+matter's dates or list layout are not taken for an edit of his (Chuen,
+26 Nov 2026: copies appeared beside notes he had never touched).
 """
 from __future__ import annotations
 
 import datetime as dt
 import hashlib
 import os
+import re
 
 from .conf import CONFIG, Module, tutor_name
 
 _N = CONFIG["note"]
 _P = CONFIG["paths"]
+_O = _N["ours"]
+_FRONT = re.compile(_O["front"])
+_FRONT_KEY = re.compile(_O["front_key"])
+_FRONT_ITEM = re.compile(_O["front_item"])
+_FRONT_INLINE = re.compile(_O["front_inline_list"])
 
 
 def _hash_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def file_hash(path: str) -> str:
+def _unquote(value: str) -> str:
+    value = value.strip()
+    for q in _O["front_quotes"]:
+        if len(value) >= 2 * len(q) and value.startswith(q) and value.endswith(q):
+            return value[len(q):-len(q)]
+    return value
+
+
+def _front(block: str) -> str:
+    """The front matter as 'key: value' lines that read the same however a
+    tool laid them out: ignored keys gone, a list in one form, no quotes."""
+    entries = []  # [key, value, list items]
+    for line in block.split("\n"):
+        key = _FRONT_KEY.match(line)
+        item = _FRONT_ITEM.match(line)
+        if key:
+            entries.append([key.group(1), key.group(2).strip(), []])
+        elif item and entries:
+            entries[-1][2].append(item.group(1))
+        elif line.strip():  # a value carried over a line, or a line that is no key at all
+            if entries:
+                entries[-1][1] = (entries[-1][1] + " " + line.strip()).strip()
+            else:
+                entries.append(["", line.strip(), []])
+    ignore = {k.lower() for k in _O["front_ignore_keys"]}
+    out = []
+    for key, value, items in entries:
+        if key.lower() in ignore:
+            continue
+        inline = _FRONT_INLINE.match(value)
+        if inline and not items:
+            items, value = [x for x in inline.group(1).split(_O["front_list_sep"].strip()) if x.strip()], ""
+        if items and not value:
+            value = _O["front_list"].format(items=_O["front_list_sep"].join(_unquote(x) for x in items))
+        else:
+            value = _unquote(value)
+        out.append(f"{key}: {value}")
+    return "\n".join(sorted(out) if _O["front_sort"] else out)
+
+
+def normalise(text: str) -> str:
+    """`text` with everything a tool may change without it being an edit
+    of his taken out (note.ours); what is left differs only by a real edit."""
+    if _O["strip_bom"]:
+        text = text.lstrip("﻿")
+    if _O["line_endings"]:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    front = _FRONT.match(text)
+    if front:
+        text = "---\n" + _front(front.group(1)) + "\n---\n" + text[front.end():]
+    if _O["trailing_space"]:
+        text = "\n".join(line.rstrip() for line in text.split("\n"))
+    if _O["end_newlines"]:
+        text = text.rstrip("\n") + "\n"
+    return text
+
+
+def fingerprint(text: str) -> str:
+    """What the state keeps for a note she wrote: the scheme, then the hash
+    of the normalised text."""
+    return _O["scheme"] + _hash_text(normalise(text))
+
+
+def read(path: str) -> str | None:
+    """The note's text as it is on disk (line endings kept), None if unreadable."""
     try:
-        with open(path, encoding="utf-8-sig", errors="replace") as f:
-            return _hash_text(f.read())
+        with open(path, encoding="utf-8-sig", errors="replace", newline="") as f:
+            return f.read()
     except OSError:
-        return ""
+        return None
+
+
+def matches(text: str, stored: str | None) -> bool:
+    """Does `text` fit a stored fingerprint? One without the scheme is from
+    before normalising: the hash of the raw text, line endings aside."""
+    if not stored:
+        return False
+    if stored.startswith(_O["scheme"]):
+        return fingerprint(text) == stored
+    return _hash_text(text.replace("\r\n", "\n").replace("\r", "\n")) == stored
+
+
+def is_ours(path: str, written) -> bool:
+    """Is the file at `path` what she last wrote there? Checked against
+    `written` and, when it can say (ingest.Written.fresh), against the state
+    as it is on disk NOW: another tutor run may have written the note since
+    this one loaded its state, and that is no edit of his either."""
+    text = read(path)
+    if text is None:
+        return False
+    known = [written.get(path)]
+    fresh = getattr(written, "fresh", None)
+    if callable(fresh):
+        known.append(fresh(path))
+    return any(matches(text, stored) for stored in known)
+
+
+def copy_path(path: str) -> str:
+    stem, ext = os.path.splitext(path)
+    return stem + _N["copy_suffix"] + ext
+
+
+def original_path(copy: str) -> str | None:
+    """The note a '<note><copy_suffix>' file stands beside; None if `copy` is no copy."""
+    stem, ext = os.path.splitext(copy)
+    if not stem.endswith(_N["copy_suffix"]):
+        return None
+    return stem[:-len(_N["copy_suffix"])] + ext
 
 
 def _rel(vault: str, path: str) -> str:
@@ -122,35 +235,45 @@ def render(vault: str, module: Module, week: int, result: dict, sources: list,
 
 def write(path: str, text: str, written: dict) -> tuple:
     """Write `text` at `path` unless a file there isn't hers. Returns
-    (path_written, kept_his). `written` maps path -> hash of what she last
-    wrote there and is updated in place."""
+    (path_written, kept_his). `written` maps path -> fingerprint of what she
+    last wrote there and is updated in place."""
     kept = False
-    if os.path.exists(path) and file_hash(path) != written.get(path):
-        stem, ext = os.path.splitext(path)
-        copy = stem + _N["copy_suffix"] + ext
+    if os.path.exists(path) and not is_ours(path, written):
+        copy = copy_path(path)
         # The copy must not share the original's frontmatter name either.
         text = _rename(text)
-        if os.path.exists(copy) and file_hash(copy) != written.get(copy):
+        if os.path.exists(copy) and not is_ours(copy, written):
             raise FileExistsError(f"{copy} exists and isn't Denisse's either")
         path, kept = copy, True
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
-    written[path] = _hash_text(text)
+    written[path] = fingerprint(text)
     return path, kept
 
 
-def _rename(text: str) -> str:
-    """'name: x' in the frontmatter -> 'name: x<copy_name_suffix>'."""
+def _rename(text: str, back: bool = False) -> str:
+    """'name: x' in the frontmatter -> 'name: x<copy_name_suffix>'; `back`
+    takes the suffix off again (a copy folded back into its note)."""
     head, sep, rest = text.partition("\n---")
     if not sep:
         return text
     lines = head.splitlines()
+    suffix = _N["copy_name_suffix"]
     for i, line in enumerate(lines):
         if line.startswith("name:"):
-            lines[i] = line.rstrip() + _N["copy_name_suffix"]
+            line = line.rstrip()
+            if not back:
+                lines[i] = line + suffix
+            elif line.endswith(suffix):
+                lines[i] = line[:-len(suffix)]
             break
     return "\n".join(lines) + sep + rest
+
+
+def unrename(text: str) -> str:
+    """A copy's text under its note's own name."""
+    return _rename(text, back=True)
 
 
 def render_index(vault: str, module: Module, lectures: dict, topic_map: dict, today: dt.date,

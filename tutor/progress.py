@@ -421,6 +421,10 @@ def run(paths: Paths, modules: list | None = None, today: dt.date | None = None,
     touched.append(path)
     say(_fmt(_SAY["study_note"], path=path))
     touched += don.refresh(paths, state, every, today, say=say)
+    # The refresh rewrote Don's notes: without their new fingerprints saved, the next run of
+    # anything takes every one of them for a note he edited and writes a copy beside it.
+    ingest.save_state(paths, state)
+    touched.append(paths.state_file())
     return {"records": recs, "rows": rows, "touched": touched}
 
 

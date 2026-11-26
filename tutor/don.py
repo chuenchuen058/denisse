@@ -24,7 +24,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 
 from . import conf, notes
@@ -139,6 +141,98 @@ def not_ours(state: dict, path: str, exc: Exception, say=print, **where) -> bool
 def said_ours(state: dict, path: str) -> None:
     """The file is the tutor's again: a later clash is said again."""
     state.get(CONFIG["rules"]["not_ours_once"]["state_key"], {}).pop(path, None)
+
+
+# -- copies beside a note: fold them back ---------------------------------------
+
+def _git(vault: str, *args) -> str | None:
+    """Read-only git in the vault: its output, or None when it can't say."""
+    proof = CONFIG["note"]["ours"]["git_proof"]
+    try:
+        done = subprocess.run(["git", *args], cwd=vault, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=proof["timeout_s"],
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _own_subjects() -> list:
+    """The subject line of every commit the tutor makes, as patterns."""
+    proof = CONFIG["note"]["ours"]["git_proof"]
+    mark = "\0"
+    return [re.compile(re.escape(tpl.format(**ctx(), module=mark)).replace(re.escape(mark), proof["module_pattern"]))
+            for tpl in _G["messages"].values()]
+
+
+def committed_as_written(paths: Paths, path: str) -> bool:
+    """Is the file exactly what one of the tutor's own vault commits put
+    there? Then nobody edited it since, whatever the state's fingerprint
+    says (it was lost, or saved over by an older run)."""
+    proof = CONFIG["note"]["ours"]["git_proof"]
+    vault = os.path.abspath(paths.vault)
+    if not proof["enabled"] or not os.path.exists(os.path.join(vault, _G["repo_marker"])) \
+            or not notes._inside(vault, path):
+        return False
+    rel = os.path.relpath(os.path.abspath(path), vault).replace(os.sep, "/")
+    blob = _git(vault, "hash-object", "--", rel)
+    log = blob and _git(vault, "log", "-n", str(proof["max_commits"]), "--find-object=" + blob,
+                        "--format=%H%x09%s", "--", rel)
+    if not blob or not log:
+        return False
+    subjects = _own_subjects()
+    for line in log.splitlines():
+        sha, _tab, subject = line.partition("\t")
+        if any(p.fullmatch(subject) for p in subjects) and _git(vault, "rev-parse", f"{sha}:{rel}") == blob:
+            return True
+    return False
+
+
+def fold_copies(paths: Paths, state: dict, say=print) -> list:
+    """Every '<note><copy_suffix>' copy in the Don area whose note AND copy
+    are both the tutor's own, unedited: the copy's text goes into the note
+    (under the note's name) and the copy is removed. A side with an edit of
+    his: both are kept, said once. Returns the paths changed or removed."""
+    fold = CONFIG["note"]["ours"]["fold"]
+    if not fold["enabled"]:
+        return []
+    written, out = state.setdefault("written", {}), []
+    said = state.setdefault(fold["state_key"], {})
+    area = os.path.abspath(paths.don_dir)
+    for copy in sorted(written):
+        path = notes.original_path(copy)
+        if path is None or not notes._inside(area, copy) or not os.path.isfile(copy):
+            continue
+
+        def ours(p):
+            return notes.is_ours(p, written) or committed_as_written(paths, p)
+        his = [_SAY[key] for key, p in (("kept_both_note", path), ("kept_both_copy", copy))
+               if os.path.exists(p) and not ours(p)]
+        if his:
+            if copy not in said:
+                said[copy] = dt.date.today().isoformat()
+                say(_SAY["kept_both"].format(path=path, copy=copy, which=_SAY["kept_both_sep"].join(his)))
+            continue
+        text = notes.read(copy)
+        if text is None:
+            continue
+        text = notes.unrename(text.replace("\r\n", "\n").replace("\r", "\n"))
+        try:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            os.replace(tmp, path)
+            os.remove(copy)
+        except OSError as exc:
+            say(_SAY["failed"].format(module=_stem(path), week="-", why=exc))
+            continue
+        written[path] = notes.fingerprint(text)
+        written.pop(copy, None)
+        said.pop(copy, None)
+        said_ours(state, path)
+        say(_SAY["folded"].format(copy=copy, path=path))
+        out += [path, copy]
+    return out
 
 
 def _module_notes(paths: Paths, module: Module) -> list:
@@ -284,7 +378,7 @@ def refresh(paths: Paths, state: dict, modules: list | None = None, today: dt.da
     about) and then the hub. Returns the paths written."""
     today = today or dt.date.today()
     modules = conf.modules(paths) if modules is None else modules
-    out = []
+    out = fold_copies(paths, state, say)  # first: a note folded back is the tutor's again and is rewritten below
     for module in modules:
         if has_data(paths, module, state):
             path = write_note(progress_path(paths, module), render_progress(paths, module, state, today), state, say)
@@ -292,7 +386,7 @@ def refresh(paths: Paths, state: dict, modules: list | None = None, today: dt.da
                 say(_SAY["progress"].format(path=path))
                 out.append(path)
     path = write_note(hub_path(paths), render_hub(paths, modules, today), state, say)
-    return out + ([path] if path else [])
+    return list(dict.fromkeys(out + ([path] if path else [])))
 
 
 # -- the learner model ---------------------------------------------------------
@@ -346,9 +440,12 @@ def commit(paths: Paths, files: list, what: str, module: Module | None = None, s
     rels = []
     for f in files:
         full = os.path.abspath(f)
-        if not notes._inside(vault, full) or not os.path.exists(full):
+        if not notes._inside(vault, full):
             continue
         rel = os.path.relpath(full, vault).replace(os.sep, "/")
+        # A file that is gone is committed too when git tracks it (a copy folded back into its note).
+        if not os.path.exists(full) and not _git(vault, "ls-files", "--", ":(literal)" + rel):
+            continue
         if rel.split("/")[0] in _G["never_dirs"] or rel in rels:
             continue
         rels.append(rel)
