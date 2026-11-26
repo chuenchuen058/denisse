@@ -328,7 +328,11 @@ class RelaunchTest(Base):
                 mock.patch.object(sys, "orig_argv", ["python", "-m", "atrium", "live"], create=True), \
                 mock.patch.object(self.live.usage_ledger, "background"), \
                 mock.patch.object(self.live.cursors, "background"), \
+                mock.patch.object(self.live.markets_job, "tick"), \
+                mock.patch.dict(self.live.markets_job._STARTED, clear=True), \
                 mock.patch("builtins.print"):
+            # serve starts the Markets job's thread too: never a real snapshot from here (tick is
+            # faked), and none left behind for the tests after this one (checked below)
             done = {}
             t = threading.Thread(target=lambda: done.setdefault("rc", self.live.serve()), daemon=True)
             t.start()
@@ -373,8 +377,12 @@ class RelaunchTest(Base):
             gaps = [(b - a).total_seconds() for a, b in zip(began, began[1:])]
             self.assertTrue(gaps and min(gaps) >= REL["retry_after_s"], gaps)
             self.assertTrue(t.is_alive())  # the hub serves on
+            job = self.live.markets_job._STARTED.get("thread")
+            self.assertTrue(job is not None and job.is_alive())  # the hub's own Markets job ran with it
             up.server.shutdown()  # no restart asked: serve returns
             t.join(10)
+            job.join(10)
+            self.assertFalse(job.is_alive())  # and ended with it: no thread outlives the hub
         self.assertEqual(done.get("rc"), 0)
         self.assertIs(self.upkeep.Upkeep.start, real_start)
 

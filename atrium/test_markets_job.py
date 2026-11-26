@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from unittest import mock
 
 from atrium import markets_job
@@ -31,6 +32,11 @@ class Base(BoardBase):
         w(self.review, "state.json", json.dumps({"tasks": {}, "days": {}, "lanes": {}}))
         self.c = markets_job.cfg()
         self.W = self.c["words"]
+        # the scheduler thread is per process: none taken over from a test that ran before this
+        # one, and none this test starts left for the next
+        p = mock.patch.dict(markets_job._STARTED, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
 
     def data(self):
         return self.review / "hub" / FILE
@@ -183,6 +189,84 @@ class ThreadTest(Base):
             stop.set()
             t.join(5)
             self.assertFalse(t.is_alive())
+
+    def test_an_unreadable_config_waits_the_defaults_files_check(self):
+        """config.json half-written at the moment the loop reads it: the thread lives on and waits
+        the defaults file's check_s (no number of its own in the code)."""
+        from atrium import conf
+        self.edit(lambda live: live["markets_job"].update(first_delay_s=0))
+        real, n = markets_job.cfg, []
+
+        def flaky():
+            n.append(1)
+            if len(n) > 2:  # start() asks whether it is on, the loop reads first_delay_s: then broken
+                raise ValueError("half-written")
+            return real()
+
+        class Stop(threading.Event):
+            waits: list = []
+
+            def wait(self, timeout=None):
+                self.waits.append(timeout)
+                return super().wait(timeout)
+
+        stop, ticked = Stop(), threading.Event()
+        with mock.patch.object(markets_job, "tick", side_effect=lambda: ticked.set()), \
+                mock.patch.object(markets_job, "cfg", flaky):
+            t = markets_job.start(stop)
+            self.addCleanup(stop.set)
+            self.assertTrue(ticked.wait(5))
+            for _ in range(100):
+                if len(stop.waits) > 1:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(t.is_alive())
+            self.assertEqual(stop.waits[1], float(conf.defaults()["live"]["markets_job"]["check_s"]))
+            stop.set()
+            t.join(5)
+            self.assertFalse(t.is_alive())
+
+    def test_a_stopped_thread_is_not_taken_as_started(self):
+        """The leak behind the order-dependent test_off_runs_nothing (26 Nov 2026): a hub that had
+        stopped left its thread on record, so start() handed it back even with the job off."""
+        self.edit(lambda live: live["markets_job"].update(first_delay_s=3600))
+        one_stop, two_stop = threading.Event(), threading.Event()
+        with mock.patch.object(markets_job, "tick"):
+            one = markets_job.start(one_stop)
+            self.assertIs(markets_job.start(), one)  # running: once per process
+            one_stop.set()  # asked to stop: no longer the job, even before the thread has ended
+            two = markets_job.start(two_stop)
+            self.addCleanup(two_stop.set)
+            self.assertIsNot(two, one)
+            one.join(5)
+            self.assertFalse(one.is_alive())
+            two_stop.set()
+            two.join(5)
+            self.edit(lambda live: live["markets_job"].update(on=False))
+            self.assertIsNone(markets_job.start())  # off, after one that ran: still nothing
+
+    def test_the_hub_stops_its_job_when_it_stops_serving(self):
+        self.edit(lambda live: live["markets_job"].update(first_delay_s=3600))
+        srv = self.live.make_server()
+        with mock.patch.object(markets_job, "tick"), \
+                mock.patch.object(self.live, "make_server", return_value=srv), \
+                mock.patch.object(self.live.usage_ledger, "background"), \
+                mock.patch.object(self.live.cursors, "background"), \
+                mock.patch.object(self.live.upkeep.Upkeep, "start", lambda up: up), \
+                mock.patch("builtins.print"):
+            t = threading.Thread(target=self.live.serve, daemon=True)
+            t.start()
+            for _ in range(100):
+                if markets_job._STARTED.get("thread"):
+                    break
+                time.sleep(0.05)
+            job = markets_job._STARTED["thread"]
+            self.assertTrue(job.is_alive())
+            srv.shutdown()
+            t.join(10)
+            job.join(10)
+            self.assertFalse(t.is_alive())
+            self.assertFalse(job.is_alive())
 
 
 if __name__ == "__main__":

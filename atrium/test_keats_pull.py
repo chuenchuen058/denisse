@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from atrium import keats_pull, live, run_claude
+from atrium import conf, keats_pull, live, run_claude
 
 NOW = dt.datetime(2026, 11, 24, 18, 30)
 
@@ -23,7 +23,9 @@ class KeatsPullTests(unittest.TestCase):
         self.files = {"profile": self.root, "log": self.root / "pull.log",
                       "state": self.root / "pull-state.json", "lock": self.root / "pull.lock"}
         base = keats_pull.cfg()  # the defaults file under this checkout's config
-        self.assertFalse(base["on"], "the button ships off")
+        # off as shipped is the defaults file's word; this checkout's config.json may turn it on
+        # (Chuen's did on 26 Nov 2026, and every test here then failed in setUp)
+        self.assertFalse(conf.defaults()["live"]["keats"]["on"], "the button ships off")
         self.c = copy.deepcopy(base)
         self.c["on"] = True
         for target, value in [("cfg", lambda: self.c), ("paths", lambda: self.files)]:

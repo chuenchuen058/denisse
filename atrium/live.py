@@ -1036,7 +1036,8 @@ def serve(port: int | None = None, open_browser: bool = False, browser: str | No
     # a page build waits on neither the catch-up through the session logs nor git in the worktrees
     usage_ledger.background(True)
     cursors.background(True)
-    _safe(markets_job.start, None)  # the Markets card's snapshot, on its own interval (off: nothing)
+    job_stop = threading.Event()  # set when this hub stops serving: the job's thread ends with it
+    _safe(markets_job.start, None, job_stop)  # the Markets card's snapshot, on its own interval (off: nothing)
     where = url(srv.server_address[1])
     print(where, flush=True)
     if open_browser:
@@ -1053,6 +1054,7 @@ def serve(port: int | None = None, open_browser: bool = False, browser: str | No
         try:
             run(srv)
             up.stop.set()
+            job_stop.set()
             return 0
         except OSError as exc:  # the new hub could not be started: this one serves on, and says so
             print(f"restart failed: {exc}", file=sys.stderr, flush=True)

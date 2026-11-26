@@ -170,15 +170,22 @@ def tick(now: dt.datetime | None = None, run=subprocess.run) -> dict | None:
 
 
 def start(stop: threading.Event | None = None) -> threading.Thread | None:
-    """The scheduler thread (once per process): first_delay_s after the hub starts, then every
-    check_s it ticks. A tick that raises costs that tick only. None: off."""
-    if _STARTED.get("thread") or not on():
-        return _STARTED.get("thread")
+    """The scheduler thread (one at a time per process): first_delay_s after the hub starts, then
+    every check_s it ticks. A tick that raises costs that tick only. None: off. Setting stop ends
+    it (live.serve does when the hub stops serving); one that was stopped or has died no longer
+    counts as started, so it is neither handed back nor in the way of the next one."""
+    t = _STARTED.get("thread")
+    if t is not None and t.is_alive() and not _STARTED["stop"].is_set():
+        return t
+    _STARTED.clear()
+    if not on():
+        return None
     stop = stop or threading.Event()
 
     def loop():
         if stop.wait(float(cfg()["first_delay_s"])):
             return
+        wait = None
         while True:
             try:
                 tick()
@@ -186,13 +193,15 @@ def start(stop: threading.Event | None = None) -> threading.Thread | None:
                 pass
             try:
                 wait = float(cfg()["check_s"])
-            except Exception:  # noqa: BLE001
-                wait = 60.0
+            except Exception:  # noqa: BLE001 -- config.json unreadable just now: the last wait
+                # that was read, or the defaults file's
+                if wait is None:
+                    wait = float(conf.defaults()["live"]["markets_job"]["check_s"])
             if stop.wait(wait):
                 return
 
     t = threading.Thread(target=loop, name="atrium-markets-job", daemon=True)
-    _STARTED["thread"] = t
+    _STARTED.update(thread=t, stop=stop)
     t.start()
     return t
 

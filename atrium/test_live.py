@@ -99,6 +99,9 @@ class LiveBase(unittest.TestCase):
                 src["root"] = str(self.tmp / "logs" / src["kind"])
         cfg["live"]["board"]["roadmaps"]["projects"] = []  # the Projects card: no real repo (test_projects sets its own)
         cfg["live"]["board"]["loop"]["projects"] = []  # the Loop card: no real loop log (test_loop sets its own)
+        # the KEATS pull row: off as shipped (the defaults file), whatever this checkout's config.json
+        # says, so no test reads the real pull log and state under the keats profile
+        cfg["live"]["board"].pop("keats", None)
         for src in cfg.get("suggest", {}).get("sources", []):  # the Do next card: no files outside the temp vault
             src["root"] = "vault"
         (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")
