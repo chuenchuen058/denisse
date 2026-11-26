@@ -403,7 +403,7 @@
       "fill": true,
       "spans": {"span2": 2, "span4": 4},
       "count": {"do_next": {"items": "ul.do-next > li", "inner": "ul.do-next", "per": 1, "min": 1, "max": 4}},
-      "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors"]},
+      "light": {"chars": 160, "span": 1, "skip": "h3, details[data-src], .sg-mode", "except": ["tree", "cursors", "dive"]},
       "fit": true,
       "rings": {"columns": {"wide": 5, "narrow": 2, "phone": 1}, "quiet_span": 2, "join": " · ", "text": "{value} {label}", "lead": "{idle}"}
     },
