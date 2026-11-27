@@ -189,7 +189,7 @@ const ctx = vm.createContext({document, location: {search: "", reload() { reload
   fetch(url) { return new Promise(res => asks.push(d => res({ok: true, json: () => Promise.resolve(d)}))); }});
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
 ctx.draw = () => {}; ctx.tick = () => {}; ctx.stamp = () => {}; ctx.outdated = () => {};
-const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };  // turns, not 0 ms timers (test_fresh's LATE)
 const steps = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
 const S = () => streams[streams.length - 1];
 const out = [];

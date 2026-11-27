@@ -46,6 +46,41 @@ def stamp(t):
     return t.isoformat(timespec="seconds")
 
 
+NOW_FILE = "fixture-now.txt"  # beside the template's repos: the time its commits were dated from
+
+
+def hourly_repos(root):
+    """DigestTest's vault and repo: an old and a recent commit in each (testing_git.from_template)."""
+    v, r = root / "vault", root / "repo"
+    now = dt.datetime.now().replace(microsecond=0)
+    recent, old = now - dt.timedelta(minutes=30), now - dt.timedelta(hours=5)
+    for d in (v, r):
+        d.mkdir()
+        git(d, "init", "-q")
+    commit(v, "hot.md", "# Hot\n", "vault: an old commit", old)
+    commit(v, "Atlas/Academic/SEM 1 Modules/Maths/Maths Week 3.md", "notes\n",
+           "Don: Maths week 3 tutor note", recent)
+    commit(r, "a.py", "x = 1\n", "an old repo commit", old)
+    commit(r, "b.py", "y = 2\n", "tray: fix the mic toggle", recent)
+    w(root, NOW_FILE, stamp(now))
+
+
+def weekly_repos(root):
+    """WeeklyDigestTest's vault, Denisse repo and project, with the project's week of commits."""
+    v, r, p = root / "vault", root / "denisse", root / "proj"
+    start, end = WeeklyDigestTest.START, WeeklyDigestTest.END
+    for d in (v, r, p):
+        d.mkdir()
+        git(d, "init", "-q")
+    commit(v, "hot.md", "# Hot\n", "vault: first", start - dt.timedelta(days=30))
+    commit(p, "ROADMAP.md", ROADMAP_V1, "roadmap: v1", start - dt.timedelta(hours=12))
+    commit(p, "y.py", "y\n", "just before the week", start - dt.timedelta(seconds=1))
+    commit(p, "x.py", "x\n", "at the week's first second", start)
+    commit(p, "ROADMAP.md", ROADMAP_V2, "roadmap: tick Alpha, add Echo, drop Charlie",
+           start + dt.timedelta(days=1))
+    commit(p, "ROADMAP.md", ROADMAP_V3, "roadmap: tick Bravo at the next week's start", end)
+
+
 class DigestTest(unittest.TestCase):
     def setUp(self):
         testing_git.hermetic_git(self)  # first: no inherited GIT_* reaches a real repo
@@ -56,17 +91,13 @@ class DigestTest(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {**GIT_ENV, "DENISSE_VAULT": str(self.v),
                                                 "ATRIUM_CONFIG": str(self.cfg_path)})
         self.env.start()
-        for d in (self.v, self.r):
-            d.mkdir()
-            git(d, "init", "-q")
-        self.now = dt.datetime.now().replace(microsecond=0)
+        # the two repos and their four commits are made once for the class and copied for each
+        # test (ten git processes a test on Windows was most of this class's time); the clock the
+        # commits were dated from comes with the copy, so every test's "now" fits them
+        testing_git.from_template(self, self.tmp, hourly_repos)
+        self.now = dt.datetime.fromisoformat((self.tmp / NOW_FILE).read_text(encoding="utf-8"))
         self.recent, self.old = self.now - dt.timedelta(minutes=30), self.now - dt.timedelta(hours=5)
         self.write_cfg()
-        commit(self.v, "hot.md", "# Hot\n", "vault: an old commit", self.old)
-        commit(self.v, "Atlas/Academic/SEM 1 Modules/Maths/Maths Week 3.md", "notes\n",
-               "Don: Maths week 3 tutor note", self.recent)
-        commit(self.r, "a.py", "x = 1\n", "an old repo commit", self.old)
-        commit(self.r, "b.py", "y = 2\n", "tray: fix the mic toggle", self.recent)
         w(self.r, ".review/runner.log", "\n".join([
             f"{stamp(self.old)} PASS old-task after 9s (attempt 1, $9.00) prompt x",
             f"{stamp(self.recent)} START t-one lane=codex weight=heavy",
@@ -255,17 +286,7 @@ class WeeklyDigestTest(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {**GIT_ENV, "DENISSE_VAULT": str(self.v),
                                                 "ATRIUM_CONFIG": str(self.cfg_path)})
         self.env.start()
-        for d in (self.v, self.r, self.p):
-            d.mkdir()
-            git(d, "init", "-q")
-        commit(self.v, "hot.md", "# Hot\n", "vault: first", self.START - dt.timedelta(days=30))
-        s = dt.timedelta(seconds=1)
-        commit(self.p, "ROADMAP.md", ROADMAP_V1, "roadmap: v1", self.START - dt.timedelta(hours=12))
-        commit(self.p, "y.py", "y\n", "just before the week", self.START - s)
-        commit(self.p, "x.py", "x\n", "at the week's first second", self.START)
-        commit(self.p, "ROADMAP.md", ROADMAP_V2, "roadmap: tick Alpha, add Echo, drop Charlie",
-               self.START + dt.timedelta(days=1))
-        commit(self.p, "ROADMAP.md", ROADMAP_V3, "roadmap: tick Bravo at the next week's start", self.END)
+        testing_git.from_template(self, self.tmp, weekly_repos)  # built once for the class, copied here
         self.v2 = git(self.p, "log", "--format=%h", "-n1", "--grep=tick Alpha").strip()[:7]
         w(self.p, ".claude-loop/loop.log", "\n".join([
             "2026-11-14 09:00:00 session 9 (opus): Old item before the week",

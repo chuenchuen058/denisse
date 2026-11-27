@@ -57,7 +57,7 @@ class ProbeTest(unittest.TestCase):
 
     def serve(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), Ok)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True)  # shutdown() waits one poll
         t.start()
         self.addCleanup(t.join, 5)  # cleanups run last first: shutdown, close, then the join
         self.addCleanup(srv.server_close)
@@ -75,8 +75,9 @@ class ProbeTest(unittest.TestCase):
 
     def test_nothing_listening_is_down(self):
         self.write(free_port())
-        self.assertFalse(self.P.listening(timeout=1))
-        self.assertFalse(self.P.answering(timeout=1))
+        # Windows gives a refused loopback connect its whole timeout before it says no
+        self.assertFalse(self.P.listening(timeout=0.3))
+        self.assertFalse(self.P.answering(timeout=0.3))
 
     def test_start_runs_the_configured_args_with_the_windowless_sibling(self):
         self.write(4321, start_args=["-m", "somewhere", "--at", "{host}:{port}"], windowless_exe="quiet.exe",

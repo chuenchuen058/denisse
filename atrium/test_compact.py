@@ -27,6 +27,10 @@ CX = BOARD["compact"]
 LONG = "Steal a Specimen with an extraordinarily long project name that never fits on one phone line"
 LONG_WORD = "Supercalifragilisticexpialidociousprojectnamewithoutanyspaces"
 CHANNEL = "msedge"  # the browser on this laptop (Playwright's own Chromium is not downloaded)
+# Every page here is on 127.0.0.1. Without this Edge looks for a proxy (Windows' "automatically
+# detect settings") before the first request of each new page: 0.9 s a page, measured 26 Nov 2026,
+# and most of the browser checks' time (one check opens 18 pages).
+LAUNCH_ARGS = ["--no-proxy-server"]
 
 
 def items(done=3, todo=2):
@@ -122,7 +126,7 @@ def browser():
     if _PW["browser"] is None and not _PW["why"]:
         try:
             _PW["pw"] = sync_playwright().start()
-            _PW["browser"] = _PW["pw"].chromium.launch(channel=CHANNEL)
+            _PW["browser"] = _PW["pw"].chromium.launch(channel=CHANNEL, args=LAUNCH_ARGS)
         except Exception as exc:  # noqa: BLE001 -- no browser here: the checks skip, saying why
             _PW["why"] = f"no {CHANNEL} browser for Playwright: {type(exc).__name__}"
     return _PW["browser"]

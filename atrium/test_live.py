@@ -94,6 +94,9 @@ class LiveBase(unittest.TestCase):
         self.review.mkdir(), self.vault.mkdir()
         cfg = copy.deepcopy(SHIPPED)
         cfg["live"].update(port=0, poll_s=0.05, keepalive_s=0.5, refresh_s=3600)
+        # stopping a test's server: the accept loop and an idle connection look up every 20 ms,
+        # not every 0.5 s and 0.2 s as shipped (about 0.6 s a test, over some 300 tests that serve)
+        cfg["live"].setdefault("server", {}).update(accept_poll_s=0.02, idle_poll_s=0.02)
         for src in cfg["live"]["board"]["tokens"]["sources"]:  # the tokens card: no real session logs
             if "root" in src:
                 src["root"] = str(self.tmp / "logs" / src["kind"])

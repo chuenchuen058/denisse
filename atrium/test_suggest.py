@@ -701,7 +701,7 @@ const state = () => Object.fromEntries(["A", "B"].filter(id => btns.some(b => b.
   return [id, {disabled: mine.map(b => b.disabled), busy: mine[0].attrs["aria-busy"], gone: mine[0].row.cls.has("gone"),
                said: saids.find(s => s.dataset.sgSaid === id).textContent}];
 }));
-const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };  // turns, not 0 ms timers (test_fresh's LATE)
 (async () => {
   const out = {};
   redraw(["A", "B"]);

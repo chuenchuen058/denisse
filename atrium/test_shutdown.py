@@ -363,7 +363,7 @@ class BodyCapTest(ServerBase):
 
 class ConfigTest(ServerBase):
     def test_the_defaults_block_has_every_key(self):
-        for k in ("idle_s", "drain_s", "write_s", "close_s", "close_poll_s", "max_body_bytes",
+        for k in ("accept_poll_s", "idle_s", "idle_poll_s", "drain_s", "write_s", "close_s", "close_poll_s", "max_body_bytes",
                   "too_big_status", "draining_status"):
             self.assertIn(k, DEF)
         self.assertEqual(sorted(DEF["words"]), ["bad_length", "draining", "too_big"])

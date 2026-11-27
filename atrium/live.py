@@ -903,6 +903,11 @@ class LiveServer(ThreadingHTTPServer):
         self.tracking = threading.Lock()  # conns and handlers (accepting never waits on a write)
         super().__init__(*a, **k)
 
+    def serve_forever(self, poll_interval=None):
+        """shutdown() returns once the accept loop looks up, so within accept_poll_s (it was
+        socketserver's own half second, paid by every stop and by every test that serves)."""
+        super().serve_forever(float(_server()["accept_poll_s"]) if poll_interval is None else poll_interval)
+
     def process_request(self, request, client_address):
         t = threading.Thread(target=self.process_request_thread, args=(request, client_address),
                              daemon=True)

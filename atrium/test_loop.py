@@ -1087,7 +1087,7 @@ const state = () => ({disabled: rows.map(b => b.disabled), busy: rows.map(b => b
   out.redrawn = state();
   out.posts = posts;
   answer({ok: true, json: () => Promise.resolve({ok: true, said: "Started it"})});
-  for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0));
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));  // turns, not 0 ms timers (test_fresh's LATE)
   out.answered = state();
   redraw();
   out.after = state();

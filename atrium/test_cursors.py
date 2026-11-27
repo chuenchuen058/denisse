@@ -38,20 +38,28 @@ def tree(root: Path) -> dict:
     return {str(p): (p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(root.rglob("*")) if p.is_file()}
 
 
+def base_repo(root):
+    """The Denisse repo every test starts from: one commit on master (testing_git.from_template)."""
+    repo = testing_git.init_repo(root / "denisse", "-b", "master")
+    for rel in ("orchestra/runner.py", "atrium/live.py", "README.md", "eval/cases.py"):
+        w(repo, rel, "base\n")
+    w(repo, "orchestra/config.json", json.dumps({"conflict_ignore_prefixes": [".venv/"],
+                                                 "lane_slots": {"claude": 2, "copilot": 1, "codex": 1}}))
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "base")
+
+
 class CursorsTest(unittest.TestCase):
     def setUp(self):
         testing_git.hermetic_git(self)  # first: no inherited GIT_* reaches a real repo
         self.tmp = Path(tempfile.mkdtemp())
-        self.repo = testing_git.init_repo(self.tmp / "denisse", "-b", "master")
+        # the repo and its first commit are made once for the class and copied for each test
+        # (seven git processes a test on Windows, about half a second, was most of each test)
+        testing_git.from_template(self, self.tmp, base_repo)
+        self.repo = self.tmp / "denisse"
         self.wts = self.tmp / "denisse-wt"
         self.review, self.vault = self.tmp / "review", self.tmp / "vault"
         self.review.mkdir(), self.vault.mkdir()
-        for rel in ("orchestra/runner.py", "atrium/live.py", "README.md", "eval/cases.py"):
-            w(self.repo, rel, "base\n")
-        w(self.repo, "orchestra/config.json", json.dumps({"conflict_ignore_prefixes": [".venv/"],
-                                                           "lane_slots": {"claude": 2, "copilot": 1, "codex": 1}}))
-        git(self.repo, "add", ".")
-        git(self.repo, "commit", "-qm", "base")
         self.cfg = copy.deepcopy(SHIPPED)
         self.cfg["live"].update(port=0, refresh_s=3600)
         self.cfg["live"]["board"]["roadmaps"]["projects"] = []  # the Projects card: no real repo read here

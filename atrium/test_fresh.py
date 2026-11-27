@@ -237,7 +237,9 @@ const ctx = vm.createContext({document, location: {search: "", reload() { throw 
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
 let draws = 0;
 ctx.draw = () => { draws++; }; ctx.tick = () => {}; ctx.stamp = () => {}; ctx.outdated = () => {};
-const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 0)); };
+// turns of the event loop, not timers: a 0 ms timer on Windows waits for the next clock tick
+// (some 12 ms), and 300 of them were 3.5 s of each run (27 Nov 2026)
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 const F = JSON.parse(process.argv[3]);
 const board = (boot, version, day, tag) => ({version, day, now_h: 1, loop: tag || null, board: {},
   fresh: Object.assign({}, F, {boot, page: "p", code: {stale: false}})});
