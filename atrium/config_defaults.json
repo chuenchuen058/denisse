@@ -1096,5 +1096,56 @@
         "age_now": "under a minute"
       }
     }
+  },
+  "checked_handoff": {
+    "_note": "atrium/checked_handoff.py: the /handoff skill's checks and note (Chuen 30 Nov 2026, after an agentic.umar reel: save a checked handoff before resetting a stuck Claude Code session).",
+    "dir": "Calendar/Sessions",
+    "file": "{date} {project} handoff.md",
+    "file_again": "{date} {project} handoff {n}.md",
+    "required_sections": [
+      "Goal",
+      "Current state",
+      "Files",
+      "Changes",
+      "Failed approaches",
+      "Next step"
+    ],
+    "files_section": "Files",
+    "next_section": "Next step",
+    "path_pattern": "(?m)^\\s*[-*]\\s+`([^`]+)`",
+    "git_timeout_s": 20,
+    "test_timeout_s": 300,
+    "test_tail_lines": 15,
+    "max_dirty_listed": 15,
+    "next_chars": 140,
+    "agent": "claude",
+    "line": "checked handoff for {project}; next: {next} → [[{note}]]",
+    "tags": [
+      "handoff",
+      "session",
+      "checked"
+    ],
+    "time_format": "%H:%M",
+    "frontmatter": "---\nname: {name}\ndescription: Checked handoff for {project} ({date}) - goal, state, files, changes, failed approaches, next step, verified against the repo.\ntype: session-handoff\nproject: {project}\nupdated: {date}\ntags: [{tags}]\n---\n",
+    "title": "# {project} - checked handoff {date}",
+    "checks_heading": "## Checks (run {time} in `{cwd}`)",
+    "resume_heading": "## Resume prompt",
+    "resume_prompt": "Read [[{note}]] (a checked handoff). Re-run the Checks first, then continue from Next step. Do not retry anything listed under Failed approaches unless something has changed.",
+    "labels": {
+      "ok_mark": "✅",
+      "bad_mark": "❌",
+      "no_git": "not a git repository (no git state recorded)",
+      "branch": "branch `{branch}` at {head}",
+      "dirty": "{n} uncommitted file(s): {files}{more}",
+      "more": " (+{n} more)",
+      "clean": "working tree clean",
+      "file_ok": "`{path}` exists",
+      "file_missing": "`{path}` NOT FOUND",
+      "test": "test `{cmd}` exited {code}\n\n```\n{tail}\n```",
+      "no_vault": "vault not found; nothing saved",
+      "missing": "not saved: the draft is missing or has an empty section: {sections}",
+      "saved": "saved checked handoff: {path}",
+      "failed": "{n} check(s) failed:"
+    }
   }
 }
