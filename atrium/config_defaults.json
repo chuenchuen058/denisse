@@ -1147,5 +1147,27 @@
       "saved": "saved checked handoff: {path}",
       "failed": "{n} check(s) failed:"
     }
+  },
+  "handoff_nudge": {
+    "_note": "atrium/handoff_nudge.py (Stop hook): at this context size Claude is told to run the handoff skill before compaction. Context = last assistant usage. Chuen 30 Nov 2026.",
+    "nudge_at_tokens": 140000,
+    "model_levels": {
+      "[1m]": 600000
+    },
+    "rearm_ratio": 0.5,
+    "usage_fields": [
+      "input_tokens",
+      "cache_read_input_tokens",
+      "cache_creation_input_tokens"
+    ],
+    "state_file": "Dev/handoff-nudge-state.json",
+    "off_env": "ATRIUM_HANDOFF_NUDGE",
+    "off_values": [
+      "0",
+      "off",
+      "false",
+      "no"
+    ],
+    "reason": "Context is at about {tokens:,} tokens (nudge level {level:,}). Before carrying on, use the handoff skill now: write a checked handoff for project '{project}' (goal, current state, files, changes, failed approaches, next step) and save it with atrium.checked_handoff. Then tell Chuen in one line that it is saved and that he can /compact or /clear, and stop."
   }
 }
