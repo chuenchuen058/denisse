@@ -2047,6 +2047,81 @@ def _funds(x: dict) -> str:
     return "".join(out)
 
 
+# -- KCLMSoc sponsors (config "sponsors") -----------------------------------------------
+def _read_sponsors(c: dict) -> list[dict] | None:
+    """The tracker's rows from its CSV export in the vault, each keyed by config columns."""
+    import csv
+    try:
+        with (context.VAULT / c["path"]).open(encoding=c.get("encoding", "utf-8-sig"), newline="") as f:
+            rows = list(csv.DictReader(f))
+    except (OSError, csv.Error, UnicodeError):
+        return None
+    cols = c["columns"]
+    return [{k: (r.get(name) or "").strip() for k, name in cols.items()} for r in rows
+            if (r.get(cols["org"]) or "").strip()]
+
+
+def _sponsors(x: dict) -> str:
+    """KCLMSoc sponsors (Chuen, 1 Dec 2026): stat tiles by status, one bar of the whole pipeline,
+    then the rows that are his move and the ones waiting on them, from the shared tracker's CSV
+    export (config path). Statuses, groupings, colours and words all come from config."""
+    c = _b()["sponsors"]
+    w = c["words"]
+    rows = x["sponsors"] if "sponsors" in x else _read_sponsors(c)
+    if rows is None:
+        return f'<div class="none cant">{e(w["cant_read"].format(path=c["path"]))}</div>'
+    if not rows:
+        return _none(x["words"])
+    hidden = set(c.get("hide") or [])
+    live = [r for r in rows if r["status"] not in hidden]
+    cls = c.get("status_class") or {}
+    now = x["now"]
+
+    def ago(r):
+        try:
+            d = dt.date.fromisoformat(r.get("last", "")[:10])
+        except ValueError:
+            return ""
+        n = (now.date() - d).days
+        return w["ago_today"] if n <= 0 else w["ago"].format(n=n)
+
+    tiles = []
+    for t in c["tiles"]:
+        n = sum(r["status"] in t["statuses"] for r in rows)
+        tiles.append(f'<div class="sp-tile {e(t.get("class", ""))}"><b>{n}</b><span>{e(t["label"])}</span></div>')
+    out = [f'<div class="sp-tiles">{"".join(tiles)}</div>']
+    if live:
+        seg = []
+        for status in c["bar_order"]:
+            n = sum(r["status"] == status for r in live)
+            if n:
+                seg.append(f'<i class="{e(cls.get(status, ""))}" style="flex:{n}" '
+                           f'title="{e(w["bar_part"].format(status=status, n=n))}"></i>')
+        out.append(f'<div class="sp-bar" role="img" aria-label="{e(w["bar_label"].format(n=len(live)))}">{"".join(seg)}</div>')
+    for lst in c["lists"]:
+        mine = [r for r in rows if r["status"] in lst["statuses"]]
+        if not mine:
+            continue
+        order = {s: i for i, s in enumerate(lst["statuses"])}
+        mine.sort(key=lambda r: (order[r["status"]], r.get("last", "")))
+        total, items = len(mine), []
+        for status, text in (lst.get("collapse") or {}).items():
+            group = [r for r in mine if r["status"] == status]
+            if len(group) >= lst.get("collapse_min", 2):
+                mine = [r for r in mine if r["status"] != status]
+                items.append(f'<li class="{e(cls.get(status, ""))}"><b>{e(status)}</b><span class="t">'
+                             f'{e(text.format(n=len(group), names=w["join"].join(r["org"] for r in group)))}</span></li>')
+        for r in mine[: lst["max"]]:
+            meta = w["meta"].format(owner=r.get("owner") or w["no_owner"], ago=ago(r)).strip(" ·")
+            items.append(f'<li class="{e(cls.get(r["status"], ""))}"><b title="{e(r["status"])}">{e(r["org"])}</b>'
+                         f'<span class="t">{e(_cut(r.get("next") or r["status"], c["next_chars"]))}</span>'
+                         f'<span class="why">{e(meta)}</span></li>')
+        out.append(f'<h4 class="date">{e(lst["heading"].format(n=total))}</h4><ul>{"".join(items)}</ul>')
+    if c.get("link"):
+        out.append(f'<p class="fine"><a href="{e(c["link"])}" target="_blank" rel="noopener">{e(w["link"])}</a></p>')
+    return "".join(out)
+
+
 # -- the board --------------------------------------------------------------------
 def build(x: dict) -> dict:
     """The board for live.collect()'s data. x: now, t (snapshot tables), state, agents, usage,
@@ -2092,7 +2167,8 @@ def build(x: dict) -> dict:
 
     plain = {"tree": _tree, "local": _local, "merged": _merged, "up_next": _up_next, "tokens": _tokens,
              "credits": _credits, "limits": _limits, "activity": _activity, "today": _today,
-             "projects": _projects, "roadmaps": _roadmaps, "loop": _loop, "progress": _progress, "markets": _markets, "funds": _funds}
+             "projects": _projects, "roadmaps": _roadmaps, "loop": _loop, "progress": _progress, "markets": _markets, "funds": _funds,
+             "sponsors": _sponsors}
     if _dive_on():  # off: a "dive" entry in cards draws nothing
         plain["dive"] = _dive
     if any(card["id"] == "do_next" for card in b["cards"]):

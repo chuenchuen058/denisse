@@ -1042,6 +1042,7 @@
         "hot": {"name": "hot.md", "root": "vault", "path": "hot.md", "read": "text", "stale_after_s": 1209600},
         "markets": {"name": "markets.json", "root": "review", "path": "hub/markets.json", "read": "json", "stale_after_s": 129600},
         "funds": {"name": "funds.json", "root": "review", "path": "hub/funds.json", "read": "json", "stale_after_s": 1209600},
+        "sponsors": {"name": "the sponsor tracker export", "root": "vault", "path": "Atlas/Clubs/KCLMSoc/Sponsor tracker.csv", "read": "text", "stale_after_s": 604800},
         "roadmaps": {"name": "the project roadmaps and repos", "kind": "projects", "read": "any", "stale_after_s": null},
         "loops": {"name": "the loop logs", "kind": "loops", "read": "any", "stale_after_s": null},
         "local": {"name": "Ollama and the GPU", "kind": "live"},
@@ -1067,7 +1068,8 @@
         "credits": ["state"],
         "projects": ["hot"],
         "markets": ["markets"],
-        "funds": ["funds"]
+        "funds": ["funds"],
+        "sponsors": ["sponsors"]
       },
       "words": {
         "sum_one": "{name} · {age} old",

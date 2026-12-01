@@ -407,3 +407,24 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
 .dive .lg .x{white-space:normal}
 .dv-link{font-size:var(--fs-sm);color:var(--sub)}
 .dv-link:hover{color:var(--text)}
+
+/* KCLMSoc sponsors (board.py _sponsors): stat tiles, one bar of the pipeline, then the rows; colours are the theme's status keys */
+.sp-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(var(--col-name),1fr));gap:var(--sp-2);margin:var(--sp-2) 0 var(--sp-3)}
+.sp-tile{display:flex;flex-direction:column;gap:var(--nudge);padding:var(--sp-3);border-radius:var(--rad-ctl);background:var(--hover);border:var(--hair) solid var(--line);transition:transform var(--t-fast) var(--ease)}
+.sp-tile:hover{transform:translateY(calc(-1*var(--nudge)))}
+.sp-tile b{font-size:var(--fs-xl);font-weight:var(--fw-bold);line-height:var(--lh-tight);letter-spacing:var(--track-big)}
+.sp-tile span{font-size:var(--fs-xs);color:var(--sub)}
+.sp-tile.ok b{color:var(--ok-text,var(--ok))}.sp-tile.warn b{color:var(--warn-text,var(--warn))}.sp-tile.bad b{color:var(--bad-text,var(--bad))}.sp-tile.acc b{color:var(--accent-text,var(--accent))}
+.sp-bar{display:flex;gap:var(--nudge);height:var(--bar-h);border-radius:var(--bar-h);overflow:hidden;margin-bottom:var(--sp-2)}
+.sp-bar i{display:block;height:100%;background:var(--later)}
+.sp-bar i.ok{background:var(--ok)}.sp-bar i.warn{background:var(--warn)}.sp-bar i.bad{background:var(--bad)}.sp-bar i.acc{background:var(--accent)}
+.card-sponsors li{display:flex;align-items:baseline;gap:var(--sp-3);min-height:var(--row-h);padding:var(--sp-2) 0;font-size:var(--fs-sm)}
+.card-sponsors li b{flex:none;width:var(--col-name-wide);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:var(--fw-mid)}
+.card-sponsors li b::before{content:"";display:inline-block;width:var(--dot);height:var(--dot);border-radius:50%;margin-right:var(--sp-2);background:var(--later);vertical-align:var(--small-drop)}
+.card-sponsors li.ok b::before{background:var(--ok)}.card-sponsors li.warn b::before{background:var(--warn)}.card-sponsors li.bad b::before{background:var(--bad)}.card-sponsors li.acc b::before{background:var(--accent)}
+.card-sponsors li .t{margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card-sponsors li .why{color:var(--sub);font-size:var(--fs-xs);white-space:nowrap}
+.card-sponsors h4.date{margin-top:var(--sp-3);font-weight:var(--fw-mid)}
+.card-sponsors .fine a{color:var(--accent-text,var(--accent))}
+[data-width~=phone] .card-sponsors li{flex-wrap:wrap}[data-width~=phone] .card-sponsors li b{width:auto;max-width:60%}
+@media (prefers-reduced-motion:reduce){.sp-tile{transition:none}.sp-tile:hover{transform:none}}
