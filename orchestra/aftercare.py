@@ -5,7 +5,10 @@ not at the 21:40 night review, and merged work should reach GitHub without him.
 
   * vault_note(): appends one section per finished task to
     <vault>/Calendar/Orchestra/<date>.md and commits only that file in the vault repo.
-  * push(): runs only after "merged". It refuses if the branch isn't the default one,
+  * push(): runs only after "merged". With config push_mode "pr" the work lands on GitHub as one
+    pull request per task (push <prefix><slug>, gh pr create, gh pr merge, fast-forward the local
+    default branch); "direct" (or any PR-route failure, logged) pushes the default branch itself.
+    It refuses if the branch isn't the default one,
     if a rebase/merge is in progress, or if anything about to go public looks private
     (vault notes, memory, .review, secrets). The repo is public on GitHub.
 
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -60,10 +64,97 @@ def privacy_problems(repo: Path, upstream: str) -> list[str]:
     return problems
 
 
-def push(repo: Path, cfg: dict | None = None) -> str:
-    """Push the default branch (orchestra/default_branch.py: the remote's HEAD, else config
-    default_branch) to config default_remote, if the checkout is on it and the checks pass."""
+def _gh(repo: Path, gh: str, *args: str, timeout: int = 180) -> subprocess.CompletedProcess:
+    return subprocess.run([gh, *args], cwd=repo, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=timeout)
+
+
+def _last(r: subprocess.CompletedProcess) -> str:
+    return ((r.stderr or r.stdout or "").strip().splitlines() or ["?"])[-1]
+
+
+class _NoPR(Exception):
+    """The PR route can't be used (or failed before anything landed); push directly instead."""
+
+
+def _land_by_pr(repo: Path, cfg: dict, remote: str, default: str, ahead: str, task: dict, info: dict) -> str:
+    """One pull request for this task's commits: push <prefix><slug>, gh pr create, gh pr merge,
+    then fast-forward the local default branch to the remote's. Returns the result line.
+    Raises _NoPR with a reason when nothing has landed (the caller then pushes directly). Once
+    the PR is merged, nothing here raises: the remote is ahead and local must follow."""
+    gh = str(cfg.get("pr_gh_command") or "gh")
+    if not shutil.which(gh):
+        raise _NoPR(f"{gh} is not installed")
+    url = _git(repo, "remote", "get-url", remote).stdout.strip()
+    hosts = cfg.get("pr_remote_hosts") or ["github.com"]
+    if not any(h.lower() in url.lower() for h in hosts):
+        raise _NoPR(f"remote {remote} is not on {'/'.join(hosts)}")
+    if _gh(repo, gh, "auth", "status").returncode != 0:
+        raise _NoPR(f"{gh} is not signed in")
+    method = str(cfg.get("pr_merge_method") or "merge")
+    slug = str(task.get("slug") or "") or dt.datetime.now().strftime("work-%Y%m%dT%H%M%S")
+    branch = f"{cfg.get('pr_branch_prefix') or 'orchestra/'}{slug}"
+    fields = {"title": task.get("title") or slug, "slug": slug, "gate": task.get("gate") or "n/a",
+              "report": task.get("report") or "n/a", "commits": ahead, "branch": branch, "base": default}
+    try:
+        pr_title = str(cfg.get("pr_title_format") or "{title}").format(**fields)
+        pr_body = str(cfg.get("pr_body_format") or "{title}").format(**fields)
+    except (KeyError, IndexError, ValueError) as e:
+        raise _NoPR(f"pr_title_format / pr_body_format is bad: {e!r}")
+    r = _git(repo, "push", remote, f"HEAD:refs/heads/{branch}")
+    if r.returncode != 0:
+        raise _NoPR("pushing the PR branch failed: " + _last(r))
+    delete_remote = lambda: _git(repo, "push", remote, "--delete", branch)  # noqa: E731
+
+    r = _gh(repo, gh, "pr", "create", "--base", default, "--head", branch, "--title", pr_title, "--body", pr_body)
+    if r.returncode != 0:
+        delete_remote()
+        raise _NoPR("gh pr create failed: " + _last(r))
+    pr_url = next((l.strip() for l in reversed(r.stdout.splitlines()) if l.strip().startswith("http")), "")
+    if not pr_url:
+        delete_remote()
+        raise _NoPR("gh pr create printed no URL")
+    m = re.search(r"/pull/(\d+)", pr_url)
+    info.update(pr_url=pr_url, pr_number=int(m.group(1)) if m else None)
+    ref = f"#{m.group(1)}" if m else pr_url
+
+    merge = ["pr", "merge", pr_url, f"--{method}"] + (["--delete-branch"] if cfg.get("pr_delete_branch", True) else [])
+    r = _gh(repo, gh, *merge)
+    if r.returncode != 0:
+        state = _gh(repo, gh, "pr", "view", pr_url, "--json", "state", "--jq", ".state").stdout.strip()
+        if state != "MERGED":  # it didn't land: close it, drop its branch, and push directly
+            _gh(repo, gh, "pr", "close", pr_url, "--delete-branch")
+            delete_remote()
+            info.clear()
+            raise _NoPR(f"gh pr merge failed ({_last(r)}); PR {ref} closed")
+    return _follow(repo, remote, default, f"PR {ref} merged ({method}) {pr_url}: {ahead} commit(s)")
+
+
+def _follow(repo: Path, remote: str, default: str, done: str) -> str:
+    """After the PR merged on the remote: bring the local default branch to the remote's, so the
+    two never stay diverged. A merge-commit PR leaves local an ancestor (fast-forward). A squash or
+    rebase PR leaves different commits with the same tree: move the branch there (reset --keep
+    refuses if it would lose uncommitted changes)."""
+    upstream = f"{remote}/{default}"
+    if _git(repo, "fetch", "-q", remote, default).returncode != 0:
+        return done + "; but fetching afterwards failed, so local is behind: pull"
+    if _git(repo, "merge", "--ff-only", upstream).returncode == 0:
+        return done + f"; local {default} fast-forwarded"
+    if _git(repo, "diff", "--quiet", "HEAD", upstream).returncode == 0 and \
+            _git(repo, "reset", "--keep", upstream).returncode == 0:
+        return done + f"; local {default} moved to {upstream} (same tree)"
+    return done + f"; but local {default} could not follow {upstream}: reconcile by hand"
+
+
+def push(repo: Path, cfg: dict | None = None, task: dict | None = None, info: dict | None = None) -> str:
+    """Land the default branch (orchestra/default_branch.py: the remote's HEAD, else config
+    default_branch) on config default_remote, if the checkout is on it and the checks pass.
+    config push_mode "pr": through a pull request for `task` ({slug, title, gate, report}); any
+    reason the PR route can't be used is logged in the result and the direct push runs instead.
+    `info`, when given, receives pr_url / pr_number for the history entry."""
     import default_branch
+    cfg = cfg or {}
+    info = info if info is not None else {}
     remote = default_branch.remote_of(cfg)
     default, branch = default_branch.status(repo, cfg)
     if default is None:
@@ -81,13 +172,22 @@ def push(repo: Path, cfg: dict | None = None) -> str:
     ahead = _git(repo, "rev-list", "--count", f"{upstream}..HEAD").stdout.strip()
     if ahead == "0":
         return "nothing to push"
-    problems = privacy_problems(repo, upstream)
+    problems = privacy_problems(repo, upstream)  # before anything leaves, on either route
     if problems:
         return "not pushed: " + "; ".join(problems)
+    prefix = ""
+    if str(cfg.get("push_mode") or "direct").lower() == "pr":
+        try:
+            return _land_by_pr(repo, cfg, remote, default, ahead, task or {}, info)
+        except _NoPR as e:
+            prefix = f"PR route skipped ({e}); "
+        except Exception as e:  # never leave the merge without a push
+            info.clear()
+            prefix = f"PR route crashed ({e!r}); "
     r = _git(repo, "push", remote, f"HEAD:{branch}")
     if r.returncode != 0:
-        return "push failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]
-    return f"pushed {ahead} commit(s) to {upstream}"
+        return prefix + "push failed: " + (r.stderr.strip().splitlines() or ["?"])[-1]
+    return prefix + f"pushed {ahead} commit(s) to {upstream}"
 
 
 def _sections(report_text: str) -> dict[str, str]:

@@ -2763,7 +2763,16 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
         if C.get("auto_push") and aftercare_on():
             try:
                 import aftercare
-                ts["push"] = aftercare.push(REPO, C)
+                pr: dict = {}
+                try:
+                    rep = report.relative_to(REPO).as_posix()
+                except ValueError:  # a report outside the repo: name only, never a local path
+                    rep = f".review/reports/{report.name}"
+                ts["push"] = aftercare.push(
+                    REPO, C, {"slug": task.slug, "title": task.title, "gate": entry.get("runner_gate", ""),
+                              "report": rep}, pr)
+                if pr:
+                    ts["pr"] = entry["pr"] = pr
             except Exception as e:  # a push problem must never lose the merge
                 ts["push"] = f"push step crashed: {e}"
             log(f"push {task.slug}: {ts['push']}")

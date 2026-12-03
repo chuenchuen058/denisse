@@ -419,5 +419,151 @@ class TestParallelState(unittest.TestCase):
         self.assertEqual(out["days"]["d"], {"work_s": 460, "cost_usd": 3.5})
 
 
+class FakeGh:
+    """Stands in for aftercare._gh: records calls, and plays GitHub on a bare 'origin' for pr merge."""
+    def __init__(self, bare, fail=()):
+        self.bare, self.fail, self.calls = bare, set(fail), []
+
+    def __call__(self, repo, gh, *a, timeout=180):
+        self.calls.append(a)
+        key = " ".join(a[:2]) if a[0] == "pr" else a[0]
+        cp = lambda rc=0, out="", err="": subprocess.CompletedProcess([gh, *a], rc, out, err)  # noqa: E731
+        if key in self.fail:
+            return cp(1, "", f"{key} boom")
+        if key == "pr create":
+            return cp(0, "https://github.com/x/y/pull/7\n")
+        if key == "pr merge":
+            head = a[a.index("--head") + 1] if "--head" in a else self.head
+            scratch = Path(tempfile.mkdtemp())
+            try:
+                g(scratch, "clone", "-q", str(self.bare), "c")
+                c = scratch / "c"
+                g(c, "merge", "--no-ff", "-q", "-m", "Merge PR 7", f"origin/{self.head}")
+                g(c, "push", "-q", "origin", "HEAD")
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            return cp()
+        if key == "pr view":
+            return cp(0, "OPEN\n")
+        return cp()
+
+
+class TestPullRequestMode(unittest.TestCase):
+    TASK = {"slug": "fix-it", "title": "Fix it", "gate": "pass: ok", "report": ".review/reports/fix-it.md"}
+
+    def setUp(self):
+        testing_git.hermetic_git(self)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.bare = self.tmp / "bare.git"
+        g(self.tmp, "init", "-q", "--bare", "-b", "master", str(self.bare))
+        self.repo = self.tmp / "repo"
+        g(self.tmp, "clone", "-q", str(self.bare), "repo")
+        g(self.repo, "checkout", "-q", "-b", "master")
+        (self.repo / "a.py").write_text("x = 1\n")
+        g(self.repo, "add", "a.py")
+        g(self.repo, "commit", "-qm", "base")
+        g(self.repo, "push", "-q", "origin", "master")
+        (self.repo / "b.py").write_text("y = 2\n")
+        g(self.repo, "add", "b.py")
+        g(self.repo, "commit", "-qm", "work\n\nCo-Authored-By: Someone <s@x>")
+        self.cfg = {"push_mode": "pr", "default_branch": "master", "pr_merge_method": "merge",
+                    "pr_branch_prefix": "orchestra/", "pr_title_format": "{title} [{slug}]",
+                    "pr_body_format": "{gate} | {report}", "pr_delete_branch": True,
+                    "pr_remote_hosts": ["bare.git"]}
+        self.gh = FakeGh(self.bare)
+        self.gh.head = "orchestra/fix-it"
+        for p in (mock.patch.object(aftercare, "_gh", self.gh),
+                  mock.patch.object(aftercare.shutil, "which", lambda c: c)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def remote_master(self):
+        return g(self.bare, "rev-parse", "master").stdout.strip()
+
+    def local_master(self):
+        return g(self.repo, "rev-parse", "master").stdout.strip()
+
+    def test_creates_then_merges_with_the_configured_method_and_follows(self):
+        info = {}
+        out = aftercare.push(self.repo, self.cfg, self.TASK, info)
+        kinds = [c[:2] for c in self.gh.calls]
+        self.assertLess(kinds.index(("pr", "create")), kinds.index(("pr", "merge")))
+        create = next(c for c in self.gh.calls if c[:2] == ("pr", "create"))
+        self.assertIn("Fix it [fix-it]", create)
+        self.assertIn("pass: ok | .review/reports/fix-it.md", create)
+        self.assertEqual(create[create.index("--head") + 1], "orchestra/fix-it")
+        merge = next(c for c in self.gh.calls if c[:2] == ("pr", "merge"))
+        self.assertIn("--merge", merge)
+        self.assertIn("--delete-branch", merge)
+        self.assertIn("PR #7 merged", out)
+        self.assertEqual(info, {"pr_url": "https://github.com/x/y/pull/7", "pr_number": 7})
+        self.assertEqual(self.local_master(), self.remote_master())  # fast-forwarded, not diverged
+        self.assertIn("Co-Authored-By: Someone", g(self.repo, "log", "-3", "--format=%B").stdout)
+
+    def test_squash_method_is_passed_through_and_local_follows(self):
+        self.cfg["pr_merge_method"] = "squash"
+        aftercare.push(self.repo, self.cfg, self.TASK)
+        merge = next(c for c in self.gh.calls if c[:2] == ("pr", "merge"))
+        self.assertIn("--squash", merge)
+        self.assertNotIn("--merge", merge)
+
+    def test_gh_failure_falls_back_to_one_direct_push(self):
+        for failing in ("pr create", "pr merge"):
+            with self.subTest(failing=failing):
+                self.setUp()
+                self.gh.fail = {failing}
+                with mock.patch.object(aftercare, "_git", wraps=aftercare._git) as spy:
+                    out = aftercare.push(self.repo, self.cfg, self.TASK)
+                direct = [c for c in spy.call_args_list if c.args[1:] == ("push", "origin", "HEAD:master")]
+                self.assertEqual(len(direct), 1)
+                self.assertIn("PR route skipped", out)
+                self.assertIn("pushed 1 commit(s)", out)
+                self.assertEqual(self.local_master(), self.remote_master())
+                branches = g(self.bare, "branch", "--list").stdout
+                self.assertNotIn("orchestra/fix-it", branches)  # the PR branch is not left behind
+
+    def test_missing_gh_signed_out_and_non_github_remote_fall_back(self):
+        with mock.patch.object(aftercare.shutil, "which", lambda c: None):
+            self.assertIn("is not installed", aftercare.push(self.repo, self.cfg, self.TASK))
+        self.assertEqual(self.local_master(), self.remote_master())
+        self.setUp()
+        self.gh.fail = {"auth"}
+        self.assertIn("not signed in", aftercare.push(self.repo, self.cfg, self.TASK))
+        self.setUp()
+        self.cfg["pr_remote_hosts"] = ["github.com"]
+        out = aftercare.push(self.repo, self.cfg, self.TASK)
+        self.assertIn("is not on github.com", out)
+        self.assertEqual(self.local_master(), self.remote_master())
+        self.assertFalse(any(c[:2] == ("pr", "create") for c in self.gh.calls))
+
+    def test_direct_mode_never_calls_gh(self):
+        self.cfg["push_mode"] = "direct"
+        self.assertIn("pushed 1 commit(s)", aftercare.push(self.repo, self.cfg, self.TASK))
+        self.assertEqual(self.gh.calls, [])
+
+    def test_private_path_blocks_before_any_push_or_gh_call(self):
+        (self.repo / "Atlas").mkdir()
+        (self.repo / "Atlas" / "N.md").write_text("private\n")
+        g(self.repo, "add", "Atlas/N.md")
+        g(self.repo, "commit", "-qm", "oops")
+        before = self.remote_master()
+        out = aftercare.push(self.repo, self.cfg, self.TASK)
+        self.assertIn("not pushed", out)
+        self.assertIn("Atlas/N.md", out)
+        self.assertEqual(self.gh.calls, [])
+        self.assertEqual(self.remote_master(), before)
+        self.assertNotIn("orchestra/fix-it", g(self.bare, "branch", "--list").stdout)
+
+    def test_shipped_config_has_the_pr_keys_in_both_files(self):
+        here = Path(__file__).resolve().parent
+        for name in ("config.json", "config_defaults.json"):
+            c = json.loads((here / name).read_text(encoding="utf-8"))
+            for k in ("push_mode", "pr_merge_method", "pr_branch_prefix", "pr_title_format",
+                      "pr_body_format", "pr_delete_branch"):
+                self.assertIn(k, c, f"{k} missing from {name}")
+        self.assertEqual(json.loads((here / "config.json").read_text(encoding="utf-8"))["pr_merge_method"], "merge")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
