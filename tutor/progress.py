@@ -196,6 +196,11 @@ def _soonest(cw: list, labels: list, weeks: list) -> dict | None:
     return None
 
 
+def _mock(paths: Paths, module: Module, modules: list, today: dt.date) -> dict:
+    from . import mock
+    return mock.status(paths, module, modules, today)
+
+
 def study_next(module: Module, rec: dict) -> list:
     """[{kind, text}] in progress.next.order, at most next.max."""
     nx = _PR["next"]
@@ -250,6 +255,7 @@ def build(paths: Paths, module: Module, state: dict, modules: list, today: dt.da
     rec = {"module": module.title, "code": module.code, "slug": module.slug, "updated": today.isoformat(),
            "synced": stats.get("synced"), "lectures": lectures(paths, module, state, modules),
            "topics": rows, "weak": weak, "coursework": cw, "practice": _practice(paths, module),
+           "mock": _mock(paths, module, modules, today),
            "cards": sum(t["cards"] for t in rows), "reviewed": sum(t["reviewed"] for t in rows),
            "mastery": _module_mastery(rows),
            "tutor_notes": _tutor_notes(module, [int(w) for w in state["lectures"].get(module.slug, {})])}
@@ -268,7 +274,10 @@ def hub_row(rec: dict) -> dict:
             "mastery": rec["mastery"], "weak": _SEP.join(w["topic"] for w in rec["weak"]),
             "next_deadline": c["due"] if c else None, "days_left": c["days"] if c else None,
             "coursework_left": len(c["left"]) if c else None,
-            "next": rec["next"][0]["text"] if rec["next"] else "", "updated": rec["updated"]}
+            "next": rec["next"][0]["text"] if rec["next"] else "", "updated": rec["updated"],
+            "mock_next": (rec.get("mock") or {}).get("next"), "mock_day": (rec.get("mock") or {}).get("day"),
+            "mock_slot": (rec.get("mock") or {}).get("slot"), "mock_last_pct": (rec.get("mock") or {}).get("last_pct"),
+            "mock_behind": (rec.get("mock") or {}).get("behind"), "mock_verdict": (rec.get("mock") or {}).get("verdict")}
 
 
 def note_path(paths: Paths) -> str:
