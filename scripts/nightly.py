@@ -17,6 +17,10 @@ Seven stages, in this order:
                    then topic_hubs.py rebuilds the Calendar/Topics hubs that
                    link every log by topic (only changed hubs, vault lock)
                    and link_related_logs.py refreshes each log's Related block
+  4d. distil    -- vault_distil.py: the local model reads the Calendar logs new
+                   since its last good run and adds short, sourced, dated lines
+                   to the existing Atlas notes they are about (protection
+                   respected, never a new note; report line in the handoff)
   4c. prep      -- next_lecture.py: a Denisse/Drafts prep note per module for
                    the next lecture still at files-only (silent if none)
   5. commit     -- commits ONLY the files this job writes
@@ -255,6 +259,16 @@ related = link_related_logs.nightly_step(VAULT, say, apply=not DRY, commit=not D
 if related["commit"] == "failed":
     git_error = True
 
+# -- 4d. distil the logs into Atlas -----------------------------------------
+# scripts/vault_distil.py (Chuen, 3 Dec 2026: the knowledge should grow, not
+# the log pile). Settings in vault_distil.json; its own state file, caps per
+# night, and commits only the Atlas notes it changed plus the handoff line.
+# Never fatal.
+import vault_distil  # noqa: E402
+distil = vault_distil.nightly_step(VAULT, say, apply=not DRY, commit=not DRY)
+if distil["commit"] == "failed":
+    git_error = True
+
 # -- 4c. prep for the next lecture ------------------------------------------
 # scripts/next_lecture.py: one Denisse/Drafts prep note per module for the
 # newest week still at files-only (or dated in the next 3 days), from file
@@ -321,7 +335,7 @@ else:
 line = (f"{datetime.now():%Y-%m-%d %H:%M}  contract_rc={contract.returncode} "
         f"off_convention={odd} pending_writeups={len(pending)} "
         f"draft_cases={drafts} chats={chats['imported']} "
-        f"chat_failures={chats['failed']} topic_hubs={len(hubs['changed'])} related={len(related['changed'])} prep={prep} backup={backup}{' DRY' if DRY else ''}")
+        f"chat_failures={chats['failed']} topic_hubs={len(hubs['changed'])} related={len(related['changed'])} distil={distil.get('written', 0)} prep={prep} backup={backup}{' DRY' if DRY else ''}")
 os.makedirs(os.path.dirname(LOG), exist_ok=True)
 with open(LOG, "a", encoding="utf-8") as f:
     f.write(line + "\n")

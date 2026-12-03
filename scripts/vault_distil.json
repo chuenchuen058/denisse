@@ -1,0 +1,78 @@
+{
+  "_about": "scripts/vault_distil.py (Chuen, 3 Dec 2026: the vault grows only in Calendar logs while Atlas, the real knowledge, barely changes). Each night the Calendar logs created or changed since the last successful run are read by the local model, which says which EXISTING Atlas note each fact is about; each fact that survives the support check becomes one dated line under `section` in that note, ending with a link to its log. Never creates a note (a subject with none is listed as a suggested new note), never rewrites or deletes text, honours `protection:` (AI-RULES.md: open = edit, append = add lines only, locked or missing = do not write).",
+
+  "log_roots": ["Calendar/Chats", "Calendar/Sessions"],
+  "log_globs": ["Calendar/Handoff-*.md"],
+  "_logs": "Input: every .md under log_roots, plus the files log_globs match (vault-relative glob). Created or modified since the last successful run, and not already read in that exact form (state.read holds a hash per log).",
+
+  "target_roots": ["Atlas"],
+  "skip_target_roots": ["Atlas/Money"],
+  "skip_target_globs": ["*/Coursework.md", "*/Coursework/*"],
+  "skip_target_stem_regex": "^(.*-Index|README|AGENTS|CLAUDE)$",
+  "_targets": "Targets: existing notes under target_roots only, named by their file name, frontmatter aliases and (for a folder's main note) the folder's name. skip_target_roots is never written to (Atlas/Money: finances stay out). skip_target_globs (vault paths, fnmatch): coursework notes are never targets, so no coursework answer is copied into Atlas (3 Dec 2026 dry run: the model routed a coursework review's answers there and did not flag them). Index notes are where targets are listed, not targets.",
+  "code_prefix_regex": "^[A-Z0-9]{5,}\\s+",
+  "folder_note_suffixes": ["summary", "notes", "concepts"],
+  "min_phrase_len": 4,
+  "max_candidates": 25,
+  "_candidates": "Which targets the model is shown for a batch: those whose name/alias/folder appears in the batch's logs, most mentioned first, at most max_candidates. The model decides relevance among them; one it names that is not a candidate is dropped.",
+
+  "protection_key": "protection",
+  "protection_missing": "locked",
+  "writable": ["open", "append"],
+  "bump_updated": ["open"],
+  "_protection": "writable: protection values this step may add lines to. bump_updated: values whose `updated:` frontmatter line is set to today when a line is added. `append` means add lines only (AI-RULES.md), so its frontmatter is not touched.",
+  "updated_key": "updated",
+
+  "section": "## Updates",
+  "line": "- {date}: {text} ([[{source}]])",
+  "_line": "One line per fact under `section` (created at the end of the note if missing). {source} is the log's file name, or its vault path without .md when the name is not unique in the vault. A line already in the note is not added again.",
+  "max_line_chars": 160,
+  "max_updates_per_target": 3,
+  "max_facts_per_log": 3,
+  "date_regex": "(\\d{4}-\\d{2}-\\d{2})",
+  "unlinkable_chars": "[]|#^",
+
+  "support": {
+    "word_regex": "[A-Za-z][A-Za-z0-9'-]{3,}",
+    "number_regex": "\\d+(?:[.,:]\\d+)*",
+    "min_quote_chars": 12,
+    "min_word_share": 0.6
+  },
+  "_support": "No-invent check, after the model: a fact must carry a quote that appears in its log (whitespace and case aside, at least min_quote_chars), every number in the line must appear in the log, and at least min_word_share of the line's words (word_regex) must appear in the log. A line that fails is dropped and counted.",
+
+  "model": null,
+  "_model": "null = the brain's chat model (model_config.model('chat'), DENISSE_MODEL if set). Every call goes through local_llm.chat (job), which owns num_ctx, the lease and the timeout.",
+  "job": "vault_distil",
+  "options": {"temperature": 0, "num_predict": 2048},
+  "batch_chars": 9000,
+  "max_log_chars": 6000,
+  "_batch": "Logs are cut to max_log_chars (the start is kept) and packed into one model call until batch_chars, so a night of 100+ short logs is a few dozen calls, not 100. num_predict: 900 cut the reply off mid-JSON on the 3 Dec 2026 dry run; a cut reply keeps its complete facts (parse()).",
+
+  "first_run_days": 1,
+  "max_window_days": 7,
+  "max_logs_per_night": 80,
+  "max_calls_per_night": 30,
+  "max_minutes": 45,
+  "_caps": "first_run_days: with no state file (the first scheduled run after merge), only logs changed AND dated (file name, else frontmatter, else mtime) within the last day are read; every other log's current text is recorded as already read, because other nightly passes touch many logs' mtimes (3 Dec 2026: 826 logs had a last-day mtime) and only new text should count. max_window_days: never look further back than this. Logs over a cap are left unread and stay in the window for the next night (they are not marked read).",
+
+  "claude_fallback": {"on": false, "lane": "claude", "weight": "light", "engines": ["claude"], "max_calls": 3},
+  "_claude_fallback": "Only if on: a batch the local model could not answer in the expected shape is sent once to delegate.py's engines, and only when orchestra/allowance.py hold() lets `lane` take a run of `weight` now. Any doubt (no config, no allowance file readable, held) = no fallback. Off by default: this job runs unattended at night and the local model is the one asked for.",
+
+  "state_file": "logs/vault_distil_state.json",
+  "_state": "Repo-relative, gitignored (logs/). Written only after a run with no model failure: last_success (ISO time the run started) and read (vault path -> hash of the text read). A dry run never writes it.",
+
+  "handoff": "Calendar/Handoff-{date}.md",
+  "handoff_section": "## Log",
+  "handoff_line": "- {time} [distil] Atlas distil: {logs} log(s) read, {written} update(s) written into {notes} note(s); skipped {locked} locked/protected, {sensitive} sensitive, {unsupported} unsupported; suggested new notes: {suggested}",
+  "_handoff": "The run report, one line in the day's handoff (only if that note exists and is open or append; never created). time and date use these formats.",
+  "date_format": "%Y-%m-%d",
+  "time_format": "%H:%M",
+  "max_suggested_in_report": 8,
+  "commit_message": "Vault nightly: distilled {updates} updates into {notes} Atlas notes",
+
+  "system": "You read work logs (chat transcripts, session notes, hand-offs) of a university student called {user} and file short factual updates into his existing knowledge notes. Reply with JSON only.",
+  "prompt": "Below are LOGS, each with an id, and the KNOWN NOTES (id: name and aliases) that the updates may go into.\n\nFor each log, find at most {max_facts} concrete new facts (the most important) about a known note's subject: decisions, results, status changes, dates, numbers. For each fact give:\n- log: the log id it comes from\n- note: the known note id it is about (only ids from the list)\n- text: the fact in at most {max_chars} characters, plain, past tense, no opinion, nothing the log does not say\n- quote: a short exact quote from the log that supports it\n- sensitive: true if it is about health, money or finances, passwords, codes or keys, someone else's private life, or answers to coursework; else false\n\nAlso list subjects the logs discuss at length that have NO known note, as new_subjects (short names).\n\nSkip chit-chat, plans that did not happen, and anything you are unsure of. No fact is better than a guessed one.\n\nReply as JSON: {{\"facts\": [{{\"log\": \"L1\", \"note\": \"N1\", \"text\": \"...\", \"quote\": \"...\", \"sensitive\": false}}], \"new_subjects\": [\"...\"]}}\n\nKNOWN NOTES:\n{notes}\n\nLOGS:\n{logs}",
+  "note_entry": "{id}: {names}",
+  "log_entry": "[{id}] {name} ({date})\n{text}\n[/{id}]",
+  "user_default": "the user"
+}
