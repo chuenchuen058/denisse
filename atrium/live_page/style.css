@@ -428,3 +428,11 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
 .card-sponsors .fine a{color:var(--accent-text,var(--accent))}
 [data-width~=phone] .card-sponsors li{flex-wrap:wrap}[data-width~=phone] .card-sponsors li b{width:auto;max-width:60%}
 @media (prefers-reduced-motion:reduce){.sp-tile{transition:none}.sp-tile:hover{transform:none}}
+/* Smooth (G2-style, "squircle") corners, from config look.vars corner / corner-scale (Chuen, 3 Dec 2026,
+   after an Instagram reel on premium hardware curves). Only where the browser supports corner-shape;
+   a squircle reads smaller than a round corner of the same radius, so the radius is scaled up there. */
+@supports (corner-shape:squircle){
+  .w{corner-shape:var(--corner,round);border-radius:calc(var(--rad-card) * var(--corner-scale,1))}
+  .pill,button.theme{corner-shape:var(--corner,round);border-radius:calc(var(--rad-ctl) * var(--corner-scale,1))}
+  .do-next button,.lbtn button,.drawer .x,.drawer .run,.w li,.where .row,.lg,.reset,.nd,.proj,[data-tip]::after{corner-shape:var(--corner,round);border-radius:calc(var(--rad-row) * var(--corner-scale,1))}
+}

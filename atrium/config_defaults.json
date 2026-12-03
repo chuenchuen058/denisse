@@ -386,6 +386,7 @@
         "lh": "1.45", "lh-tight": "1.15", "fw": "400", "fw-mid": "500", "fw-bold": "600", "track-big": "-0.02em",
         "sp-1": "4px", "sp-2": "8px", "sp-3": "12px", "sp-4": "16px", "sp-5": "20px", "sp-6": "24px", "sp-8": "32px",
         "rad-card": "16px", "rad-ctl": "10px", "rad-row": "8px", "rad-tag": "6px", "rad-key": "4px",
+        "corner": "squircle", "corner-scale": "1.45",
         "ctl-h": "36px", "btn-h": "32px", "row-h": "36px", "bar-h": "8px", "prog-h": "4px", "dot": "8px", "icon": "16px",
         "ring": "64px", "lane-h": "152px", "tile-h": "120px", "q-w": "208px",
         "col-time": "56px", "col-name": "88px", "col-name-wide": "152px", "col-val": "112px", "col-val-wide": "232px", "col-proj": "220px",
