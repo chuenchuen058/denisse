@@ -22,7 +22,7 @@ import logging
 import os
 import threading
 
-from . import conf, consult as consult_, don, exam, model, rules, teach
+from . import conf, consult as consult_, don, errorlog, exam, model, rules, teach
 from .conf import CONFIG, Module, Paths
 
 _C = CONFIG["chat"]
@@ -275,6 +275,15 @@ def _learner_claims(mod: Module) -> str:
 
 
 def weak_topics(module: str = "") -> str:
+    """What Anki and the learner model say he keeps losing, then (when the module has one) a line
+    from the error log of his study sessions: the weeks and mistake types he slips on most."""
+    text = _weak_topics(module)
+    mod = _resolve(_paths(), module)[0]
+    logged = errorlog.summary(_paths(), mod) if mod is not None else ""
+    return text + chr(10) + logged if logged else text
+
+
+def _weak_topics(module: str = "") -> str:
     paths = _paths()
     mod, line = _resolve(paths, module)
     if mod is None:
