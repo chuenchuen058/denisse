@@ -50,6 +50,36 @@ def strings(node):
             yield from strings(v)
 
 
+def enclosing_call(src: str, pos: int) -> str:
+    """The whole call around src[pos], from its "(" to the matching ")", however many lines it spans.
+    Falls back to the rest of the line when pos is not inside a call."""
+    depth, start = 0, None
+    for i in range(pos - 1, -1, -1):
+        if src[i] == ")":
+            depth += 1
+        elif src[i] == "(":
+            if depth == 0:
+                start = i
+                break
+            depth -= 1
+    if start is None:
+        end = src.find("\n", pos)
+        return src[pos:] if end < 0 else src[pos:end]
+    depth = 0
+    for i in range(start, len(src)):
+        depth += {"(": 1, ")": -1}.get(src[i], 0)
+        if depth == 0:
+            return src[start:i + 1]
+    return src[start:]
+
+
+def text_calls_without_encoding(src: str) -> list[str]:
+    """Each call that passes text=True without naming an encoding (the whole call is read, so an
+    encoding= on a later line of the same call counts; one in a different call does not)."""
+    return [call for call in (enclosing_call(src, m.start()) for m in re.finditer(r"\btext=True\b", src))
+            if "encoding" not in call]
+
+
 def awkward(review: Path, vault: Path, now) -> None:
     """The board fixture, with the awkward title in a queued task, a parked task and its reason, and hot.md."""
     fixture(review, vault, now)
@@ -207,8 +237,31 @@ class SourceFilesTest(unittest.TestCase):
             src = p.read_text(encoding="utf-8")
             for m in calls.finditer(src):
                 self.assertIn("encoding", m.group(2), f"{p.name}: {m.group(0)[:80]}")
-            for m in re.finditer(r"text=True[^\n]*(?:,\n[^\n]*)?", src):
-                self.assertIn("encoding", m.group(0), f"{p.name}: {m.group(0)[:80]}")
+            for call in text_calls_without_encoding(src):
+                self.fail(f"{p.name}: text=True without an encoding: {call[:120]}")
+
+    def test_the_text_true_guard_reads_the_whole_call(self):
+        """Found 3 Dec 2026: the guard read one line, so a call naming encoding= on its next line failed."""
+        named = [
+            'subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")',
+            'subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,\n'
+            '               shell=shell, encoding="utf-8", errors="replace")',
+            'subprocess.run(\n    cmd,\n    text=True,\n    env=dict(os.environ, X="1"),\n    encoding="utf-8",\n)',
+        ]
+        for src in named:
+            with self.subTest(src=src):
+                self.assertEqual(text_calls_without_encoding(src), [])
+        missing = [
+            'subprocess.run(cmd, capture_output=True, text=True)',
+            'subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,\n'
+            '               shell=shell, errors="replace")',
+            # an encoding in the next, separate call doesn't excuse this one
+            'a = subprocess.run(cmd, text=True)\nb = open(p, encoding="utf-8")',
+            'subprocess.run(cmd, text=True, env=dict(os.environ, X="1"))\nencoding = "utf-8"',
+        ]
+        for src in missing:
+            with self.subTest(src=src):
+                self.assertEqual(len(text_calls_without_encoding(src)), 1)
 
 
 if __name__ == "__main__":
