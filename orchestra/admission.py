@@ -275,10 +275,11 @@ def _jaccard(a: set, b: set) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
-def existing_tasks(repo: Path, days: int) -> list[dict]:
+def existing_tasks(repo: Path, days: int, when: dt.datetime | None = None) -> list[dict]:
+    """Queued and parked tasks, and tasks archived within `days` of `when` (default now)."""
     review = repo / ".review"
     dirs = [("queued", review / "queue"), ("parked", review / "parked")]
-    cutoff = (_now().date() - dt.timedelta(days=days)).isoformat()
+    cutoff = ((when or _now()).date() - dt.timedelta(days=days)).isoformat()
     arch = review / "archive"
     if arch.is_dir():
         dirs += [("archived", d) for d in sorted(arch.iterdir()) if d.is_dir() and d.name >= cutoff]
@@ -312,11 +313,14 @@ def records(repo: Path) -> list[dict]:
     return out
 
 
-def duplicate_of(packet: dict, repo: Path, cfg: dict, recs: list[dict]) -> str | None:
+def duplicate_of(packet: dict, repo: Path, cfg: dict, recs: list[dict], when: dt.datetime | None = None) -> str | None:
+    # The dedupe window is measured from the admission time, not the wall clock: found 3 Dec 2026,
+    # when a fixed `when` fell outside producer_dedupe_days of today and every duplicate got in.
+    when = when or _now()
     fp = evidence_fp(packet["evidence"])
     goal = tokens(packet["title"] + " " + packet["objective"], cfg)
     title_t, files = tokens(packet["title"], cfg), {p.replace("\\", "/") for p in packet["scope_paths"]}
-    cutoff = _now() - dt.timedelta(days=cfg["producer_dedupe_days"])
+    cutoff = when - dt.timedelta(days=cfg["producer_dedupe_days"])
     remembered = set(cfg.get("admission_remembered_kinds", ()))
     for r in recs:
         if r.get("kind") != "admitted" and r.get("kind") not in remembered:
@@ -331,7 +335,7 @@ def duplicate_of(packet: dict, repo: Path, cfg: dict, recs: list[dict]) -> str |
             return f"same evidence as {what} ({r['kind']} {r['at']})"
         if _jaccard(goal, set(r.get("goal", []))) >= 0.6:
             return f"same goal as {what} ({r['kind']} {r['at']})"
-    for t in existing_tasks(repo, cfg["producer_dedupe_days"]):
+    for t in existing_tasks(repo, cfg["producer_dedupe_days"], when):
         other = tokens(t["title"], cfg)
         if norm_title(t["title"]) == norm_title(packet["title"]):
             return f"same title as {t['status']} task {t['slug']}"
@@ -454,7 +458,7 @@ def _decide(packet, repo, cfg, gates, lane, when) -> dict:
     bad = premise_problem(packet["evidence"], repo)
     if bad:
         return no("premise", bad)
-    dup = duplicate_of(packet, repo, cfg, records(repo))
+    dup = duplicate_of(packet, repo, cfg, records(repo), when)
     if dup:
         return no("duplicate", dup)
     queue_dir = repo / ".review" / "queue"
