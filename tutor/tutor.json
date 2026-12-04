@@ -124,7 +124,7 @@
     "config_entry": "chat",
     "_route_jobs": "Which model_routing.json job each local call belongs to, by operation. A job left null there keeps config_entry's model.",
     "route_jobs": {"extract": "don_extract", "cards": "don_cards", "check": "don_card_check",
-                   "teach": "don_teach", "consult": "don_consult", "dive": "don_consult"},
+                   "teach": "don_teach", "consult": "don_consult", "dive": "don_consult", "session": "don_teach"},
     "temperature": 0.2,
     "keep_alive": "10m",
     "chars_per_token": 2.5,
@@ -464,6 +464,11 @@
     "source_link": "[[{rel}|{stem}]]"
   },
   "cards": {
+    "anki_kinds": {
+      "_help": "Chuen, 3 Dec 2026: Anki stays for formulas and definitions only; worked problems and method practice moved to python -m tutor session. formula_only true: cards makes only the kinds listed in kinds (they are the formula/definition kinds of cards.kinds); false: every kind with count > 0, as before.",
+      "formula_only": true,
+      "kinds": ["recall"]
+    },
     "scope": {
       "_help": "Topic ownership is discovered from module folders, their topic maps and source-note topic metadata. Match full names ignoring case and whitespace; do not infer ownership from links or word overlap. A name shared with the current module is eligible, but the checker must still judge its use in the source. The scope fingerprint invalidates checks when ownership or policy changes.",
       "checker": "topic map",
@@ -699,7 +704,8 @@
       "practice": "{tutor}: practice for {module}",
       "progress": "{tutor}: study progress",
       "consult": "{tutor}: consulted by the other agents",
-      "dive": "{tutor}: the daily dive"
+      "dive": "{tutor}: the daily dive",
+      "session": "{tutor}: study session and error log for {module}"
     }
   },
 
@@ -1086,7 +1092,7 @@
     "sync_after_cards": {
       "enabled": true,
       "file": "unsynced.json",
-      "not_before": ["consult", "topics", "anki-sync", "dive"],
+      "not_before": ["consult", "topics", "anki-sync", "dive", "session"],
       "say_pending": "  anki         {n} module(s) left unsynced last time: syncing them first",
       "say_still": "  anki         {n} module(s) still unsynced (AnkiConnect not answering); tried again next run"
     },
@@ -1115,6 +1121,7 @@
         "cards": "cards {module}: {cards} checked card(s), {made} note(s) read, {held} held back; Anki: {synced}",
         "anki-sync": "anki-sync {modules}: {added} added, {updated} updated; {suspended} suspended for the exam, {unsuspended} back; Anki: {synced}",
         "progress": "progress: {n} module(s) updated",
+        "session": "session {module} week {week}: {parts} part(s) marked, {missed} wrong or partial (error log)",
         "busy": "{command}: not started, another local-model job was running"
       },
       "synced": "synced",

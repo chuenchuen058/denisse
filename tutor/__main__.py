@@ -23,6 +23,9 @@
   dive [--module M]       the daily dive (tutor/dive.py): a few open prompts, a countdown on each, one
   [--status]              answer each, marked straight away from the notes; deeper answers score
                           more. One scored dive a day. --status: where today's stands, no prompt.
+  session MODULE          one study block (tutor/session.py): a faded worked example, an
+  [--week N]              interleaved set, a teach-back; every answer marked at once, part by
+                          part, from the notes; slips appended to the error log in the Don area.
   learned [--days N]      the weekly report of the local model's corrected answers: top failure
                           reasons per job and model (tutor/learn.py). Reads only, no model call.
 
@@ -122,7 +125,7 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
     ap = argparse.ArgumentParser(prog="python -m tutor", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive") + CHAT_COMMANDS:
+    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive", "session") + CHAT_COMMANDS:
         s = sub.add_parser(name)
         s.add_argument("--vault", default=None)
         s.add_argument("--state", default=None)
@@ -133,6 +136,9 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
             s.add_argument("--module", default="")
             s.add_argument("--json", action="store_true")
             s.add_argument("--notes-only", action="store_true")
+        elif name == "session":
+            s.add_argument("module")
+            s.add_argument("--week", type=int, default=None)
         elif name == "learned":
             s.add_argument("--days", type=int, default=None)
         elif name == "dive":
@@ -226,6 +232,13 @@ def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
                 print(CONFIG["say"]["not_committed"].format(why=exc), file=sys.stderr)
         print(json.dumps(result, ensure_ascii=False) if a.json else consult.render(result))
         return 0 if consult.answered(result) else 1
+    if a.cmd == "session":
+        # A study session: interactive, marked answer by answer; slips go to the error log.
+        from . import session
+        module = _module(paths, a.module)
+        if module is None:
+            return 1
+        return session.run_cli(paths, module, a.week, calls=calls)
     if a.cmd == "dive":
         # The daily dive: interactive, marked answer by answer; its own file in the Don area.
         from . import dive

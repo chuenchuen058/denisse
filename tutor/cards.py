@@ -105,7 +105,11 @@ def _limit(kind: str, what: str) -> int:
 
 
 def active_kinds() -> list:
-    return [k for k, spec in _C["kinds"].items() if spec["count"] > 0]
+    """The kinds cards makes: every one with a count, or only the formula/definition kinds
+    while cards.anki_kinds.formula_only is on (Anki is for formulas and definitions; the
+    worked problems are python -m tutor session's)."""
+    only = _C["anki_kinds"]["kinds"] if _C["anki_kinds"]["formula_only"] else None
+    return [k for k, spec in _C["kinds"].items() if spec["count"] > 0 and (only is None or k in only)]
 
 
 def style_example(module: Module, src: sources.Source) -> str:
@@ -199,8 +203,9 @@ def generate(module: Module, src: sources.Source, calls: dict | None = None, num
 
 def _generate(module, src, calls, num_ctx, only, scope, dropped, paths, rule="") -> list:
     by_engine = {}
+    allowed = active_kinds()
     for kind, spec in _C["kinds"].items():
-        if spec["count"] > 0 and (only is None or kind in only):
+        if kind in allowed and (only is None or kind in only):
             by_engine.setdefault(spec["engine"], []).append(kind)
     standing = rules.block("cards")
     text = src.text[:max(0, model.chunk_chars(num_ctx) - len(standing))]
