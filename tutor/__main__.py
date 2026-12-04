@@ -26,6 +26,11 @@
   session MODULE          one study block (tutor/session.py): a faded worked example, an
   [--week N]              interleaved set, a teach-back; every answer marked at once, part by
                           part, from the notes; slips appended to the error log in the Don area.
+  mock MODULE             a timed 30-45 minute paper from the module's real exam material and taught
+  [--minutes N]           weeks only (tutor/mock.py); marked part by part, mistakes into the error log,
+  [--status]              the score into progress. --status: next mock day, last score, verdict; no model.
+  drill MODULE [--week N] a code drill (tutor/drill.py): a snippet with one planted bug, or a half-written
+  [--submit FILE|-]       function; --submit runs his code against hidden tests in a temp folder.
   learned [--days N]      the weekly report of the local model's corrected answers: top failure
                           reasons per job and model (tutor/learn.py). Reads only, no model call.
 
@@ -125,7 +130,7 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
     ap = argparse.ArgumentParser(prog="python -m tutor", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive", "session") + CHAT_COMMANDS:
+    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive", "session", "mock", "drill") + CHAT_COMMANDS:
         s = sub.add_parser(name)
         s.add_argument("--vault", default=None)
         s.add_argument("--state", default=None)
@@ -141,6 +146,14 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
             s.add_argument("--week", type=int, default=None)
         elif name == "learned":
             s.add_argument("--days", type=int, default=None)
+        elif name == "mock":
+            s.add_argument("module", nargs="?", default="")
+            s.add_argument("--minutes", type=int, default=None)
+            s.add_argument("--status", action="store_true")
+        elif name == "drill":
+            s.add_argument("module")
+            s.add_argument("--week", type=int, default=None)
+            s.add_argument("--submit", default=None)
         elif name == "dive":
             s.add_argument("--module", default="")
             s.add_argument("--status", action="store_true")
@@ -239,6 +252,12 @@ def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
         if module is None:
             return 1
         return session.run_cli(paths, module, a.week, calls=calls)
+    if a.cmd == "mock":
+        from . import mock
+        return mock.run_cli(paths, a.module, a.minutes, a.status, calls=calls)
+    if a.cmd == "drill":
+        from . import drill
+        return drill.run_cli(paths, a.module, a.week, a.submit, calls=calls)
     if a.cmd == "dive":
         # The daily dive: interactive, marked answer by answer; its own file in the Don area.
         from . import dive
