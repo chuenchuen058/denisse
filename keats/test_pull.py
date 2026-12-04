@@ -682,6 +682,44 @@ def benchmark():
         test.doCleanups()
 
 
+class NextWeekLinkTests(unittest.TestCase):
+    """4 Dec 2026: a new week note linked to a next week not out yet (a broken link the vault contract flags)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = conf.load()
+        self.module = "TEST101 Example Module"
+        self.dir = Path(self.tmp.name) / self.module
+        self.now = dt.datetime(2026, 12, 4, 2, 0)
+
+    def note(self, week):
+        folder = self.dir / self.config["paths"]["week"].format(week=week)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{self.module} Week {week}.md"
+        pull.new_note(path, self.dir, self.module, week, week, ["- [[a.pdf]]"], self.now, self.config)
+        return path
+
+    def test_the_newest_week_has_no_next_link(self):
+        text = self.note(10).read_text(encoding="utf-8")
+        self.assertIn("Previous week", text)
+        self.assertNotIn("Next week", text)
+
+    def test_the_previous_week_gains_its_next_link_once(self):
+        nine = self.note(9)
+        self.assertNotIn("Next week", nine.read_text(encoding="utf-8"))
+        self.note(10)
+        nav = [l for l in nine.read_text(encoding="utf-8").split("\n") if "Previous week" in l][0]
+        self.assertIn(f"[[{self.module} Week 10|Next week]]", nav)
+        pull.link_back(self.dir, self.module, 10, self.config)  # a second pass adds nothing
+        self.assertEqual(nine.read_text(encoding="utf-8").count("Next week"), 1)
+
+    def test_a_week_written_after_its_successor_links_forward(self):
+        self.note(11)
+        text = self.note(10).read_text(encoding="utf-8")
+        self.assertIn(f"[[{self.module} Week 11|Next week]]", text)
+
+
 if __name__ == "__main__":
     if "--benchmark" in sys.argv:
         benchmark()

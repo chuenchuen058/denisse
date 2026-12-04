@@ -190,7 +190,7 @@
   },
   "note": {
     "link": "- [[{path}|{label}]]",
-    "template": "---\nname: {name_yaml}\n{inherited}week: {week}\ndescription: Files pulled from KEATS; lecture write-up pending.\nupdated: {date}\ntags: [academic]\nstatus: files-only\n---\n\n# {module} Week {week}\n\n[[{module} Week {previous}|Previous week]] · [[{module} notes|Module hub]] · [[{module} summary|Summary]] · [[{module} Week {next}|Next week]]\n\n## Files\n\n{links}\n\n{callouts}> [!todo]\n> Files are available. Lecture write-up is still pending.\n",
+    "template": "---\nname: {name_yaml}\n{inherited}week: {week}\ndescription: Files pulled from KEATS; lecture write-up pending.\nupdated: {date}\ntags: [academic]\nstatus: files-only\n---\n\n# {module} Week {week}\n\n[[{module} Week {previous}|Previous week]] · [[{module} notes|Module hub]] · [[{module} summary|Summary]]{next_link}\n\n## Files\n\n{links}\n\n{callouts}> [!todo]\n> Files are available. Lecture write-up is still pending.\n",
     "inherit": [
       "module_code",
       "module"
@@ -199,6 +199,8 @@
     "files_heading": "## Files",
     "note_match": " Week {week}\\.md$",
     "_note_match": "A week folder's note: the configured paths.note name, else the one .md whose name matches this (week filled in). New files in a week that has a note are added as links under files_heading (or a new such section at the end); nothing in the note is replaced.",
+    "next_link": " · [[{module} Week {next}|Next week]]",
+    "_next_link": "Added to a week note only when that week's note exists (4 Dec 2026: Week 10 notes linked to a Week 11 not out yet, a broken link the vault contract flags). When the next week arrives, this same text is added to the end of the previous note's nav line.",
     "offset_callout": "> [!note]\n> KEATS calls this Week {keats}; the vault numbers it Week {week} (weeks.offsets).\n",
     "pending_key": "pending_notes",
     "_pending_key": "Manifest key (25 Nov 2026): files filed and captured whose week-note link is not written yet, saved in the same write as captured. Every pull (even one that cannot reach KEATS) retries them without a download and removes each once its note has the link, or its file is no longer there. A week-only pull retries that week's only."
