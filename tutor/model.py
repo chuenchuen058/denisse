@@ -17,7 +17,7 @@ import contextvars
 import json
 import re
 
-from ollama_output import accepts_keyword, call_with_schema, schema_from_example
+from ollama_output import accepts_keyword, schema_from_example
 
 from . import conf
 from .conf import CONFIG
@@ -124,30 +124,33 @@ def job(name: str):
         _JOB.reset(token)
 
 
+def routing_job() -> str | None:
+    """The model_routing.json / local_llm.json job of the operation in progress."""
+    return _M["route_jobs"].get(_JOB.get())
+
+
 def model_name() -> str:
     """The Ollama model for the operation in progress."""
     import model_routing
-    return model_routing.model_for(_M["route_jobs"].get(_JOB.get()), entry=_M["config_entry"])
+    return model_routing.model_for(routing_job(), entry=_M["config_entry"])
 
 
 def ollama_call(system: str, user: str, options: dict | None = None, *, schema: str | None = None) -> str:
     """One chat call. `options` are laid over the defaults (a retry's
     tweaks, tutor.json model.retry_options). `schema` is the same JSON
     example used in this operation's prompt, converted to types for format."""
-    import functools
     import local_llm
     extra = {} if _M.get("think") is None else {"think": _M["think"]}
     shape = schema_from_example(json.loads(schema)) if schema is not None else None
-    job = _M["route_jobs"].get(_JOB.get())
-    # local_llm: the GPU lease, the model's one num_ctx, a reply cap and a timeout.
-    r = call_with_schema(
-        functools.partial(local_llm.chat, job=job), schema=shape, enabled=_M["structured_output"], **extra,
+    # local_llm: the GPU lease, the model's one num_ctx, a reply cap, a timeout, and per
+    # job a reply cache and transport retries.
+    r = local_llm.chat(
+        routing_job(), schema=shape, structured=_M["structured_output"], **extra,
+        valid=(lambda text: parse(text) is not None) if schema is not None else None,
         model=model_name(), keep_alive=_M["keep_alive"],
         options={"temperature": _M["temperature"], **(options or {})},
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
-    msg = r["message"] if isinstance(r, dict) else getattr(r, "message", None)
-    content = msg["content"] if isinstance(msg, dict) else getattr(msg, "content", "")
-    return content or ""
+    return local_llm.content_of(r)
 
 
 def _close(text: str) -> str:

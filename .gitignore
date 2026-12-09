@@ -67,3 +67,6 @@ eval/retry_state.json
 # Atrium page screenshots (atrium/design/shots.py): they show hot.md lines and task titles; repo is public
 atrium/design/before-*.png
 atrium/design/after-*.png
+
+# local_llm.py reply cache: model output from his lectures and notes. (2026-11-12)
+memory/cache/
