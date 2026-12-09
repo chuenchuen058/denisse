@@ -274,6 +274,45 @@ def latest_note(module_dir, module, number, config):
     return None
 
 
+def week_note(module_dir, module, number, config):
+    """The path of a week's note if that week's folder and note exist, else None."""
+    folder = module_dir / config["paths"]["week"].format(week=number)
+    if not folder.is_dir():
+        return None
+    path, exists = find_note(folder, module, number, config)
+    return path if exists else None
+
+
+def next_link(module_dir, module, number, config):
+    """note.next_link for week `number` when that week's note exists, else "" (no link to a week not out yet)."""
+    text = config["note"].get("next_link", "")
+    return text.format(module=module, next=number) if text and week_note(module_dir, module, number, config) else ""
+
+
+def link_back(module_dir, module, number, config):
+    """Now that week `number` exists, add note.next_link to the previous week's nav line if it lacks it.
+    Only that line gains text; nothing in the note is replaced."""
+    text = config["note"].get("next_link", "")
+    previous = week_note(module_dir, module, number - 1, config) if text else None
+    if previous is None:
+        return
+    link = text.format(module=module, next=number)
+    try:
+        raw = previous.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return
+    target = link.strip(" \u00b7")
+    if target in raw:
+        return
+    marker = "|Previous week]]"
+    lines = raw.split("\n")
+    for i, line in enumerate(lines):
+        if marker in line:
+            lines[i] = line.rstrip() + link
+            atomic_text(previous, "\n".join(lines))
+            return
+
+
 def new_note(note, module_dir, module, number, keats_number, links, now, config):
     """A week note from the template; front matter keys in note.inherit come from the module's
     latest week note; a KEATS number that is not the vault's is said in a callout."""
@@ -291,9 +330,11 @@ def new_note(note, module_dir, module, number, keats_number, links, now, config)
     text = config["note"]["template"].format(
         name_yaml=json.dumps(note.stem, ensure_ascii=False), module=module, week=number,
         previous=number - 1, next=number + 1, date=now.date().isoformat(), links="\n".join(links),
-        inherited=inherited, callouts=callouts)
+        inherited=inherited, callouts=callouts,
+        next_link=next_link(module_dir, module, number + 1, config))
     with note.open("x", encoding="utf-8", newline="\n") as output:
         output.write(text)
+    link_back(module_dir, module, number, config)
 
 
 def add_links(note, entries, config):

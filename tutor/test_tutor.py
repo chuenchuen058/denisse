@@ -93,6 +93,12 @@ def fake_model(log):
 
 class Fixture(unittest.TestCase):
     def setUp(self):
+        # cards.anki_kinds.formula_only is on by default (Anki is for formulas and definitions);
+        # these tests exercise every card kind, so they run with it off. The switch itself is
+        # tested in test_session.
+        switch = conf.CONFIG["cards"]["anki_kinds"]
+        self.addCleanup(switch.__setitem__, "formula_only", switch["formula_only"])
+        switch["formula_only"] = False
         self.tmp = tempfile.mkdtemp(prefix="denisse-tutor-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.vault = os.path.join(self.tmp, "vault")

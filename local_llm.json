@@ -31,6 +31,37 @@
   },
   "_lease": "Every real call holds .review/gpu.lease in the main checkout (orchestra/local_team/lease.py), waiting up to wait_s for it. Re-entrant: a lease this process holds, or one the parent process holds and names in owner_env (orchestra/consult.py sets it for the tutor it runs), counts as held. Still busy after the wait: on_busy raise = the call fails with LeaseBusy (a TimeoutError, so callers' error handling classes it as the server's fault), run = the call goes ahead anyway with a log line. Denisse's own replies (denisse_brain) wait a short while and then run, so a long eval never leaves Chuen without an answer; the autopilot (atrium_autopilot) waits briefly and then uses its fallback rule rather than stall the runner. A streamed call (stream=True) is not supported: the lease would end before the stream. Calls in one process are also serialised by a lock. The lease ttl is the call's timeout plus ttl_margin_s.",
 
+  "defaults": {
+    "keep_alive": null,
+    "_keep_alive": "null = the caller's (tutor.json model.keep_alive, brain.json chat.keep_alive).",
+    "cache": false
+  },
+  "jobs": {
+    "don_extract": {"cache": true},
+    "don_cards": {"cache": true},
+    "don_card_check": {"cache": true},
+    "don_teach": {"cache": true},
+    "don_consult": {"cache": true}
+  },
+  "_jobs": "Per model_routing.json job, for chat calls: keep_alive and the reply cache, laid over defaults. A job missing here, or a value left null, keeps what its caller passes. No per-job num_ctx: one num_ctx per model (above). Measured 12 Nov 2026, llama3.1:8b, Don's bench fixtures (2 cases a job): 4096 instead of 8192 for cards/card_check/teach/consult saved 516 MiB VRAM (5551 -> 5035), tok/s within noise (40-55 both ways), same scores bar one consult case, and the switch cost one ~8.6 s reload. To try a smaller context for a model, set it in num_ctx_by_model after re-measuring (python -m bench).",
+  "cache": {
+    "_about": "Identical chat calls (sha256 of model + messages + format + options + think) are answered from disk for ttl_s. Only replies from the real Ollama client are stored or served: a test fake, a test's Client or the bench's meter in its place means no cache, so tests never share replies and the bench always measures the model. A reply the caller calls invalid (no JSON) is never stored. off_env set to anything turns it off for the process; dir_env moves it.",
+    "dir": "memory/cache/local_llm",
+    "dir_env": "LOCAL_LLM_CACHE_DIR",
+    "off_env": "LOCAL_LLM_CACHE_OFF",
+    "ttl_s": 259200,
+    "max_entries": 2000,
+    "real_client_module": "ollama"
+  },
+  "retry": {
+    "_about": "Chat calls only. Transport failures (Ollama not up yet, connection dropped, a status listed here such as 503 queue full) are retried, with backoff_s * factor^n seconds between tries, capped at max_backoff_s. A model that answered badly is the caller's to retry (tutor.json chunk_retries); a read timeout or a busy lease is not retried, it would double a long generation.",
+    "attempts": 3,
+    "backoff_s": 1.0,
+    "factor": 2.0,
+    "max_backoff_s": 8.0,
+    "statuses": [503]
+  },
+
   "wedge": {
     "stopping_s": 300,
     "ps_timeout_s": 5,
