@@ -52,12 +52,18 @@
                 "--allow-all-tools", "--no-ask-user", "--no-color", "--no-auto-update", "--disable-builtin-mcps",
                 "--add-dir", "{repo-path:.venv}",
                 "--deny-tool", "shell(git push)", "--deny-tool", "shell(gh)"]
+,
+    "qwen": ["node", "{npm:@qwen-code/qwen-code:qwen}", "--approval-mode", "yolo",
+             "--exclude-tools", "run_shell_command(git push)", "--exclude-tools", "run_shell_command(gh)"],
+    "deepseek": ["node", "{npm:@deepseek-ai/dsh:dsh}", "headless", "--permission-mode", "workspace-write",
+                 "--approval-policy", "never", "--add-dir", "{repo-path:.git}", "-"]
   },
   "_lane_argv": "Each lane's command; the prompt goes in on stdin. {npm-shim:<name>} = full path of npm's <name>.cmd if found (the scheduled task's PATH has no %APPDATA%\\npm), else <name>. {npm:<package>:<bin>} = that global npm CLI's JS entry, run with node; the lane is left out if it isn't installed. .review/lanes.json still overrides or adds lanes. Why each flag: comment above lane_argv in runner.py (claude stream-json for the live watch; codex full access and MCP off, Chuen 2 Nov 2026; gemini = the Google Antigravity CLI `agy` since 12 Nov 2026: the old gemini-cli free tier was dropped by Google (IneligibleTierError); agy reads no stdin, so -p points at {prompt-file}; its tools are limited by the allow/deny list in orchestra/agy/coder_settings.json (no auto-approve-all), see orchestra/agy/README.md).",
   "unpriced_lanes": ["codex", "gemini", "copilot"],
   "npm_dirs": ["%APPDATA%/npm", "~/AppData/Roaming/npm", "%LOCALAPPDATA%/Packages/Claude_*/LocalCache/Roaming/npm"],
   "_npm_dirs": "Where global npm CLIs (codex, copilot, gemini) are looked for, in order, by the lanes ({npm-shim:..}, {npm:..}), orchestra/exams and the agent hub: one list for all three. %VAR% and ~ are expanded, * globs; an entry whose variable is unset is skipped. The scheduled task's PATH has no %APPDATA%\\npm, and npm installs made from the Claude desktop app live in its packaged AppData (3 Nov 2026: the daily exams logged copilot skipped: Copilot CLI not found).",
   "_copilot_lane": "copilot: -p only points at {prompt-file} (<worktree>/.review/prompt.md, the full prompt), so no long prompt reaches cmd.exe. --add-dir {repo-path:.venv} grants only the repo's venv, resolved at runtime through junctions/symlinks: the worktree links to the main venv outside its allowed paths, which denied Python execution on 6 Nov 2026. --allow-all-tools without --allow-all-paths keeps access to the worktree, temp and that venv; no --allow-all-urls; built-in GitHub MCP off and git push / gh denied so it cannot post as Chuen; the pre-push hook refuses pushes anyway (ORCHESTRA_WORKTREE is set).",
+  "_qwen_deepseek_lanes": "qwen = Qwen Code (@qwen-code/qwen-code), deepseek = DeepSeek Harness (@deepseek-ai/dsh), added 15 Nov 2026 so lane_pick can choose them. Run with node from the npm package, so a CLI that isn't installed leaves its lane out. qwen: prompt on stdin, --approval-mode yolo (edits and the gate need no prompt), git push / gh excluded. dsh: `headless ... -` reads stdin, workspace-write sandbox with approval never, --add-dir for the repo's .git so a worktree can commit. Both priced (not in unpriced_lanes): an API-key lane may cost money, so the spend cap applies. Seeded below claude/codex/copilot in lane_strengths until the exams measure them; the pre-push hook refuses pushes anyway.",
   "_unpriced_lanes": "Lanes that report no cost, so the daily spend cap never blocks them.",
 
   "limit_patterns": {
@@ -74,7 +80,11 @@
                 "monthly (limit|quota|allowance) (reached|exceeded|hit)",
                 "exceeded your (monthly )?(quota|limit)",
                 "you've (hit|reached|exceeded) your .{0,40}(limit|quota)",
-                "rate limit(ed)? (reached|exceeded)", "429 too many requests"]
+                "rate limit(ed)? (reached|exceeded)", "429 too many requests"],
+    "qwen": ["quota exceeded", "free (tier|quota).{0,40}(exhausted|exceeded|reached|limit)",
+             "rate limit(ed)? (reached|exceeded)", "429 too many requests", "throttling"],
+    "deepseek": ["insufficient balance", "402 payment required", "rate limit(ed)? (reached|exceeded)",
+                 "429 too many requests"]
   },
   "limit_tail_lines": 40,
   "limit_default_min": 60,
@@ -89,10 +99,17 @@
     "claude": ["failed to authenticate", "oauth session expired", "please run /login", "invalid api key", "not logged in"],
     "codex": ["not logged in", "please (log|sign) in", "401 unauthorized", "authentication (failed|required)"],
     "copilot": ["not logged in", "please (log|sign) in", "authentication (failed|required)", "no authentication"],
-    "gemini": ["authentication (failed|required)", "please (log|sign) in"]
+    "gemini": ["authentication (failed|required)", "please (log|sign) in"],
+    "qwen": ["no auth type is selected", "please (log|sign) in", "authentication (failed|required)",
+             "401 unauthorized"],
+    "deepseek": ["MISSING_CREDENTIAL", "no API key for provider", "401 unauthorized",
+                 "authentication (failed|required)", "invalid api key"]
   },
   "auth_retry_min": 15,
   "auth_fix_hint": "sign-in expired: open a terminal, run the lane's CLI (e.g. `claude`) and sign in (`/login`)",
+  "auth_fix_hints": {"qwen": "sign in to qwen: open a terminal, run `qwen` and choose a sign-in method",
+                     "deepseek": "sign in to deepseek: run `dsh web` and set the DeepSeek API key on its Models page"},
+  "_auth_fix_hints": "Per lane: what to do when its CLI isn't signed in, shown instead of auth_fix_hint in the LIMITED reason (STATE NOW, hot.md, the dashboard). A lane not listed gets auth_fix_hint. No key or password is ever stored here.",
   "_auth_patterns": "A run that dies because the lane's CLI isn't signed in (3 Nov 2026, 18:06: Claude's OAuth sign-in expired and 9 tasks were parked as NO_REPORT in an hour) is treated like a usage limit: the attempt isn't counted and the lane waits auth_retry_min before the next try. Patterns are case-insensitive regexes against the tail of the lane log. A reviewer that can't sign in parks the PASS for a --merge-only re-run instead of blocking it.",
 
   "daily_spend_cap_usd": 5.0,
@@ -373,7 +390,7 @@
   "_lane_work_default": "Work kind when nothing else says: most Orchestra tasks edit code.",
   "lane_work_default": "code-edit",
   "_lane_strengths": "Fit per lane per work kind, 0..1 (weighted by lane_pick_weights.fit). Seeded 11 Nov 2026 from the routing so far: claude was the default lane for every kind the exams had no measured answer for (code-edit, debug, writing, study; rules.json default_lane) and bug fixes went to claude (bugfix_lane); the exams' only measured category, extract, had codex and copilot at 100% (Dev/Agent-Scores.md, 11 Nov); copilot took tasks only when named; gemini can edit but not run a shell (lane_argv). Re-score as the exams measure more.",
-  "lane_strengths": {"claude": {"code-edit": 0.9, "debug": 0.95, "writing": 0.85, "study": 0.85, "extract": 0.8, "review": 0.9}, "codex": {"code-edit": 0.8, "debug": 0.75, "writing": 0.6, "study": 0.6, "extract": 0.85, "review": 0.75}, "copilot": {"code-edit": 0.65, "debug": 0.6, "writing": 0.55, "study": 0.5, "extract": 0.85, "review": 0.6}, "gemini": {"code-edit": 0.5, "debug": 0.45, "writing": 0.6, "study": 0.55, "extract": 0.6, "review": 0.45}},
+  "lane_strengths": {"claude": {"code-edit": 0.9, "debug": 0.95, "writing": 0.85, "study": 0.85, "extract": 0.8, "review": 0.9}, "codex": {"code-edit": 0.8, "debug": 0.75, "writing": 0.6, "study": 0.6, "extract": 0.85, "review": 0.75}, "copilot": {"code-edit": 0.65, "debug": 0.6, "writing": 0.55, "study": 0.5, "extract": 0.85, "review": 0.6}, "gemini": {"code-edit": 0.5, "debug": 0.45, "writing": 0.6, "study": 0.55, "extract": 0.6, "review": 0.45}, "qwen": {"code-edit": 0.6, "debug": 0.5, "writing": 0.55, "study": 0.5, "extract": 0.75, "review": 0.5}, "deepseek": {"code-edit": 0.65, "debug": 0.6, "writing": 0.55, "study": 0.55, "extract": 0.7, "review": 0.55}},
   "_lane_strength_default": "Fit of a lane or work kind not listed in lane_strengths (a new lane, a test lane).",
   "lane_strength_default": 0.3,
   "_lane_preference_bonus": "Score for the lane an explicit `Lane: X` names: the named lane's own pacing isn't counted (naming it is Chuen's pacing call), and with lane_pick_explicit_scope \"hint\" only being unavailable (limited, over the spend cap) or the bug-fix bonus moves the task.",
