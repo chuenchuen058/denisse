@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -277,6 +278,187 @@ class Restart(unittest.TestCase):
                                    lease_factory=lambda h, t: FakeLease(), cfg=self.c)
         self.assertEqual(len(restarted), 1)
         self.assertIn("Stopping", restarted[0])
+
+# -- per job: keep_alive, the reply cache, transport retries (branch 2026-11-10T0015) --------
+
+def jobs_cfg(**jobs):
+    c = local_llm.config()
+    c["jobs"] = jobs
+    return c
+
+
+def reply(text):
+    return {"message": {"role": "assistant", "content": text}}
+
+
+class FakeClient:
+    """A stand-in that counts calls; `real` makes it look like the Ollama client to the cache."""
+
+    def __init__(self, texts=None, real=False, errors=()):
+        self.calls, self.texts, self.errors = [], list(texts or ["{}"]), list(errors)
+        if real:
+            self.__module__ = local_llm.config()["cache"]["real_client_module"] + "._client"
+
+    def __call__(self, **kw):
+        self.calls.append(kw)
+        if self.errors:
+            raise self.errors.pop(0)
+        return reply(self.texts[min(len(self.calls), len(self.texts)) - 1])
+
+
+def msgs(user="u"):
+    return [{"role": "system", "content": "s"}, {"role": "user", "content": user}]
+
+
+class Settings(unittest.TestCase):
+    def test_job_values_lay_over_defaults(self):
+        c = jobs_cfg(j={"keep_alive": "1m", "_note": "ignored"})
+        s = local_llm.settings("j", c)
+        self.assertEqual(s["keep_alive"], "1m")
+        self.assertNotIn("_note", s)
+        self.assertEqual(local_llm.settings("other", c)["keep_alive"], c["defaults"]["keep_alive"])
+
+
+class PerJobChat(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        c = local_llm.config()["cache"]
+        p = mock.patch.dict(os.environ, {c["dir_env"]: self.tmp.name})
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ.pop(c["off_env"], None)
+
+    def chat(self, c, call, job="j", **kw):
+        kw.setdefault("model", "m:1b")
+        kw.setdefault("messages", msgs())
+        kw.setdefault("options", {"num_ctx": 8192, "temperature": 0.2})
+        return local_llm.chat(job, call=call, cfg=c, sleep=lambda s: None, **kw)
+
+    def test_job_keep_alive_replaces_the_callers_and_num_ctx_stays_the_models(self):
+        call = FakeClient()
+        c = jobs_cfg(j={"keep_alive": "1m"})
+        self.chat(c, call, keep_alive="10m", options={"num_ctx": 2048})
+        self.assertEqual(call.calls[0]["options"]["num_ctx"], local_llm.num_ctx("m:1b", c))
+        self.assertEqual(call.calls[0]["keep_alive"], "1m")
+
+    def test_nothing_set_passes_the_call_through_but_normalised(self):
+        call = FakeClient()
+        self.chat(jobs_cfg(), call, keep_alive="10m", think=False)
+        self.assertEqual(call.calls[0]["options"]["temperature"], 0.2)
+        self.assertIn("num_predict", call.calls[0]["options"])
+        self.assertEqual(call.calls[0]["keep_alive"], "10m")
+        self.assertIs(call.calls[0]["think"], False)
+        self.assertNotIn("format", call.calls[0])
+
+    def test_schema_goes_to_format(self):
+        call = FakeClient()
+        self.chat(jobs_cfg(), call, schema={"type": "object"})
+        self.assertEqual(call.calls[0]["format"], {"type": "object"})
+        call = FakeClient()
+        self.chat(jobs_cfg(), call, schema={"type": "object"}, structured=False)
+        self.assertNotIn("format", call.calls[0])
+
+    def test_identical_real_calls_are_answered_from_the_cache(self):
+        c, call = jobs_cfg(j={"cache": True}), FakeClient(["first", "second"], real=True)
+        self.assertEqual(local_llm.content_of(self.chat(c, call)), "first")
+        again = self.chat(c, call)
+        self.assertEqual(local_llm.content_of(again), "first")
+        self.assertTrue(again["cached"])
+        self.assertEqual(len(call.calls), 1)
+        self.chat(c, call, options={"num_ctx": 8192, "temperature": 0.7})  # a retry's tweak: not the same call
+        self.chat(c, call, model="other:1b")
+        self.chat(c, call, schema={"type": "object"})
+        self.assertEqual(len(call.calls), 4)
+
+    def test_fakes_and_the_bench_meter_are_never_cached(self):
+        c, call = jobs_cfg(j={"cache": True}), FakeClient(real=False)
+        self.chat(c, call)
+        self.chat(c, call)
+        self.assertEqual(len(call.calls), 2)
+        self.assertEqual(list(Path(self.tmp.name).glob("*")), [])
+
+    def test_a_tests_client_in_place_of_ollamas_means_no_cache(self):
+        import ollama
+
+        class Client:
+            pass
+        c, call = jobs_cfg(j={"cache": True}), FakeClient(real=True)
+        with mock.patch.object(ollama, "Client", Client):
+            self.chat(c, call)
+            self.chat(c, call)
+        self.assertEqual(len(call.calls), 2)
+
+    def test_invalid_replies_off_switch_and_expiry(self):
+        c, call = jobs_cfg(j={"cache": True}), FakeClient(["no json", "{}"], real=True)
+        self.chat(c, call, valid=lambda t: t.startswith("{"))
+        self.chat(c, call, valid=lambda t: t.startswith("{"))
+        self.assertEqual(len(call.calls), 2)  # the bad one was not kept
+        with mock.patch.dict(os.environ, {c["cache"]["off_env"]: "1"}):
+            self.chat(c, call)
+        self.assertEqual(len(call.calls), 3)
+        self.chat(c, call)
+        self.assertEqual(len(call.calls), 3)  # the "{}" was kept
+        for f in Path(self.tmp.name).glob("*.json"):
+            data = json.loads(f.read_text(encoding="utf-8"))
+            data["t"] = time.time() - c["cache"]["ttl_s"] - 1
+            f.write_text(json.dumps(data), encoding="utf-8")
+        self.chat(c, call)
+        self.assertEqual(len(call.calls), 4)
+
+    def test_cache_job_off_by_default(self):
+        call = FakeClient(real=True)
+        self.chat(jobs_cfg(), call)
+        self.chat(jobs_cfg(), call)
+        self.assertEqual(len(call.calls), 2)
+
+    def test_transport_failures_are_retried_with_backoff(self):
+        import ollama
+        waits = []
+        c = jobs_cfg()
+        call = FakeClient(errors=[ConnectionError("refused"), ollama.ResponseError("busy", 503)])
+        local_llm.chat("j", call=call, cfg=c, sleep=waits.append, model="m", messages=msgs())
+        self.assertEqual(len(call.calls), 3)
+        r = c["retry"]
+        self.assertEqual(waits, [r["backoff_s"], min(r["max_backoff_s"], r["backoff_s"] * r["factor"])])
+
+    def test_model_request_timeout_and_lease_errors_are_not_retried(self):
+        import ollama
+        for exc in (ollama.ResponseError("model not found", 404), ValueError("bad"),
+                    TimeoutError("read"), local_llm.LeaseBusy("held")):
+            call = FakeClient(errors=[exc])
+            with self.assertRaises(type(exc)):
+                self.chat(jobs_cfg(), call)
+            self.assertEqual(len(call.calls), 1)
+
+    def test_retries_give_up_after_attempts(self):
+        c = jobs_cfg()
+        call = FakeClient(errors=[ConnectionError("x")] * (c["retry"]["attempts"] + 1))
+        with self.assertRaises(ConnectionError):
+            self.chat(c, call)
+        self.assertEqual(len(call.calls), c["retry"]["attempts"])
+
+
+class Tutor(unittest.TestCase):
+    """Don's calls go through local_llm under their routing job, at the model's one num_ctx."""
+
+    def test_tutor_calls_carry_the_routing_job_schema_and_one_context(self):
+        from tutor import conf, model
+        seen = []
+
+        def chat(**kw):
+            seen.append(kw)
+            return reply("{}")
+        with mock.patch.object(conf, "num_ctx", return_value=8192), \
+                mock.patch("ollama.chat", chat), mock.patch("model_routing.model_for", return_value="m:1b"):
+            with model.job("consult"):
+                self.assertEqual(model.chunk_chars(), model.chunk_chars(8192))
+                model.ollama_call("s", "u", schema='{"a": "x"}')
+            with model.job("teach"):
+                model.ollama_call("s", "u")
+        self.assertEqual([kw["options"]["num_ctx"] for kw in seen], [local_llm.num_ctx("m:1b")] * 2)
+        self.assertIn("format", seen[0])
+        self.assertNotIn("format", seen[1])
 
 
 if __name__ == "__main__":

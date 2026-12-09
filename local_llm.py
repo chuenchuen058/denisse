@@ -18,18 +18,26 @@ So for every *real* call, here:
     or /api/ps hanging, is a wedge; it is logged and, with auto_restart, Ollama
     is restarted (rate-limited, logged).
 
+And per job (local_llm.json "jobs", the model_routing.json job names), for chat
+calls: its own keep_alive, a disk cache of identical calls (only replies from the
+real Ollama client, never one the caller calls invalid), and transport-only
+retries with backoff (Ollama not up yet, a dropped connection, 503).
+
 A call that has been replaced (a test's fake, eval's deadline wrapper, bench's
 meter) is called as given, options normalised, nothing else: no lease, no
-network. That is how the existing tests keep running without Ollama.
+network, no cache. That is how the existing tests keep running without Ollama.
 
     import local_llm
-    r = local_llm.chat(job="don_extract", model=m, messages=..., options={...})
+    r = local_llm.chat(job="don_extract", model=m, messages=..., options={...},
+                       schema=shape, structured=True, valid=lambda text: ...)
+    text = local_llm.content_of(r)
     data = local_llm.http(base, "/api/chat", body, job="orchestra_local_team")
 """
 from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import logging
 import os
@@ -55,6 +63,22 @@ class LeaseBusy(TimeoutError):
 
 def config() -> dict:
     return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+
+
+def settings(job: str | None, cfg: dict | None = None) -> dict:
+    """The per-job defaults with `job`'s own values laid over them."""
+    cfg = cfg or config()
+    out = {k: v for k, v in (cfg.get("defaults") or {}).items() if not k.startswith("_")}
+    out.update({k: v for k, v in ((cfg.get("jobs") or {}).get(job or "") or {}).items()
+                if not k.startswith("_")})
+    return out
+
+
+def content_of(r) -> str:
+    """The reply text of an ollama.chat answer (dict or the client's object)."""
+    msg = r["message"] if isinstance(r, dict) else getattr(r, "message", None)
+    text = msg["content"] if isinstance(msg, dict) else getattr(msg, "content", "")
+    return text or ""
 
 
 def base_url(cfg: dict | None = None) -> str:
@@ -331,6 +355,103 @@ def _dropped(exc: Exception) -> bool:
         or "remoteprotocol" in name or "readerror" in name
 
 
+# -- the reply cache ------------------------------------------------------------------
+
+def _cache_dir(c: dict) -> Path:
+    d = Path(os.environ.get(c["dir_env"]) or c["dir"])
+    return d if d.is_absolute() else HERE / d
+
+
+def _real_client(obj, c: dict) -> bool:
+    mod = getattr(obj, "__module__", None) or ""
+    return mod == c["real_client_module"] or mod.startswith(c["real_client_module"] + ".")
+
+
+def cache_key(kwargs: dict, schema) -> str:
+    keyed = {k: kwargs.get(k) for k in ("model", "messages", "options", "think")}
+    keyed["format"] = schema
+    return hashlib.sha256(json.dumps(keyed, sort_keys=True, ensure_ascii=False, default=str)
+                          .encode("utf-8")).hexdigest()
+
+
+def _cache_get(path: Path, ttl_s: float) -> str | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if time.time() - float(data.get("t", 0)) > ttl_s:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        return None
+    content = data.get("content")
+    return content if isinstance(content, str) else None
+
+
+def _cache_put(path: Path, model, content: str, max_entries: int) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"t": time.time(), "model": model, "content": content}), encoding="utf-8")
+        os.replace(tmp, path)
+        files = sorted(path.parent.glob("*.json"), key=lambda p: p.stat().st_mtime)
+        for old in files[:max(0, len(files) - max_entries)]:
+            old.unlink()
+    except OSError as exc:  # a cache that can't be written is no cache, never a failed call
+        _log.info("local_llm cache not written: %s", exc)
+
+
+def _cache_path(kind: str, job: str | None, fn, kw: dict, schema, cfg: dict) -> Path | None:
+    """Where this call's reply is cached, or None: chat only, the job's cache on, not
+    switched off, and both the call and ollama.Client the real client (a test's fake, a
+    test's Client or the bench's meter in its place means no cache)."""
+    c = cfg.get("cache") or {}
+    if kind != "chat" or not c or not settings(job, cfg).get("cache") or os.environ.get(c["off_env"]):
+        return None
+    try:
+        import ollama
+    except ImportError:
+        return None
+    if not (_real_client(fn, c) and _real_client(getattr(ollama, "Client", None), c)):
+        return None
+    return _cache_dir(c) / f"{cache_key(kw, schema)}.json"
+
+
+# -- transport retries ----------------------------------------------------------------
+
+def _transient(exc: Exception, statuses: list) -> bool:
+    """Ollama not up yet, a dropped connection, or a listed status (503 queue full). Never a
+    timeout (it would double a long generation) and never LeaseBusy."""
+    if isinstance(exc, LeaseBusy):
+        return False
+    try:
+        import httpx
+        if isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError)):
+            return True
+    except ImportError:
+        pass
+    try:
+        import ollama
+        if isinstance(exc, ollama.ResponseError):
+            return getattr(exc, "status_code", None) in statuses
+    except ImportError:
+        pass
+    return isinstance(exc, ConnectionError)
+
+
+def with_retries(fn, r: dict | None, sleep=time.sleep):
+    r = r or {"attempts": 1}
+    attempts = max(1, int(r.get("attempts") or 1))
+    for n in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 -- re-raised unless transient
+            if n + 1 >= attempts or not _transient(exc, r.get("statuses") or []):
+                raise
+            wait = min(r["max_backoff_s"], r["backoff_s"] * r["factor"] ** n)
+            _log.info("local_llm: %s; retrying in %.1fs", exc, wait)
+            sleep(wait)
+
+
 # -- the calls ----------------------------------------------------------------------
 
 def _guarded(job, kind, timeout, send, base=None, lease_factory=None, opener=None, cfg=None):
@@ -355,31 +476,62 @@ def _real_ollama(fn) -> bool:
     return getattr(fn, "__self__", None) is getattr(ollama, "_client", object())
 
 
-def _call(kind: str, job: str | None, kw: dict, timeout: float | None, api=None):
+def _call(kind: str, job: str | None, kw: dict, timeout: float | None, api=None, *, call=None,
+          schema: dict | None = None, structured: bool = True, valid=None, cfg: dict | None = None,
+          sleep=time.sleep):
     import ollama
-    cfg = config()
-    fn = getattr(api if api is not None else ollama, kind)
+    from ollama_output import call_with_schema
+    cfg = cfg or config()
+    fn = call if call is not None else getattr(api if api is not None else ollama, kind)
     if kind != "embed" or "options" in kw:
         kw["options"] = options(kw.get("model"), kw.get("options"), kind, cfg)
+    keep_alive = settings(job, cfg).get("keep_alive")
+    if keep_alive is not None:
+        kw["keep_alive"] = keep_alive
     if kind != "embed":
         long = too_long(kw, kw["options"], cfg)
         if long:
             _log.warning("local_llm: %s: %s", job or kind, long)
+    fmt = schema if structured else None
+    path = _cache_path(kind, job, fn, kw, fmt, cfg)
+    if path is not None:
+        hit = _cache_get(path, float(cfg["cache"]["ttl_s"]))
+        if hit is not None:
+            return {"model": kw.get("model"), "message": {"role": "assistant", "content": hit},
+                    "done": True, "cached": True}
+
+    def tries(send):
+        return with_retries(lambda: call_with_schema(send, schema=schema, enabled=structured, **kw),
+                            cfg.get("retry"), sleep)
+
     if not _real_ollama(fn):  # a fake, eval's deadline, bench's meter: as given
-        return fn(**kw)
-    t = timeout_for(kind, job, timeout, cfg)
-    client = ollama.Client(host=base_url(cfg), timeout=t)
-    if ollama.Client is not getattr(sys.modules.get("ollama._client"), "Client", None):
-        return getattr(client, kind)(**kw)  # a test's Client: as given
-    if kw.get("stream"):  # the lease would end before the stream did: timeout only
-        return getattr(client, kind)(**kw)
-    return _guarded(job, kind, t, lambda: getattr(client, kind)(**kw), cfg=cfg)
+        r = tries(fn)
+    else:
+        t = timeout_for(kind, job, timeout, cfg)
+        client = ollama.Client(host=base_url(cfg), timeout=t)
+        if ollama.Client is not getattr(sys.modules.get("ollama._client"), "Client", None):
+            r = tries(getattr(client, kind))  # a test's Client: as given
+        elif kw.get("stream"):  # the lease would end before the stream did: timeout only
+            return getattr(client, kind)(**kw)
+        else:
+            r = _guarded(job, kind, t, lambda: tries(getattr(client, kind)), cfg=cfg)
+    if path is not None:
+        text = content_of(r)
+        if text and (valid is None or valid(text)):
+            _cache_put(path, kw.get("model"), text, int(cfg["cache"]["max_entries"]))
+    return r
 
 
-def chat(*, job: str | None = None, timeout: float | None = None, api=None, **kw):
+def chat(job: str | None = None, *, timeout: float | None = None, api=None, call=None,
+         schema: dict | None = None, structured: bool = True, valid=None, cfg: dict | None = None,
+         sleep=time.sleep, **kw):
     """ollama.chat, through the shared path. `api`: the caller's own ollama (module or
-    stand-in), looked up at call time so a test that swaps it is still obeyed."""
-    return _call("chat", job, kw, timeout, api)
+    stand-in), looked up at call time so a test that swaps it is still obeyed; `call`: the
+    chat function itself, in place of api.chat. `schema` goes to Ollama's format through
+    ollama_output.call_with_schema when `structured`. `valid(text)` says whether a reply
+    may be cached (default: non-empty)."""
+    return _call("chat", job, kw, timeout, api, call=call, schema=schema, structured=structured,
+                 valid=valid, cfg=cfg, sleep=sleep)
 
 
 def generate(*, job: str | None = None, timeout: float | None = None, api=None, **kw):
