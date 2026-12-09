@@ -35,6 +35,7 @@ instincts.INSTINCTS_FILE = os.path.join(TMP, "instincts.json")
 instincts.INSTINCTS_MD = os.path.join(TMP, "instincts.md")
 memory_store.MEMORY_DIR = TMP
 memory_store.MEMORY_FILE = os.path.join(TMP, "conversation.json")
+delegate.USES_FILE = os.path.join(TMP, "delegate_uses.json")   # never his real record
 
 results = []
 
@@ -60,6 +61,7 @@ def calls(name, **args):
     return {"content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}
 
 
+make_call = calls   # `calls` is reused as a list further down
 STARTED = "Handing that to Claude -- it can read your files and search the web."
 
 
@@ -283,6 +285,75 @@ check("she says it straight away, not after", "minute or two" in said)
 delegate.shutil.which = lambda name: None
 said = delegate.start("write me a cover letter", [])
 check("no Claude or Codex -> she says so, doesn't pretend", "neither is installed" in said, said)
+delegate.shutil.which, delegate.subprocess.run = real_which, real_run
+
+# -- the daily cap (Chuen, 26 Nov 2026) ----------------------------------------
+import datetime as dt  # noqa: E402
+import json  # noqa: E402
+
+CAP = delegate.CONFIG["daily_cap"]
+check("the cap and its window are config, not code",
+      isinstance(CAP["max_per_window"], int) and CAP["max_per_window"] > 0 and CAP["window_hours"] > 0, CAP)
+delegate.shutil.which = fake_which
+delegate.DRY_RUN = False
+delegate.on_done = None
+NOW = dt.datetime(2026, 12, 1, 9, 0)
+
+
+def seed(times):
+    with open(delegate.USES_FILE, "w", encoding="utf-8") as f:
+        json.dump([t.isoformat() for t in times], f)
+
+
+def uses_on_disk():
+    with open(delegate.USES_FILE, encoding="utf-8") as f:
+        return json.load(f)
+
+
+with mock.patch.dict(delegate.CONFIG["daily_cap"], {"max_per_window": 2, "window_hours": 24}):
+    seed([NOW - dt.timedelta(hours=1)])
+    asked.clear()
+    reply, starts = respond(HISTORY, [make_call("delegate", task="x"), {"content": "On it."}],
+                            confirm=answer(True))
+    check("under the cap he is asked, and it goes ahead", len(asked) == 1 and len(starts) == 1, (asked, starts))
+
+    seed([dt.datetime.now() - dt.timedelta(hours=2), dt.datetime.now() - dt.timedelta(hours=1)])
+    asked.clear()
+    reply, starts = respond(HISTORY, [make_call("delegate", task="x"), {"content": "Sure, on it!"}],
+                            confirm=answer(True))
+    check("at the cap he is not even asked", not asked, asked)
+    check("...nothing is sent", not starts, starts)
+    check("...and a false 'on it' is not left standing", "nothing was sent" in reply.lower(), reply)
+    reply, starts = respond(HISTORY, [make_call("delegate", task="x"),
+                                      {"content": "I've hit the hand-off limit for Claude today, so nothing was sent."}],
+                            confirm=answer(True))
+    check("...an honest reply naming the limit goes through", "limit" in reply.lower() and not starts, reply)
+    check("the refusal is delegate.json's own sentence, with the window in it",
+          "24 hours" in delegate.cap_refusal() and "2 jobs to Claude" in delegate.cap_refusal(), delegate.cap_refusal())
+
+    # start() itself refuses too (an unattended or other caller), and does not record
+    before = uses_on_disk()
+    said = delegate.start("write me a cover letter", [])
+    check("delegate.start refuses at the cap and records nothing",
+          "limit" in said and uses_on_disk() == before, said)
+
+    # the window: the oldest use ages out and the cap frees up
+    seed([NOW - dt.timedelta(hours=25), NOW - dt.timedelta(hours=1)])
+    check("a use older than the window no longer counts", delegate.cap_refusal(NOW) == "", delegate.cap_refusal(NOW))
+    seed([NOW - dt.timedelta(hours=23), NOW - dt.timedelta(hours=1)])
+    check("two uses inside the window hit the cap", delegate.cap_refusal(NOW) != "")
+    check("...and it resets once the older one is 24h old",
+          delegate.cap_refusal(NOW + dt.timedelta(hours=1, minutes=1)) == "")
+    check("...saying when a slot frees", "10:00 on 01 Dec" in delegate.cap_refusal(NOW), delegate.cap_refusal(NOW))
+
+    seed([])
+    delegate.start("write me a cover letter", [])
+    check("a real hand-off is recorded", len(uses_on_disk()) == 1, uses_on_disk())
+    delegate.DRY_RUN = True
+    delegate.start("write me a cover letter", [])
+    delegate.DRY_RUN = False
+    check("a dry run is not counted", len(uses_on_disk()) == 1, uses_on_disk())
+
 delegate.shutil.which, delegate.subprocess.run = real_which, real_run
 
 print()

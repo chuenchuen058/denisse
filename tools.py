@@ -944,6 +944,22 @@ def _delegate_args(args: dict, request: str, context: list) -> dict:
 _PREPARE_ARGS = {"delegate": _delegate_args}
 
 
+def _delegate_precheck() -> str:
+    import delegate as handoff
+    return handoff.cap_refusal()
+
+
+# Tools that can refuse before he is asked (a limit already reached): the
+# sentence returned stands in for the confirmation and the call (brain._run_tool).
+_PRECHECKS = {"delegate": _delegate_precheck}
+
+
+def precheck(name: str) -> str:
+    """"" if the call may go on to be confirmed and run, else why not."""
+    check = _PRECHECKS.get(name)
+    return check() if check else ""
+
+
 def prepare_args(name: str, args: dict, request: str, context: list) -> dict:
     """The arguments a call actually runs (and is confirmed) with."""
     prep = _PREPARE_ARGS.get(name)
