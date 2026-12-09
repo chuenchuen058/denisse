@@ -156,6 +156,75 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("claude", lanes)
         self.assertEqual(lanes["shim"], ["surely-no-such-cli", "run"])  # no shim found: bare name
 
+    def fake_npm(self, packages: dict) -> Path:
+        """A fake global npm folder holding {package: bin name} (package.json + an entry stub)."""
+        root = self.tmp / "npm"
+        for pkg, binname in packages.items():
+            d = root / "node_modules" / pkg
+            d.mkdir(parents=True)
+            (d / "package.json").write_text(json.dumps({"bin": {binname: "entry.js"}}), encoding="utf-8")
+            (d / "entry.js").write_text("// fake: never run\n", encoding="utf-8")
+        return root
+
+    def test_qwen_and_deepseek_lanes_need_their_cli_installed(self):
+        """New lanes (15 Nov 2026): present with node + the package's JS entry when the CLI is
+        installed, left out when it isn't, so the picker never picks a CLI that isn't there."""
+        npm = self.fake_npm({"@qwen-code/qwen-code": "qwen", "@deepseek-ai/dsh": "dsh"})
+        self.use({"npm_dirs": [str(npm)]})
+        lanes = self.R.lanes()
+        for lane, pkg in (("qwen", "@qwen-code/qwen-code"), ("deepseek", "@deepseek-ai/dsh")):
+            with self.subTest(lane=lane):
+                self.assertEqual(lanes[lane][0], "node")
+                self.assertEqual(Path(lanes[lane][1]), npm / "node_modules" / pkg / "entry.js")
+        self.assertIn("run_shell_command(git push)", lanes["qwen"])
+        self.assertIn("headless", lanes["deepseek"])
+        self.assertEqual(lanes["deepseek"][-1], "-", "dsh reads the prompt from stdin")
+        self.use({"npm_dirs": [str(self.tmp / "empty")]})
+        lanes = self.R.lanes()
+        self.assertNotIn("qwen", lanes)
+        self.assertNotIn("deepseek", lanes)
+
+    def test_qwen_and_deepseek_sign_in_and_limits(self):
+        """The messages the two CLIs really print when not signed in (seen 15 Nov 2026) park the
+        lane with its own sign-in command; their limit messages read as LIMITED."""
+        self.use({})
+        cases = {
+            "qwen": ("No auth type is selected. Please configure an auth type (e.g. via settings or "
+                     "`--auth-type`) before running in non-interactive mode.", "`qwen`"),
+            "deepseek": ('dsh: MISSING_CREDENTIAL: llm-deepseek: no API key for provider route '
+                         '"deepseek-official"; store DEEPSEEK_API_KEY through the credentials service', "dsh web"),
+        }
+        for lane, (line, command) in cases.items():
+            with self.subTest(lane=lane):
+                hit = self.R.detect_auth(lane, self.lane_log("starting", line))
+                self.assertTrue(hit)
+                hint = self.R.auth_hit(hit, lane)
+                self.assertIn(f"sign in to {lane}", hint)
+                self.assertIn(command, hint)
+                self.assertIsNone(self.R.detect_limit(lane, self.lane_log("starting", line)))
+        self.assertIn(self.R.C["auth_fix_hint"], self.R.auth_hit("not logged in", "claude"))
+        self.assertTrue(self.R.detect_limit("qwen", self.lane_log("API Error: 429 Too Many Requests")))
+        self.assertTrue(self.R.detect_limit("deepseek", self.lane_log("error 402: Insufficient Balance")))
+        self.assertIsNone(self.R.detect_limit("deepseek", self.lane_log("all tests passed")))
+
+    def test_picker_can_choose_qwen_or_deepseek(self):
+        """With the shipped strengths they come after claude/codex/copilot, and take the task
+        when those can't run (limited), so work spreads instead of waiting."""
+        import lane_pick as LP
+        self.use({})
+        at = dt.datetime(2026, 11, 15, 12, 0)
+        names = ["claude", "codex", "copilot", "gemini", "qwen", "deepseek"]
+        base = dict(now=at, lanes=names, slots=self.R.C["lane_slots"], spend_left=5.0)
+        ask = LP.Ask(slug="t", asked="auto", work="code-edit")
+        self.assertNotIn(LP.choose(ask, self.R.C, LP.Live(**base)).lane, ("qwen", "deepseek"))
+        later = at + dt.timedelta(hours=2)
+        limited = {l: later for l in ("claude", "codex", "copilot")}
+        pick = LP.choose(ask, self.R.C, LP.Live(**base, limited=limited))
+        self.assertTrue(pick.available)
+        self.assertIn(pick.lane, ("qwen", "deepseek"))
+        pick = LP.choose(ask, self.R.C, LP.Live(**base, limited={**limited, "deepseek": later}))
+        self.assertEqual(pick.lane, "qwen")
+
     def test_unpriced_lanes(self):
         state = self.R.load_state()
         self.R.today_usage(state)["cost_usd"] = 1e6  # over any cap
