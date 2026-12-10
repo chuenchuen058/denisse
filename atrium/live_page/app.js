@@ -247,7 +247,7 @@ function draw() {
   guard(cards);
   guard(dress, typing);
   guard(refocus, was);  // after dress: a redrawn row is focusable again only once dress has said so
-  for (const step of [favicon, clock, timers, place, stamp, outdated]) guard(step);
+  for (const step of [favicon, clock, timers, place, stamp, outdated, denisseSwitch]) guard(step);
   guard(live, online);
 }
 
@@ -800,6 +800,42 @@ function gameMode() {
     .finally(() => { switching = false; if (D) draw(); });
 }
 
+// The Denisse switch (atrium/denisse_switch.py): the server sends the button in its state now with
+// every /data (D.denisse.html); it sits in the header before Theme, after Game mode. One POST, with
+// the page's token, starts Denisse (the tray and its orb) or asks her to close.
+let denisseBusy = false;
+function denisseSwitch() {
+  const d = D && D.denisse, top = $("top");
+  let b = $("denisse");
+  if (!d) { if (b) b.remove(); return; }
+  if (!top) return;
+  if (!b || b.shownHtml !== d.html) {
+    const tpl = document.createElement("template");
+    tpl.innerHTML = d.html;
+    const nb = tpl.content.firstElementChild;
+    if (!nb) return;
+    nb.shownHtml = d.html;
+    if (b) b.replaceWith(nb);
+    else { const at = $("theme"); if (at && at.parentElement) at.before(nb); else top.append(nb); }
+    b = nb;
+  }
+  b.disabled = denisseBusy;
+  if (denisseBusy && b.textContent !== d.words.busy) { b.textContent = d.words.busy; b.shownHtml = ""; }
+}
+function denissePress() {
+  const d = D && D.denisse, b = $("denisse");
+  if (!d || !b || denisseBusy) return;
+  const turnOn = b.dataset.on !== "1";
+  denisseBusy = true;
+  guard(denisseSwitch);
+  fetch(d.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: d.token, on: turnOn})})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => { if (!j.ok) alert(fill(d.words.failed, {why: j.said})); })
+    .catch(err => alert(fill(d.words.failed, {why: err.message})))
+    .finally(() => { denisseBusy = false; guard(denisseSwitch); fetchData(); });
+}
+
 function live(on) {
   online = on;
   const dot = $("dot"), state = $("state");
@@ -841,7 +877,7 @@ function take(d, n) {
   if (f && !ONCE && f.reload_on_new_page && f.page !== loaded) return location.reload();
   if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.backend = d.backend; got = Date.now(); guard(stamp); guard(outdated); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.backend = d.backend; D.denisse = d.denisse; got = Date.now(); guard(stamp); guard(outdated); guard(denisseSwitch); }
   still = false;
   live(true);
   if (first) tick();
@@ -928,6 +964,7 @@ function act(t, e) {
   if (t.closest("#keyhelp")) return help();
   if (t.closest("#focus")) return focusPress();
   if (t.closest("#gamemode")) return gameMode();
+  if (t.closest("#denisse")) return denissePress();
   if (t.closest("[data-close]") || t.id === "scrim") return shut();
   const rb = t.closest("button[data-run-task]");
   if (rb) return runPrompt({kind: "task", id: rb.dataset.runTask, status: rb.dataset.status}, rb);

@@ -465,13 +465,14 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
-    from . import dive, keats_pull, run_claude
+    from . import denisse_switch, dive, keats_pull, run_claude
     f = _fresh()
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
     return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None),
                      loop=_safe(loop.page_cfg, None), backend=_safe(backend.page_cfg, None),
                      keats=_safe(keats_pull.page_cfg, None), dive=_safe(dive.page_cfg, None),
+                     denisse=_safe(denisse_switch.page_cfg, None),  # the header's Denisse switch, state now
                      fresh=fresh, **_clock()))
 
 
@@ -760,17 +761,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         """The writes, each on its own path: the Do next card's Done / Snooze (atrium/suggest.py),
-        the Game mode switch (orchestra/gamemode.py), Run in Claude (atrium/run_claude.py) and the
-        Loop card's Start / Stop (atrium/loop.py; both also need the page's token). Only from this
+        the Game mode switch (orchestra/gamemode.py), Run in Claude (atrium/run_claude.py), the
+        Loop card's Start / Stop (atrium/loop.py) and the Denisse switch (atrium/denisse_switch.py;
+        all three also need the page's token). Only from this
         page: a loopback Host, a same-origin Origin when one is sent, a JSON body (which a
         cross-site form cannot send without a preflight this server never answers)."""
-        from . import dive, keats_pull, run_claude, suggest
+        from . import denisse_switch, dive, keats_pull, run_claude, suggest
         path = self.path.split("?", 1)[0]
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
         lb = _safe(loop.buttons, None)
         kb = _safe(keats_pull.page_cfg, None)
         db = _safe(dive.page_cfg, None)
+        dn = _safe(denisse_switch.cfg, {})
         hb = (_safe(backend.cfg, {}).get("restart") or {})
         if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
             act = lambda body: backend.request(body, self.server)  # noqa: E731
@@ -780,6 +783,8 @@ class Handler(BaseHTTPRequestHandler):
             act = loop.act  # the token too; starts the config's command or writes a STOP file
         elif kb and path == kb["http_path"]:
             act = keats_pull.act  # the token too; runs python -m keats pull with no window
+        elif dn.get("on") and path == dn.get("http_path"):
+            act = denisse_switch.act  # the token too; starts or closes the tray and its orb (atrium/denisse_switch.py)
         elif db and path == db["http_path"]:
             act = dive.act  # the token too; Don's daily dive, one prompt and one mark at a time (tutor/dive.py)
         elif path == suggest._c()["http_path"]:
