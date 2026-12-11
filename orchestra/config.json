@@ -625,14 +625,19 @@
     "requeue_note": "interrupted by game mode (on since {since}); a full re-run, its earlier commits kept on the old branch",
     "unload_ollama": true,
     "ollama_job": "gamemode",
-    "stop_ollama_server": false,
+    "stop_ollama_server": true,
+    "_full": "Chuen, 11 Dec 2026: game mode is all or nothing. ON stops everything (including the Ollama server); OFF turns everything back on: Orchestra resumes even if it was paused before or a campaign has ended (off_resume_always, off_resume_after_deadline), and every installed task in scheduled_tasks is enabled, not only the ones ON disabled (off_enable_all_tasks).",
+    "off_resume_always": true,
+    "off_resume_after_deadline": true,
+    "off_enable_all_tasks": true,
     "scheduled_tasks": [
       "Denisse Orchestra",
       "Denisse Atrium Digest",
       "Denisse Eval",
       "Denisse Vault Nightly",
       "Denisse Orchestra Producer",
-      "Denisse Agent Canary"
+      "Denisse Agent Canary",
+      "Denisse Eval (retry)"
     ],
     "task_query_argv": [
       "schtasks",
