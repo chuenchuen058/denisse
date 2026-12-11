@@ -118,6 +118,12 @@
     "plate_lines": 5
   },
 
+  "stop_request": {
+    "_doc": "How the Atrium hub's Denisse switch asks this tray to close (atrium/denisse_switch.py; Chuen, 9 Dec 2026). The hub writes file (relative to the repo) as {\"pids\": [...]}; every poll_s the tray looks, and when its own pid is listed it deletes the file and quits the way the menu's Quit does. A file naming other pids is left alone (it was meant for another run). The same path is atrium/config.json \"live\" -> \"denisse\" -> \"stop_file\".",
+    "file": "memory/denisse_stop.json",
+    "poll_s": 1.0
+  },
+
   "dashboard_url": "http://127.0.0.1:{port}",
 
   "chat": {
