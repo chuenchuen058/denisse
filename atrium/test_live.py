@@ -105,6 +105,9 @@ class LiveBase(unittest.TestCase):
         # the KEATS pull row: off as shipped (the defaults file), whatever this checkout's config.json
         # says, so no test reads the real pull log and state under the keats profile
         cfg["live"]["board"].pop("keats", None)
+        # the Denisse switch: off, so no test reads this laptop's real process list on every /data
+        # (atrium/test_denisse_switch.py turns it on over a fake psutil)
+        cfg["live"]["denisse"]["on"] = False
         for src in cfg.get("suggest", {}).get("sources", []):  # the Do next card: no files outside the temp vault
             src["root"] = "vault"
         (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")

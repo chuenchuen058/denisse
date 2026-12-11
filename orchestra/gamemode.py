@@ -20,6 +20,9 @@ nothing, then, recording each step there as it goes:
      disabled, so none of them starts a process (or flashes a window) mid-game.
 Nothing that isn't Denisse's is touched: no other apps, no Windows settings.
 
+Fully on / fully off (Chuen, 11 Dec 2026: "no partial on or off"): with config off_resume_always,
+off_resume_after_deadline and off_enable_all_tasks true (as shipped), OFF always resumes Orchestra, even after
+Chuen's own pause or a campaign deadline, and enables every installed task in scheduled_tasks. With them false,
 OFF undoes exactly what ON did: resume (unless Chuen had paused before; refused after a campaign
 deadline exactly as `campaign.py resume` is), requeue the parked tasks (a full re-run; the runner
 keeps their earlier commits under a keep ref and names it in the prompt), restart Ollama only if
@@ -275,8 +278,8 @@ def off(R=None, now: dt.datetime | None = None) -> dict:
     if not st.get("on"):
         return dict(st, lines=["game mode is already off; nothing changed"])
     lines: list[str] = []
-    if not st.get("was_paused"):
-        ok, msg = campaign.resume(review, now)
+    if CFG["off_resume_always"] or not st.get("was_paused"):
+        ok, msg = campaign.resume(review, now, after_deadline=bool(CFG["off_resume_after_deadline"]))
         lines.append(msg if ok else f"Orchestra stays paused: {msg}")
     note = CFG["requeue_note"].format(since=st.get("since", "?"))
     for slug in st.get("paused") or []:
@@ -288,7 +291,11 @@ def off(R=None, now: dt.datetime | None = None) -> dict:
     oll = st.get("ollama") or {}
     if oll.get("stopped"):
         lines.append("Ollama started again" if start_ollama() else "Ollama could not be started: start it by hand")
-    for name in st.get("tasks_disabled") or []:
+    recorded = list(st.get("tasks_disabled") or [])
+    # fully on: every installed task in the list that is off now, not only those ON switched off
+    extra = [n for n in CFG["scheduled_tasks"] if n not in recorded and task_enabled(n) is False] \
+        if CFG["off_enable_all_tasks"] else []
+    for name in recorded + extra:
         lines.append(f"scheduled task {name!r} " + ("enabled again" if set_task(name, True)
                                                     else "could NOT be enabled again: enable it by hand"))
     out = {"on": False, "last": {k: st.get(k) for k in ("since", "paused", "ollama", "tasks_disabled")},

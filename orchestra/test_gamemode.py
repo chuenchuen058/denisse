@@ -159,7 +159,7 @@ class GameModeTest(unittest.TestCase):
                                                     capture_output=True, text=True).stdout)  # branch kept
         self.assertTrue((self.R.QUEUE / "waiting.md").exists())  # not running: untouched
         self.assertEqual(f.unloaded, ["llama3.1:8b"])
-        self.assertEqual(f.stopped, 0)  # stop_ollama_server is off as shipped
+        self.assertEqual(f.stopped, 1 if gamemode.CFG["stop_ollama_server"] else 0)  # as configured
         self.assertEqual(f.changed, [("Denisse Orchestra", False)])  # installed and enabled only
         on_disk = gamemode.status(self.review)
         self.assertTrue(on_disk["on"])
@@ -193,8 +193,9 @@ class GameModeTest(unittest.TestCase):
         self.add("parked-before", folder=self.R.PARKED)  # parked by something else: stays parked
         (self.R.PARKED / "parked-before.why.txt").write_text("gate failed\n")
         f = Fakes(alive=alive, tasks={"Denisse Orchestra": True, "Denisse Atrium Digest": True, "Denisse Eval": False})
-        self.switch(f, gamemode.on, NOW)
-        st = self.switch(f, gamemode.off, LATER)
+        with mock.patch.dict(gamemode.CFG, off_resume_always=False, off_resume_after_deadline=False, off_enable_all_tasks=False):
+            self.switch(f, gamemode.on, NOW)
+            st = self.switch(f, gamemode.off, LATER)
         self.assertFalse(st["on"])
         self.assertIsNone(campaign.dispatch_block(self.review))
         queued = (self.R.QUEUE / "busy.md").read_text(encoding="utf-8")
@@ -212,9 +213,10 @@ class GameModeTest(unittest.TestCase):
     def test_off_leaves_chuens_own_pause_in_place(self):
         campaign.pause(self.review, NOW)
         f = Fakes()
-        self.switch(f, gamemode.on, NOW)
-        self.assertTrue(gamemode.status(self.review)["was_paused"])
-        self.switch(f, gamemode.off, LATER)
+        with mock.patch.dict(gamemode.CFG, off_resume_always=False, off_resume_after_deadline=False, off_enable_all_tasks=False):
+            self.switch(f, gamemode.on, NOW)
+            self.assertTrue(gamemode.status(self.review)["was_paused"])
+            self.switch(f, gamemode.off, LATER)
         self.assertEqual(campaign.dispatch_block(self.review), campaign.PAUSED)
 
     def test_off_respects_a_campaign_deadline_like_resume(self):
@@ -224,8 +226,9 @@ class GameModeTest(unittest.TestCase):
             "overrides": {}, "restart_after_stop": False}))
         alive = self.running("busy")
         f = Fakes(alive=alive)
-        self.switch(f, gamemode.on, NOW)
-        st = self.switch(f, gamemode.off, LATER)  # after stop_at: resume refuses, so dispatch stays paused
+        with mock.patch.dict(gamemode.CFG, off_resume_always=False, off_resume_after_deadline=False, off_enable_all_tasks=False):
+            self.switch(f, gamemode.on, NOW)
+            st = self.switch(f, gamemode.off, LATER)  # after stop_at: resume refuses, so dispatch stays paused
         self.assertEqual(campaign.dispatch_block(self.review), campaign.PAUSED)
         self.assertTrue(any("stays paused" in line for line in st["lines"]))
         self.assertTrue((self.R.QUEUE / "busy.md").exists())  # still requeued, ready for --after-deadline
@@ -244,6 +247,48 @@ class GameModeTest(unittest.TestCase):
             self.switch(g, gamemode.on, NOW)
             self.switch(g, gamemode.off, LATER)
         self.assertEqual((g.stopped, g.started), (0, 0))  # it wasn't running: nothing stopped or started
+
+    # -- fully on / fully off (Chuen, 11 Dec 2026), the shipped settings
+    def _deadline_passed_campaign(self):
+        (self.review / "campaign.json").write_text(json.dumps({
+            "schema": 1, "id": "sprint", "purpose": "t", "enabled": True, "started_at": "2026-11-14T20:00:00Z",
+            "stop_at": "2026-11-15T22:00:00Z", "stop_at_source": "test", "timezone": "Europe/London",
+            "overrides": {}, "restart_after_stop": False}))
+
+    def test_full_off_resumes_after_a_campaign_deadline(self):
+        self._deadline_passed_campaign()
+        f = Fakes(alive=self.running("busy"))
+        with mock.patch.dict(gamemode.CFG, off_resume_always=True, off_resume_after_deadline=True):
+            self.switch(f, gamemode.on, NOW)
+            st = self.switch(f, gamemode.off, LATER)
+        self.assertIsNone(campaign.dispatch_block(self.review))  # dispatching again, no manual resume
+        self.assertFalse(any("stays paused" in line for line in st["lines"]))
+        self.assertTrue((self.R.QUEUE / "busy.md").exists())
+
+    def test_full_off_resumes_even_after_chuens_own_pause(self):
+        campaign.pause(self.review, NOW)
+        f = Fakes()
+        with mock.patch.dict(gamemode.CFG, off_resume_always=True, off_resume_after_deadline=True):
+            self.switch(f, gamemode.on, NOW)
+            self.switch(f, gamemode.off, LATER)
+        self.assertIsNone(campaign.dispatch_block(self.review))
+
+    def test_full_off_enables_every_installed_task_and_skips_missing_ones(self):
+        f = Fakes(tasks={"Denisse Orchestra": True, "Denisse Eval": False, "Denisse Atrium Digest": None})
+        with mock.patch.dict(gamemode.CFG, off_enable_all_tasks=True):
+            self.switch(f, gamemode.on, NOW)
+            self.switch(f, gamemode.off, LATER)
+        self.assertTrue(f.tasks["Denisse Orchestra"])
+        self.assertTrue(f.tasks["Denisse Eval"])  # was off before game mode: fully on turns it on too
+        self.assertIsNone(f.tasks["Denisse Atrium Digest"])  # not installed: never touched
+        self.assertNotIn(("Denisse Atrium Digest", True), f.changed)
+
+    def test_full_on_stops_the_ollama_server_and_full_off_starts_it(self):
+        f = Fakes()
+        with mock.patch.dict(gamemode.CFG, stop_ollama_server=True):
+            self.switch(f, gamemode.on, NOW)
+            self.switch(f, gamemode.off, LATER)
+        self.assertEqual((f.stopped, f.started), (1, 1))
 
     # -- the places that honour it
     def test_runner_tick_does_nothing_while_on(self):

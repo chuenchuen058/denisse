@@ -2105,6 +2105,13 @@ def main():
     # What's running, for a restart decision made from outside the tray.
     import runtime_status
     runtime_status.start(_runtime_state)
+    # The Atrium hub's Denisse switch asks for a clean close through a file
+    # naming this pid (stop_request.py; tray.json "stop_request"): the same
+    # path as the menu's Quit, so nothing is cut off mid-write.
+    import stop_request
+    sr = CONFIG["stop_request"]
+    stop_request.watch(stop_request.path(sr, BASE_DIR), float(sr["poll_s"]),
+                       lambda: root.after(0, lambda: _quit(_tray_icon, None)))
 
     _tray_icon.run_detached()  # icon runs on its own thread; tkinter owns the main thread
     root.mainloop()
