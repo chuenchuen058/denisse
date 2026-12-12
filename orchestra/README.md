@@ -179,9 +179,14 @@ list, and a session can sit waiting for input. Off: `lane_tabs: false`.
 
 ## Autopilot: the queue refills itself (`atrium/autopilot.py`)
 
-When no `Queue: auto` task is left, the laptop is on AC and a lane has
+When the queue has had no runnable `Queue: auto` task (and nothing running) for
+`autopilot_empty_ticks` ticks in a row, the laptop is on AC and a lane has
 allowance, the runner asks the planner for the next tasks (one tick at a time,
-`.review/autopilot.lock`). It reads the vault's `Atlas/Task Ideas.md` Inbox,
+`.review/autopilot.lock`). A queued auto task that can't run (stale, limited
+lane, retry limit) no longer keeps the planner off. It reads, in this order,
+the vault's live lists (`autopilot_vault_lists`: hot.md "Active right now",
+then `Atlas/Projects/Projects overview.md` "Needs you this week" and
+"Orchestra tidy"), the `Atlas/Task Ideas.md` Inbox,
 NOT DONE / ODD lines of recent reports, parked tasks (not those waiting on
 Chuen) and hot.md's "Waiting on Chuen" (not Orchestra's own block), less the
 sources in `autopilot_sources_off`. Shipped, that takes out `not_done`, `odd`
@@ -193,10 +198,16 @@ can't answer, the fallback rule applies and the task is a draft. `Queue: auto` o
 for repo-only work whose gate (`autopilot_gate`) can run; everything else is
 `Queue: draft` and is listed in hot.md. Caps: `autopilot_max_per_hour`,
 `_per_day`, `_per_refill`; never two tasks predicted to edit the same files;
-never anything open, parked or done in the last 14 days. The lane is the one
+never anything queued, running, parked or done in the last 14 days (same title
+or file slug); never a struck-through line. Anything that would send, spend,
+sign in, delete or write to the vault (`autopilot_acts_as_chuen`) is a draft.
+The lane is the one
 with allowance (not LIMITED, spend cap not reached) and the fewest runs in
-`autopilot_balance_hours`. Every decision is one `AUTOPILOT ...` line in
-runner.log; the ledger is `.review/autopilot.json`. Off: `autopilot: false`.
+`autopilot_balance_hours`. Every task's body starts with a `Source:` line
+naming the note and line it came from. Every decision is one `AUTOPILOT ...`
+line in runner.log, and a refill that wrote tasks one `REFILL <n> task(s) from
+<notes>` line; the ledger (and the idle-tick count) is
+`.review/autopilot.json`. Off: `autopilot: false`.
 
 **Bug fixes lean to Claude.** `Kind: bugfix` (config `bugfix_kinds`), or the
 planner's own reading (a PARTIAL/FAIL report's follow-up, a parked failure, the
