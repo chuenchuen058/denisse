@@ -568,9 +568,11 @@ def save_ledger(review: Path, ledger: dict, at: dt.datetime, keep_days: int) -> 
     os.replace(tmp, review / LEDGER)
 
 
-def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str) -> int:
+def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str, auto: bool | None = None) -> int:
+    """Entries with this status since `delta` ago; auto True/False counts only auto tasks / only drafts."""
     cutoff = (at - delta).isoformat()
-    return sum(1 for e in entries if e.get("status") == status and str(e.get("at", "")) >= cutoff)
+    return sum(1 for e in entries if e.get("status") == status and str(e.get("at", "")) >= cutoff
+               and (auto is None or bool(e.get("auto")) == auto))
 
 
 # ---------------------------------------------------------------- the planner
@@ -595,10 +597,16 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
 
     if power.get("ac") is False:
         return skip("on battery")
-    hour = int(cfg["autopilot_max_per_hour"]) - _since(entries, at, dt.timedelta(hours=1), "created")
-    day = int(cfg["autopilot_max_per_day"]) - _since(entries, at, dt.timedelta(days=1), "created")
+    # 12 Dec 2026: drafts cost nothing until Chuen approves them, so with autopilot_cap_counts_drafts false
+    # they don't use up the auto-task caps (8 drafts from status lines had filled the day and stopped the
+    # planner); they have their own daily cap instead, so hot.md can't fill with them either.
+    only_auto = None if cfg["autopilot_cap_counts_drafts"] else True
+    hour = int(cfg["autopilot_max_per_hour"]) - _since(entries, at, dt.timedelta(hours=1), "created", only_auto)
+    day = int(cfg["autopilot_max_per_day"]) - _since(entries, at, dt.timedelta(days=1), "created", only_auto)
     room = min(hour, day, int(cfg["autopilot_max_per_refill"]))
-    if room <= 0:
+    draft_room = (int(cfg["autopilot_max_drafts_per_day"]) - _since(entries, at, dt.timedelta(days=1), "created", False)
+                  if only_auto else room)
+    if room <= 0 and draft_room <= 0:
         return skip(f"cap reached ({'hour' if hour <= 0 else 'day' if day <= 0 else 'per refill'}: "
                     f"{cfg['autopilot_max_per_hour']}/hour, {cfg['autopilot_max_per_day']}/day)")
     if not any(available.get(l) is None for l in cfg["autopilot_lanes"] if l in available):
@@ -633,8 +641,9 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         entries.append({"at": at.isoformat(), "key": c.key, "status": status, "source": c.source,
                         "origin": c.origin, "text": c.text[:200], "why": why, **extra})
 
+    made_auto = made_draft = 0
     for c in cands:
-        if len(made) >= room:
+        if len(made) >= int(cfg["autopilot_max_per_refill"]) or (made_auto >= room and made_draft >= draft_room):
             break
         # A held candidate keeps its reading: the model is asked once, not every tick.
         cached = (held.get(c.key) or {}).get("cls")
@@ -694,6 +703,12 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             elif safe != lane:
                 lane_why += f"; guarded lane {safe}, not {lane} (not guarded)"
                 lane = safe
+        if (auto and made_auto >= room) or (not auto and made_draft >= draft_room):
+            why = "held: " + ("auto-task cap reached" if auto else "draft cap reached") + "; next refill"
+            if held_before.get(c.key) != why:
+                log(f"AUTOPILOT held {title!r}: {why}")
+            note(c, "held", why, cls=cls)
+            continue
         kind = cfg["bugfix_kinds"][0] if bug and cfg["bugfix_kinds"] else "work"
         path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}"), gate=gate, kind=kind, lane=lane,
                       auto=auto, source=cfg["autopilot_source"], review=review, weight=cfg["autopilot_weight"])
@@ -704,6 +719,10 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         load[lane] = load.get(lane, 0) + 1
         taken[Path(path).stem] = files
         note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto)
+        if auto:
+            made_auto += 1
+        else:
+            made_draft += 1
         log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}")
     save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
     if made and cfg.get("autopilot_refill_log"):
