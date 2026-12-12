@@ -77,9 +77,11 @@ tick would pick without running anything, with each runnable task's scores per l
 the winner. `lane_pick explain <slug>` prints the same for one task; `lane_pick migrate
 --dry-run` lists queued tasks whose `Lane:` could be `auto` (it never rewrites them).
 
-When the queue has no `Queue: auto` task left, the autopilot planner writes the next ones from
-the vault's Task Ideas Inbox, recent reports' NOT DONE / ODD, parked tasks and hot.md's waiting
-items. It spreads them over the lanes with allowance left and sends bug fixes to Claude. Anything
+When the queue has had no runnable `Queue: auto` task for `autopilot_empty_ticks` ticks, the
+autopilot planner writes the next ones from the vault's live lists (hot.md "Active right now",
+Projects overview "Needs you this week" and "Orchestra tidy"; config `autopilot_vault_lists`),
+the Task Ideas Inbox, recent reports' NOT DONE / ODD, parked tasks and hot.md's waiting
+items. Each refill that wrote tasks is one `REFILL <n> task(s) from <notes>` line in runner.log. It spreads them over the lanes with allowance left and sends bug fixes to Claude. Anything
 not shown to be repo-only is a draft listed in hot.md. Since 12 Nov 2026 the report and parked
 sources are switched off (config `autopilot_sources_off`; docs/orchestra_vs_thomas.md): it writes
 tasks only from the Inbox and your own waiting items. Its decisions are the `AUTOPILOT` lines in

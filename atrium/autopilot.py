@@ -5,11 +5,19 @@ continuously so I don't have to put it in myself").
     made = refill(cfg=..., review=..., repo=..., vault=..., state=..., available=..., power=...,
                   busy=..., files_of=..., log=...)
 
-The runner calls it once a tick when no Queue: auto task is left (orchestra/runner.py
-autopilot_step); every decision it takes is one `AUTOPILOT ...` line in runner.log.
+The runner calls it once the queue has had no runnable Queue: auto task for config
+autopilot_empty_ticks ticks in a row (orchestra/runner.py autopilot_step, idle_ticks() here);
+every decision it takes is one `AUTOPILOT ...` line in runner.log, and a refill that wrote
+tasks one `REFILL <n> task(s) from <notes>` line (autopilot_refill_log). Every task's body
+starts with a Source: line naming the note and line it came from (autopilot_source_line).
 
-Where the work comes from (each a switch in config autopilot_sources; those listed in
-autopilot_sources_off are not read: shipped, not_done / odd / parked, docs/orchestra_vs_thomas.md):
+Where the work comes from (each a switch in config autopilot_sources, read in that order; those
+listed in autopilot_sources_off are not read: shipped, not_done / odd / parked,
+docs/orchestra_vs_thomas.md):
+  hot_active, projects  the vault's live lists, config autopilot_vault_lists: hot.md "Active
+            right now", then Atlas/Projects/Projects overview.md "Needs you this week" and
+            "Orchestra tidy" (task 2026-12-11T2130: the Inbox alone had run dry, so from 15 Nov
+            the planner logged "nothing new in the sources" once and wrote nothing for weeks)
   inbox     Inbox lines in the vault's Atlas/Task Ideas.md
   not_done  NOT DONE lines of recent reports (archive and parked)
   odd       ODD lines of recent reports
@@ -35,7 +43,9 @@ Limits, all in config: the laptop on AC (unknown counts as AC, as for dispatch);
 allowance (not LIMITED, spend cap not reached for a priced lane); at most
 autopilot_max_per_hour / _per_day / _per_refill new tasks; never a task whose files overlap a
 queued or running task (or another new one); never anything open, parked or done in the
-last autopilot_dedupe_days (same title, or the same source line already decided). Work is
+last autopilot_dedupe_days (same title or file slug, queued, running, parked or archived, or
+the same source line already decided). A live-list line the model could not read yet
+(autopilot_fallback_hold) is held and asked again, not decided on the fallback rule. Work is
 spread over the lanes with allowance left: the one with the fewest recent runs gets it. A bug
 fix goes to bugfix_lane whatever that says, unless that lane has no allowance.
 
@@ -67,6 +77,12 @@ class Candidate:
     text: str              # the line itself
     context: str = ""      # what the classifier and the task body also get
     bugfix: bool = False   # known from the source alone (a PARTIAL/FAIL follow-up, a failed park)
+    line: int = 0          # 1-based line in the note it came from; 0 = not from a note
+
+    @property
+    def where(self) -> str:
+        """The note and line (hot.md line 23), or the origin when there is no line."""
+        return f"{self.origin} line {self.line}" if self.line else self.origin
 
     @property
     def key(self) -> str:
@@ -79,21 +95,37 @@ class Candidate:
 BULLET = re.compile(r"^\s*[-*+]\s+(?:\[( |x|X)\]\s+)?(.+?)\s*$")
 
 
-def section(text: str, heading: str) -> str:
-    """The body under a markdown heading named `heading` (any level), up to the next heading of
-    the same or a higher level."""
+def section_lines(text: str, heading: str) -> list[tuple[int, str]]:
+    """(1-based line number, line) for the body under a markdown heading named `heading` (any
+    level), up to the next heading of the same or a higher level. The exact name wins; else
+    the first heading that starts with it as whole words ("Orchestra tidy" finds "Orchestra
+    tidy (waiting on your yes)")."""
     lines = text.splitlines()
+    want = " ".join(heading.split()).lower()
+    if not want:
+        return []
+    heads = []
     for i, line in enumerate(lines):
         m = re.match(r"^(#+)\s+(.*?)\s*#*\s*$", line)
-        if m and m.group(2).strip().lower() == heading.strip().lower():
-            level, body = len(m.group(1)), []
-            for nxt in lines[i + 1:]:
-                h = re.match(r"^(#+)\s", nxt)
-                if h and len(h.group(1)) <= level:
-                    break
-                body.append(nxt)
-            return "\n".join(body)
-    return ""
+        if m:
+            heads.append((i, len(m.group(1)), " ".join(m.group(2).split()).lower()))
+    hit = next((h for h in heads if h[2] == want), None)
+    hit = hit or next((h for h in heads if h[2].startswith(want) and not h[2][len(want)].isalnum()), None)
+    if hit is None:
+        return []
+    i, level, _ = hit
+    body = []
+    for n in range(i + 1, len(lines)):
+        h = re.match(r"^(#+)\s", lines[n])
+        if h and len(h.group(1)) <= level:
+            break
+        body.append((n + 1, lines[n]))
+    return body
+
+
+def section(text: str, heading: str) -> str:
+    """The body under a markdown heading named `heading` (section_lines), as text."""
+    return "\n".join(line for _n, line in section_lines(text, heading))
 
 
 def is_done(s: str, cfg: dict) -> bool:
@@ -113,19 +145,24 @@ def is_done(s: str, cfg: dict) -> bool:
     return False
 
 
-def bullets(text: str, cfg: dict) -> list[str]:
-    """Open bullet lines that say something: not a checked `- [x]`, not struck through or
-    marked done (is_done), not one of config autopilot_empty_bullets."""
+def bullets_at(lines: list[tuple[int, str]], cfg: dict) -> list[tuple[int, str]]:
+    """(line number, text) of the open bullet lines that say something: not a checked `- [x]`,
+    not struck through or marked done (is_done), not one of config autopilot_empty_bullets."""
     empty = cfg["autopilot_empty_bullets"]
     out = []
-    for line in text.splitlines():
+    for n, line in lines:
         m = BULLET.match(line)
         if not m or (m.group(1) or "").lower() == "x":
             continue
         s = m.group(2).strip()
         if s and s.strip(" .`").lower() not in empty and not is_done(s, cfg):
-            out.append(s)
+            out.append((n, s))
     return out
+
+
+def bullets(text: str, cfg: dict) -> list[str]:
+    """The text of bullets_at() for a block of text."""
+    return [s for _n, s in bullets_at(list(enumerate(text.splitlines(), 1)), cfg)]
 
 
 def _read(p: Path) -> str:
@@ -155,8 +192,22 @@ def from_inbox(vault: Path | None, cfg: dict) -> list[Candidate]:
     if vault is None:
         return []
     note = cfg["autopilot_inbox_note"]
-    body = section(_read(vault / note), cfg["autopilot_inbox_heading"])
-    return [Candidate("inbox", note, s) for s in bullets(body, cfg)]
+    body = section_lines(_read(vault / note), cfg["autopilot_inbox_heading"])
+    return [Candidate("inbox", note, s, line=n) for n, s in bullets_at(body, cfg)]
+
+
+def from_vault_list(vault: Path | None, cfg: dict, source: str) -> list[Candidate]:
+    """The open bullets of one of the vault's live lists (config autopilot_vault_lists[source]:
+    a note and the sections read, in order), each with its note and line. Read only."""
+    spec = (cfg.get("autopilot_vault_lists") or {}).get(source) or {}
+    note = spec.get("note")
+    if vault is None or not note:
+        return []
+    text = _read(vault / note)
+    out = []
+    for heading in spec.get("sections") or []:
+        out += [Candidate(source, note, s, line=n) for n, s in bullets_at(section_lines(text, heading), cfg)]
+    return out
 
 
 def recent_reports(review: Path, cfg: dict, at: dt.datetime) -> list[Path]:
@@ -205,12 +256,17 @@ def from_waiting(vault: Path | None, cfg: dict) -> list[Candidate]:
     if vault is None:
         return []
     text = _read(vault / cfg["autopilot_hot_note"])
-    body = section(text, cfg["autopilot_waiting_heading"])
-    a, b = body.find(cfg["autopilot_waiting_skip_open"]), body.find(cfg["autopilot_waiting_skip_close"])
-    if a != -1 and b > a:  # Orchestra's own generated block: the runner's items, not new work
-        body = body[:a] + body[b + len(cfg["autopilot_waiting_skip_close"]):]
+    body, inside = [], False
+    opener, closer = cfg["autopilot_waiting_skip_open"], cfg["autopilot_waiting_skip_close"]
+    for n, line in section_lines(text, cfg["autopilot_waiting_heading"]):
+        # Orchestra's own generated block: the runner's items, not new work
+        inside = inside or opener in line
+        if not inside:
+            body.append((n, line))
+        if closer in line:
+            inside = False
     note = cfg["autopilot_hot_note"]
-    return [Candidate("waiting", note, s) for s in bullets(body, cfg)]
+    return [Candidate("waiting", note, s, line=n) for n, s in bullets_at(body, cfg)]
 
 
 def candidates(*, cfg, review, vault, state, at) -> list[Candidate]:
@@ -231,6 +287,8 @@ def candidates(*, cfg, review, vault, state, at) -> list[Candidate]:
             out += from_parked(review, state, cfg)
         elif src == "waiting":
             out += from_waiting(vault, cfg)
+        elif src in (cfg.get("autopilot_vault_lists") or {}):
+            out += from_vault_list(vault, cfg, src)
     return [c for c in out if c.source in want]
 
 
@@ -274,7 +332,8 @@ def archived_same_title(title: str, review: Path, cfg: dict, at: dt.datetime) ->
 def fallback_classify(c: Candidate, cfg: dict) -> dict:
     """No model answer: the config rule. Never repo-only, so whatever it keeps is a draft."""
     return {"actionable": c.source in cfg["autopilot_fallback_actionable"], "repo_only": False,
-            "bugfix": c.bugfix, "title": "", "files": [], "why": "fallback rule (no model answer)"}
+            "bugfix": c.bugfix, "title": "", "files": [], "why": "fallback rule (no model answer)",
+            "fallback": True}
 
 
 def model_classify(c: Candidate, cfg: dict) -> dict:
@@ -448,8 +507,44 @@ def plainly_repo_code(files: set, repo: Path) -> bool:
 
 
 def make_body(c: Candidate, cfg: dict, why: str) -> str:
-    return cfg["autopilot_body"].format(text=c.text, source=cfg["autopilot_source_names"].get(c.source, c.source),
+    """The task body: the Source: line (the note and line it came from), then autopilot_body."""
+    body = cfg["autopilot_body"].format(text=c.text, source=cfg["autopilot_source_names"].get(c.source, c.source),
                                         origin=c.origin, context=c.context or "-", why=why)
+    src = cfg.get("autopilot_source_line")
+    return f"{src.format(source=cfg['autopilot_source'], where=c.where)}\n\n{body}" if src else body
+
+
+def slug_of(title: str) -> str:
+    """The part of a task file name the title gives (orchestra/new_task.py create())."""
+    return re.sub(r"[^a-z0-9]+", "-", str(title).lower()).strip("-")[:50]
+
+
+STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{4}-")
+
+
+def same_slug(title: str, review: Path, cfg: dict, at: dt.datetime, running=()) -> str | None:
+    """The slug of a task with this title's slug that is queued, running, parked, or archived in
+    the last autopilot_dedupe_days (the time stamp and any -2 suffix aside), else None."""
+    want = slug_of(title)
+    if not want:
+        return None
+    review = Path(review)
+    cutoff = (at.date() - dt.timedelta(days=int(cfg["autopilot_dedupe_days"]))).isoformat()
+    places = [review / "queue", review / "parked"]
+    archive = review / "archive"
+    if archive.is_dir():
+        for d in archive.iterdir():
+            m = re.search(r"\d{4}-\d{2}-\d{2}", d.name)
+            if d.is_dir() and (m is None or m.group(0) >= cutoff):
+                places.append(d)
+    stems = list(running)
+    for d in places:
+        stems += [p.stem for p in d.glob("*.md") if not p.name.endswith(".report.md")] if d.is_dir() else []
+    for stem in stems:
+        rest = STAMP.sub("", stem)
+        if rest == want or re.fullmatch(re.escape(want) + r"-\d+", rest):
+            return stem
+    return None
 
 
 # ---------------------------------------------------------------- ledger
@@ -531,7 +626,7 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
     gate = list(cfg["autopilot_gate"])
     can_gate = gate_runnable(gate, repo)
     taken: dict = {k: set(v) for k, v in busy.items()}
-    made = []
+    made, made_slugs, made_from = [], [], []
 
     def note(c: Candidate, status: str, why: str, **extra) -> None:
         entries[:] = [e for e in entries if not (e.get("key") == c.key and e.get("status") == "held")]
@@ -544,6 +639,13 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         # A held candidate keeps its reading: the model is asked once, not every tick.
         cached = (held.get(c.key) or {}).get("cls")
         cls = dict(cached) if isinstance(cached, dict) else classify_one(c, cfg, classify, log, repo)
+        if cls.get("fallback") and c.source in (cfg.get("autopilot_fallback_hold") or []):
+            # No model answer for a live vault list: ask again next refill rather than decide on a guess.
+            why = "held: no model answer yet"
+            if held_before.get(c.key) != why:
+                log(f"AUTOPILOT held {c.source} {c.where}: no model answer; asked again next refill")
+            note(c, "held", why)
+            continue
         bug = bool(cls.get("bugfix")) or c.bugfix
         if not cls.get("actionable"):
             note(c, "dropped", f"not actionable ({cls.get('why', '?')})")
@@ -551,9 +653,10 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             continue
         title = make_title(c, cls, cfg)
         same = same_title(title, review) or archived_same_title(title, review, cfg, at)
-        if same:
-            note(c, "exists", f"same title as {Path(same[0]).name}")
-            log(f"AUTOPILOT not re-created {title!r}: open, parked or done recently ({Path(same[0]).name})")
+        twin = Path(same[0]).name if same else same_slug(title, review, cfg, at, running=list(busy) + made_slugs)
+        if twin:
+            note(c, "exists", f"same title or slug as {twin}")
+            log(f"AUTOPILOT not re-created {title!r}: queued, running, parked or done recently ({twin})")
             continue
         files = {str(f).replace("\\", "/") for f in cls.get("files") or [] if str(f).strip()}
         try:
@@ -595,9 +698,31 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}"), gate=gate, kind=kind, lane=lane,
                       auto=auto, source=cfg["autopilot_source"], review=review, weight=cfg["autopilot_weight"])
         made.append(Path(path))
+        made_slugs.append(Path(path).stem)
+        if c.origin not in made_from:
+            made_from.append(c.origin)
         load[lane] = load.get(lane, 0) + 1
         taken[Path(path).stem] = files
         note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto)
-        log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.origin}")
+        log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}")
     save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
+    if made and cfg.get("autopilot_refill_log"):
+        log(cfg["autopilot_refill_log"].format(n=len(made), source=", ".join(made_from)))
     return made
+
+
+def idle_ticks(review: Path, idle: bool, *, reset: bool = False) -> int:
+    """Count one tick toward autopilot_empty_ticks: the ticks in a row the queue has had no
+    runnable Queue: auto task. A busy tick (idle False) or `reset` (a refill wrote a task)
+    starts the count again. Kept in the ledger (idle_ticks); returns the count now."""
+    review = Path(review)
+    ledger = load_ledger(review)
+    before = int(ledger.get("idle_ticks") or 0)
+    n = 0 if reset or not idle else before + 1
+    if n != before:
+        ledger["idle_ticks"] = n
+        review.mkdir(parents=True, exist_ok=True)
+        tmp = review / (LEDGER + ".tmp")
+        tmp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+        os.replace(tmp, review / LEDGER)
+    return n
