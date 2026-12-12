@@ -3245,8 +3245,10 @@ def busy_files() -> tuple[dict, object]:
 
 
 def autopilot_step(state: dict, classify=None, power_status=None) -> list:
-    """When no Queue: auto task is left, let the planner (atrium/autopilot.py) write the next
-    ones. Every decision it takes is one runner.log line. Never raises."""
+    """When the queue has had no runnable Queue: auto task for config autopilot_empty_ticks
+    ticks in a row (queue_idle), let the planner (atrium/autopilot.py) write the next ones.
+    Every decision it takes is one runner.log line; a refill that wrote tasks is one REFILL
+    line (autopilot_refill_log). Never raises."""
     try:
         with _FileLock(REVIEW / "autopilot.lock", wait=0, stale=int(C["autopilot_lock_stale_s"])):
             return _autopilot_step(state, classify, power_status)
@@ -3257,12 +3259,25 @@ def autopilot_step(state: dict, classify=None, power_status=None) -> list:
         return []
 
 
+def queue_idle(state: dict) -> bool:
+    """No queued Queue: auto task can run now and none is running: what the planner waits for
+    (config autopilot_empty_ticks ticks of it). A queued auto task that can't run (stale, at its
+    retry limit, lane limited, ...) no longer keeps the planner off for good."""
+    running = running_tasks()
+    for t in route(load_queue(), state):
+        if t.auto and (t.slug in running or why_not_runnable(t, state) is None):
+            return False
+    return not running
+
+
 def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
-    if any(t.auto for t in load_queue()):
-        return []
     if str(HERE.parent) not in sys.path:
         sys.path.insert(0, str(HERE.parent))
     from atrium import autopilot
+    idle = queue_idle(state)
+    ticks = autopilot.idle_ticks(REVIEW, idle)
+    if not idle or ticks < int(C["autopilot_empty_ticks"]):
+        return []
     import power
     vault = Path(os.path.expandvars(os.path.expanduser(C.get("vault_dir", "") or "")))
     vault = vault if C.get("vault_dir") and vault.is_dir() else None
@@ -3271,6 +3286,8 @@ def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
         cfg=C, review=REVIEW, repo=REPO, vault=vault, state=state, available=lane_availability(state),
         power=(power_status or power.power_status)(), busy=files, files_of=files_of, log=log,
         classify=classify, at=now(), prefer=spend_down_lanes(state))
+    if made:  # the next refill waits for autopilot_empty_ticks idle ticks again
+        autopilot.idle_ticks(REVIEW, True, reset=True)
     if made and vault and aftercare_on():  # a new draft is listed in hot.md "Waiting on Chuen"
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),

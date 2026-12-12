@@ -427,7 +427,8 @@ class PlannerTest(unittest.TestCase):
         # Shipped: no task is written from Orchestra's own reports or park reasons (.review/README.md:
         # "tasks generated from log errors" were not copied); Chuen's own notes are still read.
         ship = shipped()
-        self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]), {"inbox", "waiting"})
+        self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
+                         {"hot_active", "projects", "inbox", "waiting"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
         self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
@@ -562,6 +563,98 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual([c.text for c in self.calls], ["Decide the tray icon colour"])  # the model is not asked
         self.assertEqual(len(made), 1)
 
+    def live_lists(self):
+        """A fake vault: hot.md Active right now, Projects overview's two sections (one heading
+        with a suffix), the Task Ideas Inbox, each with lines to skip."""
+        (self.vault / "hot.md").write_text(
+            "# Hot\n\n## Active right now\n- Make the tray show the model name\n"
+            "- ~~2026-10-31 Orchestra task loop built~~ (struck 11 Dec)\n"
+            "- Send the follow-up email to the lab\n\n## Waiting on Chuen\n- Not from here\n", encoding="utf-8")
+        (self.vault / "Atlas" / "Projects").mkdir(parents=True)
+        (self.vault / "Atlas" / "Projects" / "Projects overview.md").write_text(
+            "# Projects overview\n\n## Needs you this week\n- ~~**CAB coursework**: due Thu~~ Submitted.\n"
+            "- Fix the game mode resume in orchestra\n\n## Code projects\n- not a source\n\n"
+            "## Orchestra tidy (waiting on your yes)\n- Make the tray show the model name\n"
+            "- Add a stale-worktree report to orchestra status\n", encoding="utf-8")
+        self.inbox("Rename the tray menu")
+
+    def test_live_lists_are_read_in_order_with_their_note_and_line(self):
+        self.live_lists()
+        cfg = {**self.cfg, "autopilot_sources": list(shipped()["autopilot_sources"])}
+        got = [(c.source, c.where, c.text) for c in AP.candidates(cfg=cfg, review=self.review, vault=self.vault,
+                                                                   state={}, at=AT)]
+        ov = "Atlas/Projects/Projects overview.md"
+        self.assertEqual(got, [
+            ("hot_active", "hot.md line 4", "Make the tray show the model name"),
+            ("hot_active", "hot.md line 6", "Send the follow-up email to the lab"),
+            ("projects", f"{ov} line 5", "Fix the game mode resume in orchestra"),
+            ("projects", f"{ov} line 11", "Make the tray show the model name"),
+            ("projects", f"{ov} line 12", "Add a stale-worktree report to orchestra status"),
+            ("inbox", "Atlas/Task Ideas.md line 4", "Rename the tray menu")])
+
+    def test_struck_duplicate_and_send_as_chuen_lines_are_skipped(self):
+        self.live_lists()
+        gate = self.known_gate()
+        # Already queued under another title but the same file slug; and archived 3 days ago.
+        (self.review / "queue").mkdir(parents=True, exist_ok=True)
+        (self.review / "queue" / "2026-11-08T0900-fix-the-game-mode-resume-in-orchestra.md").write_text(
+            "# Fix the game-mode resume in Orchestra!\nQueue: draft\n", encoding="utf-8")
+        old = self.review / "archive" / "2026-11-06"
+        old.mkdir(parents=True)
+        (old / "2026-11-06T1000-rename-the-tray-menu.md").write_text("# Rename tray menu (old)\n", encoding="utf-8")
+        # A live-list line is Queue: auto only when it names a real repo file (autopilot_chuen_sources).
+        (self.repo / "orchestra").mkdir(parents=True)
+        for t, f in (("Make the tray show the model name", "tray.py"),
+                     ("Add a stale-worktree report to orchestra status", "orchestra/status.py"),
+                     ("Send the follow-up email to the lab", "orchestra/mail.py")):
+            (self.repo / f).write_text("", encoding="utf-8")
+            self.answers[t] = {"files": [f]}
+        made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_gate=gate,
+                           autopilot_max_per_hour=9, autopilot_max_per_day=9, autopilot_max_per_refill=9,
+                           files_of=lambda text: set())
+        texts = [c.text for c in self.calls]
+        self.assertNotIn("Orchestra task loop built", " ".join(texts))  # struck through
+        self.assertNotIn("CAB coursework", " ".join(texts))
+        heads = {p.read_text(encoding="utf-8").splitlines()[0]: self.header(p, "Queue") for p in made}
+        # The duplicate line (same title twice) is written once; the queued and archived ones not again.
+        self.assertEqual(heads, {"# Make the tray show the model name": "auto",
+                                 "# Send the follow-up email to the lab": "draft",
+                                 "# Add a stale-worktree report to orchestra status": "auto"})
+        self.assertTrue(any("not re-created 'Fix the game mode resume in orchestra'" in l for l in self.logs))
+        self.assertTrue(any("not re-created 'Rename the tray menu'" in l for l in self.logs))
+        self.assertTrue(any("would send as Chuen" in l for l in self.logs))
+        for p in made:
+            self.assertIn("\nSource: autopilot (", p.read_text(encoding="utf-8"))
+        self.assertEqual(sum(l.startswith("REFILL ") for l in self.logs), 1)
+        self.assertIn("REFILL 3 task(s) from hot.md, Atlas/Projects/Projects overview.md", self.logs)
+
+    def test_a_vault_write_cue_keeps_a_task_a_draft(self):
+        self.inbox("Update hot.md with the new lesson time")
+        made = self.refill(autopilot_gate=self.known_gate())
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+        self.assertTrue(any("would write to the vault as Chuen" in l for l in self.logs))
+
+    def test_no_model_answer_holds_a_live_list_line_and_asks_again(self):
+        (self.vault / "hot.md").write_text("## Active right now\n- Fix the tray\n", encoding="utf-8")
+        self.answers["Fix the tray"] = {"raise": OSError("connection refused")}
+        self.assertEqual(self.refill(autopilot_sources=["hot_active"]), [])
+        self.assertTrue(any("held hot_active hot.md line 2" in l for l in self.logs))
+        self.answers.clear()
+        made = self.refill(autopilot_sources=["hot_active"], autopilot_gate=self.known_gate())
+        self.assertEqual(len(made), 1)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_refill_settings_are_config_and_match_the_defaults(self):
+        cfg, defaults = shipped(), shipped("config_defaults.json")
+        for k in ("autopilot_empty_ticks", "autopilot_vault_lists", "autopilot_sources", "autopilot_dedupe_days",
+                  "autopilot_max_per_refill", "autopilot_fallback_hold", "autopilot_source_line",
+                  "autopilot_refill_log"):
+            self.assertIn(k, cfg)
+            self.assertEqual(cfg[k], defaults[k], k)
+        self.assertEqual(cfg["autopilot_sources"][:3], ["hot_active", "projects", "inbox"])
+        self.assertEqual(cfg["autopilot_vault_lists"]["projects"]["sections"], ["Needs you this week", "Orchestra tidy"])
+        self.assertGreaterEqual(int(cfg["autopilot_empty_ticks"]), 1)
+
     def test_a_done_marker_line_is_never_a_source(self):
         done = ["✅ Rename the tray menu", "Rename the tray menu ✔️", "DONE: rename the tray menu",
                 "Rename the tray menu (done 12 Nov)", "Rename the tray menu [done]"]
@@ -581,8 +674,9 @@ class PlannerTest(unittest.TestCase):
                      self.PLAIN)
         self.inbox("Fix the tray")
         made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_max_per_hour=5)
-        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray"])
-        self.assertEqual({c.source for c in self.calls}, {"inbox"})
+        # hot.md "Active right now" is a live list since 11 Dec (its "- other"); Waiting on Chuen is not.
+        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# other", "# Fix the tray"])
+        self.assertEqual({c.source for c in self.calls}, {"hot_active", "inbox"})
         self.assertNotIn("waiting", {c.source for c in AP.candidates(cfg=shipped(), review=self.review,
                                                                     vault=self.vault, state={}, at=AT)})
         # Switched on, hot.md is read again.
@@ -824,7 +918,8 @@ class RunnerPartsTest(unittest.TestCase):
         # The fake lane counts as guarded here and the test gate (python -c) as a known shape, for
         # the runner's check and for new_task.create()'s (which reads the config files otherwise).
         self.R.C.update(vault_dir=str(vault), autopilot_lanes=["fake"], autopilot_sources=["inbox"],
-                        autopilot_gate=GATE, guarded_lanes=["fake"], unattended_gate_patterns=[re.escape(GATE[0])])
+                        autopilot_gate=GATE, guarded_lanes=["fake"], unattended_gate_patterns=[re.escape(GATE[0])],
+                        autopilot_empty_ticks=1)
         from orchestra import new_task
         rules = mock.patch.object(new_task, "unattended_rules",
                                   lambda: {k: self.R.C.get(k) for k in [*new_task.unattended.KEYS,
@@ -851,7 +946,73 @@ class RunnerPartsTest(unittest.TestCase):
         self.assertIn("AUTOPILOT created", log)
         self.assertEqual(self.R.tick(), "PASS")  # and the runner runs what the planner wrote
 
+    def idle_setup(self, ticks):
+        """A fake vault whose hot.md "Active right now" has one repo line, the fake lane guarded,
+        and autopilot_empty_ticks = ticks. Returns the list the fake classifier appends to."""
+        shutil.copy(ROOT / ".review" / "TEMPLATE.md", self.R.REVIEW / "TEMPLATE.md")
+        vault = self.tmp / "vault"
+        vault.mkdir(parents=True, exist_ok=True)
+        (vault / "hot.md").write_text("# Hot\n\n## Active right now\n- Add a tray tooltip\n\n## Waiting on Chuen\n"
+                                      "- Send the forms\n", encoding="utf-8")
+        self.R.C.update(vault_dir=str(vault), autopilot_lanes=["fake"], autopilot_sources=["hot_active"],
+                        autopilot_gate=GATE, guarded_lanes=["fake"], unattended_gate_patterns=[re.escape(GATE[0])],
+                        autopilot_empty_ticks=ticks, autopilot_chuen_sources=[])
+        from orchestra import new_task
+        rules = mock.patch.object(new_task, "unattended_rules",
+                                  lambda: {k: self.R.C.get(k) for k in [*new_task.unattended.KEYS,
+                                                                        *self.R.C["unattended_source_keys"]]})
+        rules.start()
+        self.addCleanup(rules.stop)
+        seen = []
+
+        def classify(c, cfg):
+            seen.append(c.text)
+            return {"actionable": True, "repo_only": True, "bugfix": False, "title": "", "files": []}
+        self.classify = classify
+        return seen
+
+    def step(self):
+        return self.R.autopilot_step(self.R.load_state(), self.classify, lambda: {"ac": True})
+
+    def test_an_empty_queue_for_the_configured_ticks_triggers_one_refill(self):
+        seen = self.idle_setup(3)
+        self.assertEqual([self.step(), self.step()], [[], []])
+        self.assertEqual(seen, [])  # two idle ticks: not yet
+        made = self.step()
+        self.assertEqual(len(made), 1)
+        self.assertEqual(seen, ["Add a tray tooltip"])
+        text = made[0].read_text(encoding="utf-8")
+        self.assertIn("\nSource: autopilot (hot.md line 4)\n", text)
+        self.assertIn("```\n" + GATE[0] + "\n```", text)  # a real gate the runner re-runs
+        task = self.R.parse_task(made[0])
+        self.assertTrue(task.auto)
+        log = self.R.LOG_FILE.read_text(encoding="utf-8")
+        self.assertEqual(log.count(" REFILL "), 1)
+        self.assertIn("REFILL 1 task(s) from hot.md", log)
+        # Its own task is now runnable: no planning, and the idle count starts again.
+        self.assertEqual(self.step(), [])
+        made[0].unlink()
+        self.assertEqual([self.step(), self.step()], [[], []])
+        self.assertEqual(seen, ["Add a tray tooltip"])
+
+    def test_a_non_empty_queue_never_refills(self):
+        seen = self.idle_setup(1)
+        self.add("2026-11-09T1200-queued")
+        for _ in range(5):
+            self.assertEqual(self.step(), [])
+        self.assertEqual(seen, [])
+        self.assertNotIn("REFILL", self.R.LOG_FILE.read_text(encoding="utf-8") if self.R.LOG_FILE.exists() else "")
+
+    def test_a_queued_task_that_cannot_run_no_longer_blocks_the_planner(self):
+        seen = self.idle_setup(1)
+        self.add("2026-11-09T1200-stuck")
+        with mock.patch.object(self.R, "why_not_runnable", return_value="lane fake limited until 23:00"):
+            made = self.step()
+        self.assertEqual(len(made), 1)
+        self.assertEqual(seen, ["Add a tray tooltip"])
+
     def test_autopilot_step_never_raises(self):
+        self.R.C["autopilot_empty_ticks"] = 1
         with mock.patch.object(self.R, "busy_files", side_effect=RuntimeError("boom")):
             self.assertEqual(self.R.autopilot_step(self.R.load_state(), None, lambda: {"ac": True}), [])
         self.assertIn("AUTOPILOT failed: RuntimeError: boom", self.R.LOG_FILE.read_text(encoding="utf-8"))
