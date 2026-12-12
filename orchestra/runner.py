@@ -3126,7 +3126,7 @@ def refresh_waiting() -> None:
     try:
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),
-                                         drop_landed=drop_landed, merge_waiting=merge_waiting)
+                                         drop_landed=drop_landed, merge_waiting=merge_waiting) + watchdog_alerts()
         if aftercare.update_waiting(vault, lines):
             log(f"hot.md waiting list updated ({len(lines)} item(s))")
     except Exception as e:  # noqa: BLE001
@@ -3259,6 +3259,52 @@ def autopilot_step(state: dict, classify=None, power_status=None) -> list:
         return []
 
 
+def watchdog_alerts() -> list:
+    """The watchdog's current alert lines, for hot.md "Waiting on Chuen" (orchestra/watchdog.py)."""
+    try:
+        import watchdog
+        return watchdog.current(REVIEW, C["watchdog"])
+    except Exception:  # noqa: BLE001 -- never break the waiting list
+        return []
+
+
+def watchdog_step(state: dict | None) -> list:
+    """Record this tick for the watchdog (orchestra/watchdog.py). state None = game mode: the queue is not
+    read. When a condition starts or ends outside game mode, hot.md "Waiting on Chuen" is regenerated at once
+    (not every tick: the hours in the text change, the vault commit should not). Never raises."""
+    try:
+        import watchdog
+        cfg = C["watchdog"]
+        before = watchdog.load(REVIEW, cfg).get("alert_keys")
+        gm = gamemode.status(REVIEW)
+        ctl = campaign.load_control(REVIEW)
+        lines = watchdog.step(REVIEW, cfg, dt.datetime.now(dt.timezone.utc),
+                              no_work=None if state is None else queue_idle(state),
+                              paused_since=ctl.get("paused_at") if ctl.get("paused") else None,
+                              game_mode_since=gm.get("since") if gm.get("on") else None, log=log)
+        if state is not None and watchdog.load(REVIEW, cfg).get("alert_keys") != before:  # a condition began or ended
+            update_waiting_now()
+        return lines
+    except Exception as e:  # noqa: BLE001
+        log(f"WATCHDOG step failed: {type(e).__name__}: {e}")
+        return []
+
+
+def update_waiting_now() -> None:
+    """Regenerate hot.md "Waiting on Chuen" outside a task's end (the watchdog's alerts changed)."""
+    vault = Path(os.path.expandvars(os.path.expanduser(C.get("vault_dir", "") or "")))
+    if not C.get("vault_dir") or not aftercare_on() or not vault.is_dir():
+        return
+    try:
+        import aftercare
+        lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),
+                                         drop_landed=drop_landed, merge_waiting=merge_waiting) + watchdog_alerts()
+        if aftercare.update_waiting(vault, lines):
+            log(f"hot.md waiting list updated ({len(lines)} item(s))")
+    except Exception as e:  # noqa: BLE001
+        log(f"hot.md waiting list failed: {e}")
+
+
 def queue_idle(state: dict) -> bool:
     """No queued Queue: auto task can run now and none is running: what the planner waits for
     (config autopilot_empty_ticks ticks of it). A queued auto task that can't run (stale, at its
@@ -3291,7 +3337,7 @@ def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
     if made and vault and aftercare_on():  # a new draft is listed in hot.md "Waiting on Chuen"
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),
-                                         drop_landed=drop_landed, merge_waiting=merge_waiting)
+                                         drop_landed=drop_landed, merge_waiting=merge_waiting) + watchdog_alerts()
         if aftercare.update_waiting(vault, lines):
             log(f"hot.md waiting list updated ({len(lines)} item(s))")
     return made
@@ -3333,7 +3379,7 @@ def write_vault_note(task: Task, ts: dict, result: str) -> None:
     try:  # hot.md "Waiting on Chuen": Orchestra's own block, regenerated after every task
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),
-                                         drop_landed=drop_landed, merge_waiting=merge_waiting)
+                                         drop_landed=drop_landed, merge_waiting=merge_waiting) + watchdog_alerts()
         if aftercare.update_waiting(vault, lines):
             log(f"hot.md waiting list updated ({len(lines)} item(s))")
     except Exception as e:  # nor must the waiting list
@@ -3803,6 +3849,8 @@ def _tick(dry_run: bool = False) -> str:
     if gamemode.is_on(REVIEW):  # first: Chuen is playing, so no git, no lanes, no reconcile, no autopilot
         if dry_run:
             print(f"would run: nothing ({gamemode.CFG['tick_result']})")
+        else:  # only a .review file and a log line: game mode left on for long still gets noticed
+            watchdog_step(None)
         return gamemode.CFG["tick_result"]
     for d in (QUEUE, REPORTS, ARCHIVE, PARKED):
         d.mkdir(parents=True, exist_ok=True)
@@ -3840,6 +3888,7 @@ def _tick(dry_run: bool = False) -> str:
     install_pre_push()
     if atrium_live_enabled():  # before the battery return: starting the hub page is cheap and read-only
         atrium_live_step()
+    watchdog_step(state)  # before every early return below: an idle or paused Orchestra is always noticed
     global LOCK_FILE, _BASE
     parallel = bool(C.get("parallel_lanes") and aftercare_on())
     if parallel:
