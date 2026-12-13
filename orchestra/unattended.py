@@ -12,6 +12,9 @@ Every list here is config (orchestra/config.json, mirrored in config_defaults.js
   guarded_lanes             lanes that run under the guard hook
   unattended_gate_forbidden characters no such task's gate command may contain
   unattended_gate_patterns  regexes; each gate command must fully match one
+  repos                     another repo's own gate commands (config repos <name>.gate, with
+                            repo_python_placeholder filled in) are Chuen's config, so a gate
+                            command equal to one of them is of a known shape too (13 Dec 2026)
 
 new_task.create() checks this for every task it writes; the runner checks it again in
 why_not_runnable() for a file written some other way.
@@ -21,7 +24,19 @@ from __future__ import annotations
 import re
 
 KEYS = ("unattended_source_keys", "unattended_sources", "unattended_source_headers", "guarded_lanes",
-        "unattended_gate_forbidden", "unattended_gate_patterns", "unattended_draft_note")
+        "unattended_gate_forbidden", "unattended_gate_patterns", "unattended_draft_note",
+        "repos", "repo_python_placeholder", "repo_default_venv_dir")
+
+
+def _repo_gates(cfg: dict) -> set[str]:
+    """Every configured repo's own gate commands (orchestra/repos.py), or none."""
+    if not cfg.get("repos"):
+        return set()
+    try:
+        from . import repos  # as orchestra.unattended (the planner)
+    except ImportError:
+        import repos  # as unattended (the runner, new_task: orchestra/ on sys.path)
+    return repos.all_gate_commands(cfg)
 
 
 def _norm(s) -> str:
@@ -66,6 +81,8 @@ def gate_problem(cmd: str, cfg: dict) -> str | None:
                 return None
         except re.error:
             continue
+    if cmd.strip() in _repo_gates(cfg):
+        return None
     return f"gate command {cmd!r} is not of a known shape (config unattended_gate_patterns)"
 
 

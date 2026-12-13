@@ -123,9 +123,10 @@ def default_lane(work: str | None, title: str) -> str:
 def render(title: str, *, body: str | None = None, gate: list[str] | None = None, priority: str = "normal",
            weight: str = "light", kind: str = "work", lane: str = "claude", auto: bool = False,
            source: str | None = None, review: Path | None = None, when: dt.datetime | None = None,
-           work: str | None = None) -> str:
+           work: str | None = None, headers: dict | None = None) -> str:
     """The task file's text: the template with the title, headers, and (if given) the body and
-    the gate commands filled in."""
+    the gate commands filled in. `headers`: more `Name: value` lines after Written:/From: (the
+    planner's Repo: and Plan-Item:), in order; an empty value is left out."""
     for value, allowed, what in ((priority, PRIORITIES, "priority"), (weight, WEIGHTS, "weight"),
                                  (kind, KINDS, "kind")):
         if value not in allowed:
@@ -144,6 +145,10 @@ def render(title: str, *, body: str | None = None, gate: list[str] | None = None
     if source:
         text = re.sub(r"^(Written:.*)$", lambda m: f"{m.group(1)}\nFrom: {' '.join(source.split())}", text,
                       count=1, flags=re.M)
+    extra = [f"{k}: {' '.join(str(v).split())}" for k, v in (headers or {}).items() if str(k).strip() and str(v).strip()]
+    if extra:  # after From: if there is one, else after Written:
+        anchor = r"^(From:.*)$" if source else r"^(Written:.*)$"
+        text = re.sub(anchor, lambda m: m.group(1) + "\n" + "\n".join(extra), text, count=1, flags=re.M)
     name = work_header() if work else None
     if name:  # the work kind the runner's lane pick scores by (orchestra/lane_pick.py)
         text = re.sub(r"^(Lane:.*)$", lambda m: f"{m.group(1)}\n{name}: {' '.join(work.split())}", text,
@@ -159,7 +164,8 @@ def render(title: str, *, body: str | None = None, gate: list[str] | None = None
 
 def create(title: str, *, body: str | None = None, gate: list[str] | None = None, priority: str = "normal",
            weight: str = "light", kind: str = "work", lane: str | None = None, work: str | None = None,
-           auto: bool = False, source: str | None = None, review: Path | None = None, say=None) -> Path:
+           auto: bool = False, source: str | None = None, review: Path | None = None, say=None,
+           headers: dict | None = None) -> Path:
     """Write a new task into <review>/queue and return its path. Never overwrites a task
     someone else wrote. `lane` None: Lane: auto (config lane_auto_word: the runner picks the
     lane at dispatch, scored by `work`), else the best-scoring lane for `work` (exam scores).
@@ -189,7 +195,7 @@ def create(title: str, *, body: str | None = None, gate: list[str] | None = None
         say(f"queue: draft, not auto: {refused}")
     when = dt.datetime.now()
     text = render(title, body=body, gate=gate, priority=priority, weight=weight, kind=kind, lane=lane,
-                  auto=auto, source=source, review=review, when=when, work=work_kind)
+                  auto=auto, source=source, review=review, when=when, work=work_kind, headers=headers)
     stamp = when.strftime("%Y-%m-%dT%H%M")
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50]
     queue = review / "queue"

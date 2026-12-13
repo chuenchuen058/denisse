@@ -267,6 +267,8 @@ def _task_rows() -> list[dict]:
         rows.append({"task": title[:n], "status": status, "priority": f.get("Priority", dflt["priority"]),
                      "lane": picked or asked, "lane_asked": asked, "pick_why": header(text, heads.get("why")),
                      "attempts": ts.get("attempts", 0),
+                     # the repo it works in (orchestra config repo_header; "" = this repo)
+                     "repo": header(text, _config().get("repo_header")),
                      "last_result": ts.get("last_result") or "", "id": p.stem})
 
     for p in sorted((REVIEW / "queue").glob("*.md")):
@@ -547,7 +549,9 @@ def _running() -> list[dict]:
         if q.exists():
             title = _title(q, title)
         rows.append({"id": j["task"], "task": title[:n], "lane": lane, "slot": slot,
-                     "since": str(j.get("since") or "")[11:16], "minutes": mins})
+                     "since": str(j.get("since") or "")[11:16], "minutes": mins,
+                     # another repo's task (orchestra config repos): its repo and worktree, from the lock
+                     **({"repo": j["repo"], "worktree": str(j.get("worktree") or "")} if j.get("repo") else {})})
     # One row per configured slot, idle ones included: the hub can't read an empty file
     # (3 Nov 2026: "Tasks running now" showed "failed" whenever nothing ran).
     taken = {(r["lane"], r["slot"]) for r in rows}

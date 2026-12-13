@@ -115,7 +115,7 @@ def _running() -> list[dict]:
             lk = {}
         out.append({"lane": m.group("lane") or "(single)", "slot": int(m.group("slot") or 1),
                     "task": lk.get("task"), "since": lk.get("since"), "pid": lk.get("pid"),
-                    "lock": lf.name, **_running_models(lk.get("task"))})
+                    "lock": lf.name, "repo": lk.get("repo") or "", **_running_models(lk.get("task"))})
     return out
 
 
@@ -127,7 +127,7 @@ def collect() -> dict:
     for t in R.load_queue() if R.QUEUE.exists() else []:
         attempts = state["tasks"].get(t.slug, {}).get("attempts", 0)
         queue.append({"slug": t.slug, "title": t.title, "lane": t.lane, "priority": t.priority,
-                      "kind": t.kind, "attempts": attempts,
+                      "kind": t.kind, "attempts": attempts, "repo": R.repos.name_of(t.fields, R.C),
                       "why_not_runnable": R.why_not_runnable(t, state)})
 
     parked = []
@@ -172,12 +172,14 @@ def render(s: dict) -> str:
     out = [f"Orchestra status {s['generated']}", f"power: {s['power']['text']}", "", "Running:"]
     out += [f"  {r['lane']} slot {r['slot']}: {r['task'] or '(starting)'} since {r['since'] or '?'}"
             f" model {r['model']}" + (f" (actual {r['actual_model']})" if r['actual_model'] else "")
+            + (f" in repo {r['repo']}" if r.get("repo") else "")
             for r in s["running"]] or ["  nothing"]
     out += ["", "Allowance (orchestra/allowance.py show; tell it what you know with allowance.py set):"]
     out += [f"  {a['lane']}: {ALLOWANCE_WORDS.get(a['mode'], a['mode'])} -- {a['why']}\n    {a['text']}"
             for a in s.get("allowance", [])] or ["  no allowance model (config allowance)"]
     out += ["", f"Queue ({len(s['queue'])}):"]
-    out += [f"  {q['slug']} [{q['priority']}/{q['kind']}/{q['lane']}, attempts {q['attempts']}]: "
+    out += [f"  {q['slug']} [{q['priority']}/{q['kind']}/{q['lane']}"
+            f"{', repo ' + q['repo'] if q.get('repo') else ''}, attempts {q['attempts']}]: "
             f"{q['why_not_runnable'] or 'runnable'}" for q in s["queue"]] or ["  empty"]
     out += ["", f"Parked ({len(s['parked'])}):"]
     out += [f"  {p['slug']}: {p['why'] or '(no why file)'}" for p in s["parked"]] or ["  none"]

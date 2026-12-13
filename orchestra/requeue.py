@@ -129,8 +129,14 @@ def requeue(slug: str, note: str | None = None, merge_only: bool = False) -> str
     return "\n".join(lines)
 
 
-def branch_exists(branch: str) -> bool:
-    return R.git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
+def branch_exists(branch: str, task_path: Path | None = None) -> bool:
+    """In the repo the task works in (its Repo: header, config repos; this repo without one)."""
+    cwd = None
+    if task_path is not None and task_path.exists():
+        where, _why = R.task_target(R.parse_task(task_path))
+        cwd = where.path if where is not None else None
+    return R.git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=cwd or R.REPO,
+                 check=False).returncode == 0
 
 
 def find_source(slug: str) -> Path | None:
@@ -175,7 +181,8 @@ def requeue_merge_only(slug: str, note: str | None = None) -> str:
     if slug in running:
         raise RequeueError(f"{slug} is running ({running[slug]}); wait for it to finish")
     branch = f"review/{slug}"
-    if not branch_exists(branch):
+    queued = R.QUEUE / f"{slug}.md"
+    if not branch_exists(branch, queued if queued.exists() else find_source(slug)):
         raise NoBranchError(f"branch {branch} does not exist, so there is nothing to merge; "
                             f"use a plain requeue to redo the work")
     target = R.QUEUE / f"{slug}.md"
