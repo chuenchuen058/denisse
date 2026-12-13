@@ -109,8 +109,8 @@ def build() -> str:
         waiting.append(f"- (could not check which branches have landed: {e})")
     for slug, ts in state.get("tasks", {}).items():
         m = ts.get("merge", "")
-        if R.merge_waiting(m):
-            waiting.append(f"- merge `review/{slug}` — {m}")
+        if R.merge_waiting(m):  # another repo's branch (config repos) is named with its repo
+            waiting.append(f"- merge `review/{slug}`" + (f" in repo {ts['repo']}" if ts.get("repo") else "") + f" — {m}")
     for slug, ts in state.get("tasks", {}).items():
         last = (ts.get("history") or [{}])[-1]
         if last.get("denied"):
@@ -130,7 +130,9 @@ def build() -> str:
     for t in queue[:10]:
         ts = state.get("tasks", {}).get(t.slug, {})
         why = R.why_not_runnable(t, state) or "runnable"
-        out.append(f"- [{t.priority}/{t.kind}] {t.title} — attempts {ts.get('attempts', 0)}, {why}")
+        repo = R.repos.name_of(t.fields, R.C)
+        out.append(f"- [{t.priority}/{t.kind}{', repo ' + repo if repo else ''}] {t.title} — "
+                   f"attempts {ts.get('attempts', 0)}, {why}")
     out.append("")
 
     closed = []

@@ -209,6 +209,23 @@ line in runner.log, and a refill that wrote tasks one `REFILL <n> task(s) from
 <notes>` line; the ledger (and the idle-tick count) is
 `.review/autopilot.json`. Off: `autopilot: false`.
 
+**Project plans are a source too** (`plans`, 13 Dec 2026). Each note in
+`autopilot_plans` names the repo its work is done in (first:
+`Atlas/Projects/Codex Hackathon/MMIA plan.md` -> `mmia`). Its stages are the headings
+matching `autopilot_plans_stage_patterns`, in the note's order; every unticked
+`- [ ]` line under one is a candidate, the first open item of every stage first, then
+the second of every stage, and so on. Ticked `- [x]` and struck lines are skipped. A
+dated progress note after the item ("11 Dec: numbers done ...; not yet on the page",
+`autopilot_plans_context_patterns`) is context for the task, not part of the item. The
+model reads it with `autopilot_classify_prompt_by_source.plans`; no answer holds it
+(`autopilot_fallback_hold`). `Queue: auto` only for a repo-only change whose repo gate
+(`repos.<name>.gate`) is runnable here; anything that sends, spends, deletes, signs in or
+touches the vault stays a draft, and a meeting or a lab test is not actionable. The task
+gets `Repo: <name>` and `Plan-Item: <note> line <n>: <item>`, and its body the usual
+`Source: autopilot (<note> line <n>)`. When it PASSes and merges, the runner does **not**
+tick the box: the day's Orchestra vault note gets `plan_item_vault_line` naming the
+item, for the next tidy to tick, and the 14-day dedupe stops it being made again.
+
 **Bug fixes lean to Claude.** `Kind: bugfix` (config `bugfix_kinds`), or the
 planner's own reading (a PARTIAL/FAIL report's follow-up, a parked failure, the
 model saying so), scores `bugfix_lane_bonus` more on `bugfix_lane` (claude), so it
@@ -318,6 +335,24 @@ After the runner's own gate re-run passes, two more steps stand between a PASS a
 1. **Reviewer** (`review_risky` in `config.json`): a diff touching `orchestra/`, `atrium/hook.py`, `.git/hooks`, any `install_*.ps1`, or over `review_max_lines` changed lines goes to a fresh read-only `claude -p` (Read/Glob/Grep, `git diff`/`git log` only, same guard hook) with the task, report and diff, using the versioned prompt `review_diff_prompt.md`. `VERDICT: block` — or no verdict, a timeout, a missing lane — parks the task with `<slug>.review.md` beside it. Its cost and time count like any lane. Override the reviewer's argv with a `"reviewer"` entry in `.review/lanes.json`.
    **Automatic fix round** (`auto_fix_round_max`, default 1; 0 = off): a `VERDICT: block` with findings doesn't park at first. The runner rewrites the queued task as the next round, the automatic form of `requeue.py <slug> --note "<the reviewer's points>"`: headers `Fix-Round: <n>`, `Fix-Not-Lane: <the reviewer lane(s) that blocked it>` and `Fix-Base: <the branch tip>` (names in `auto_fix_*_header`), and the findings quoted before `## Gate` (`auto_fix_paragraph`). The review and the session's report are kept as `.review/reports/<slug>.round<n>.review.md` / `.report.md`, and runner.log gets one line, `AUTO-FIX <slug> round <n>: <first finding>`. The round's worktree is `review/<slug>` reset to `Fix-Base`, so it builds on the blocked work; a retry starts there again, and any newer commits are kept under `refs/keep/`. `lane_pick` treats the `Fix-Not-Lane` lanes as unavailable, after any fallback as well, so a limited lane can't hand the round to the reviewer that blocked it. If no other lane can run, the task waits (`fix round: waiting for a lane other than ...`). The round's review is again by a lane other than the one that wrote the fix, and it always happens: a fix round whose diff no longer matches the risky patterns or line count is still reviewed (`auto_fix_review_why`). The task parks as before (listed in hot.md, with `No automatic fix round: <why>` in the reason) when the rounds are used up, when the block has no findings (timeout, no VERDICT line, reviewer missing), on a merge-only run, or when the **review's** findings (never the worker's report) name `auto_fix_forbidden_words` (the guard, hooks, push, sends, the vault, credentials) or `auto_fix_premise_words`. The whole review is read, not the `review_findings_max_chars` cut kept in state and the park reason; the parked review and the round's note are whole too. A word doesn't count if a word from `auto_fix_negation_words` comes at most `auto_fix_negation_window` words before it in the same clause ("no push or vault edits", "doesn't touch hooks"), unless a safeguard word (`auto_fix_safeguard_words`) stands between them or is the word itself: "does not prevent uploads of vault contents" and "no guard" warn of a missing safeguard and park. A parked fix round loses its `Fix-Base`, so a manual `requeue.py` starts fresh as before. Its `Fix-Round` stays, so the manual round gets no further automatic one. LIMITED and NO_REPORT runs don't use a round: only a real block does.
 2. **Combined tree**: the branch is merged (`--no-ff`) onto *current* master in a detached worktree `<slug>--integration`, the task's gate plus `scripts/run_checks.py --fast` (only if the script has that option) re-run there, and master is fast-forwarded to that exact tested commit under the merge lock. A red combined tree parks the task (master untouched, branch kept); if master moved while testing it redoes once, then parks as "master moved twice, retry". The dirty-checkout clash check and the aftercare push are unchanged.
+
+**Another repo** (`Repo: <name>`, config `repos`, `orchestra/repos.py`; 13 Dec 2026). A
+task with a `Repo:` header works in that repo: its worktree is
+`<parent>/<repo folder>-wt/<slug>`, branched from the repo's `land_on` branch (MMIA:
+`chuen/accurate-physics`, not main), with its `venv_dir` linked in; the lane prompt names
+the repo, its landing branch, its python and what it must never commit. The runner's gate,
+the reviewer and the combined tree all run there; the combined tree runs the task's gate
+plus the repo's own `gate` (not this repo's `run_checks --fast`). A merge that would add or
+change a `never_commit` path (MMIA: `samples/`, `out-study/`, `dist/demo/`, `*.nii.gz`,
+`*.vtu`, `*.stl`: CC BY-NC-ND scan data) parks with nothing landed. The tested commit lands
+on `land_on`: a fast-forward in the main checkout when it is on that branch, else the branch
+ref is moved only if it still points where the test started; checked out in another
+worktree, it is left to merge by hand. `push: false` (MMIA): the runner never pushes it and
+the run's push note says so (`repo_push_off`); pushing it needs Chuen's yes every time. A
+`Repo:` name not in config is parked with the reason (`repo_unknown_why`). This repo's
+master health, merge follow-ups and default-branch check don't apply to another repo's task.
+No header: this repo, exactly as before. STATE NOW, `status.py` and the hub (its cursors
+read the worktree named in the slot lock) show the repo.
 
 **Merge-only runs swap the order** (`requeue.py <slug> --merge-only`, 12 Nov 2026). There the branch is merged onto current master and the combined-tree gate runs *first*; only a clean merge whose checks pass goes to the reviewer, which then sees exactly the tested merge commit against that master (`<base>..<merge>`, also what `review_risky` judges), not the branch against its old merge-base. Its `ok` lets that same commit fast-forward master; `block` or `unavailable` parks it with nothing landed. A conflict or a red combined tree parks exactly as before, with no review spent (11 Nov 18:17: a $1.64 review passed and the merge conflicted two seconds later; stacked branches made each such review read thousands of lines already on master). If master moves during the review the merge is rebuilt and re-tested once; it is reviewed again (risk check and reviewer) unless the rebuilt merge changes master in exactly the same way as the approved one (same `git diff <base> <merge>`), because an approval covers a diff, not a branch: a stacked change already on master can be reverted there meanwhile, and the rebuilt merge would otherwise restore it unreviewed (review of 12 Nov 2026). A second-round `block` parks it with nothing landed. Lane runs keep review-then-integrate: a lane PASS that conflicts is archived with "merge by hand" (or gets a `-merge` follow-up), so reviewing after the merge there would let unreviewed work leave the queue, and their branches are fresh off master, so the diff is the same either way.
 

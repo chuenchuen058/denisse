@@ -74,6 +74,7 @@ import consult  # noqa: E402  the study tutor's opinion before a lane starts; da
 import gamemode  # noqa: E402  Chuen's game mode: while it is on a tick does nothing (orchestra/gamemode.py)
 import lane_pick  # noqa: E402  the lane (and reviewer) chosen at dispatch from config + live state (11 Nov 2026)
 import master_health  # noqa: E402  master's own baseline check; while it is red only bug fixes run (audit 10 Nov, H1)
+import repos  # noqa: E402  which repo a task works in (a Repo: header, config repos; 13 Dec 2026)
 import unattended  # noqa: E402  a non-human source's task runs only on a guarded lane with a known gate (audit 10 Nov, O5)
 import visible  # noqa: E402  the live window and toasts, so Chuen sees a lane run (config live_window, toasts)
 
@@ -241,6 +242,34 @@ def load_config(now_utc: dt.datetime | None = None, log_fn=None, path: Path | No
 
 
 C = load_config()
+
+# The repo the task in hand works in (orchestra/repos.py; a Repo: header, config repos). None =
+# this repo (REPO), as before. A tick handles one task, so the tick sets it once it has picked
+# (and reconcile() while it collects one), and resets it when done. git() runs there by default,
+# worktrees go in its <name>-wt folder, and work branches from and lands on its land_ref.
+TARGET: "repos.Target | None" = None
+
+
+def target() -> "repos.Target":
+    return TARGET or repos.home(REPO, C)
+
+
+def worktrees() -> Path:
+    """The folder of the target's worktrees: WORKTREES for this repo, as before."""
+    return WORKTREES if target().home else target().worktrees
+
+
+def task_target(task) -> tuple["repos.Target | None", str | None]:
+    """(the repo `task` works in, None), or (None, why) for a Repo: name not in config repos."""
+    return repos.resolve(task.fields, C, REPO)
+
+
+def use_target(task) -> "repos.Target":
+    """Make `task`'s repo the target (this repo if it names none or an unknown one)."""
+    global TARGET
+    t, _why = task_target(task)
+    TARGET = None if t is None or t.home else t
+    return target()
 
 # Lanes: argv lists from config.json "lane_argv"; the prompt goes in on stdin. Override or add
 # lanes in .review/lanes.json. The allow list is broad on purpose; the real limits are in
@@ -1137,7 +1166,11 @@ def why_not_runnable(task: Task, state: dict) -> str | None:
         return block
     if not task.auto:
         return "Queue is not auto"
-    held = master_health.hold(sys.modules[__name__], task)  # master is red: only bug fixes run
+    where, unknown = task_target(task)
+    if unknown:  # the tick parks it (park_unknown_repos); never run in the wrong repo
+        return unknown
+    # This repo's master is red: only bug fixes run. A task in another repo doesn't touch it.
+    held = master_health.hold(sys.modules[__name__], task) if where.home else None
     if held:
         return held
     moved = premise_moved(task)
@@ -1399,12 +1432,13 @@ def start_watchdog(seconds: int) -> threading.Timer:
 
 # ---------------------------------------------------------------- git + worktrees
 
-def git(*args: str, cwd: Path = REPO, check: bool = True) -> subprocess.CompletedProcess:
+def git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
     # git's output is UTF-8; without saying so, text=True decodes it as the console code page
     # (cp1252 here). A diff with a curly quote (byte 0x9d) then blew up subprocess's reader
     # thread, .stdout came back None, run_reviewer() crashed on len(None) and the tick died
     # silently -- the 2 Nov 2026 incident (reproduced by the soak test on 3 Nov).
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+    # No cwd: the target repo's main checkout (this repo unless the task names another).
+    return subprocess.run(["git", *args], cwd=cwd or target().path, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=C["git_timeout_s"], check=check)
 
 
@@ -1423,8 +1457,10 @@ def unlink_link(p: Path) -> None:
 
 def link_venv(wt: Path) -> None:
     """The venv is git-ignored, so a worktree has none; link the main one in so the
-    session and the gate can run .venv\\Scripts\\python.exe."""
-    src, dst = REPO / ".venv", wt / ".venv"
+    session and the gate can run .venv\\Scripts\\python.exe. Another repo's: its config venv_dir."""
+    t = target()
+    name = t.venv_dir or str(C["repo_default_venv_dir"])
+    src, dst = t.path / name, wt / name
     if not src.exists() or dst.exists():
         return
     if os.name == "nt":
@@ -1442,7 +1478,7 @@ def keep_unmerged(branch: str, slug: str, why: str) -> str | None:
     `branch -D` threw away reviewed, unmerged work (time-tasks-2 came back via git fsck)."""
     if not branch or git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
         return None
-    r = git("rev-list", "--count", f"HEAD..refs/heads/{branch}", check=False)
+    r = git("rev-list", "--count", f"{target().land_ref}..refs/heads/{branch}", check=False)
     count = r.stdout.strip() if r.returncode == 0 else "?"  # can't tell: keep it anyway
     if count == "0":
         return None
@@ -1456,7 +1492,8 @@ def keep_unmerged(branch: str, slug: str, why: str) -> str | None:
 
 
 def remove_worktree(wt: Path, branch: str, delete_branch: bool) -> None:
-    unlink_link(wt / ".venv")  # first, so nothing can recurse into the real venv
+    for name in {str(C["repo_default_venv_dir"]), target().venv_dir} - {""}:
+        unlink_link(wt / name)  # first, so nothing can recurse into the real venv
     git("worktree", "remove", "--force", str(wt), check=False)
     if delete_branch:
         keep_unmerged(branch, wt.name, "deleting the branch")
@@ -1475,19 +1512,19 @@ def fresh_worktree(task: Task) -> tuple[Path, str]:
     re-runs were blocked for unrequested changes their stacked old branches carried). With the
     switch off the lane works on the old branch as it is (still kept first)."""
     branch = f"review/{task.slug}"
-    wt = WORKTREES / task.slug
+    wt = worktrees() / task.slug
     if wt.exists():
         remove_worktree(wt, branch, delete_branch=False)
     git("worktree", "prune", check=False)
     kept = keep_unmerged(branch, task.slug, "a fresh worktree")
     RERUN_KEPT.pop(task.slug, None)
-    WORKTREES.mkdir(parents=True, exist_ok=True)
+    worktrees().mkdir(parents=True, exist_ok=True)
     exists = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
     if exists and not C["rerun_from_master"]:
         git("worktree", "add", str(wt), branch)
     else:
         git("branch", "-D", branch, check=False)
-        git("worktree", "add", "-b", branch, str(wt), "HEAD")
+        git("worktree", "add", "-b", branch, str(wt), target().land_ref)  # another repo: its landing branch
         if kept:
             RERUN_KEPT[task.slug] = kept
     link_venv(wt)
@@ -1507,17 +1544,45 @@ def main_checkout_status() -> set[str]:
 
 def dirty_clash(branch: str) -> list[str]:
     """Files with uncommitted changes in the main checkout that the branch also touches.
-    Chuen's own unrelated edits (e.g. eval/dataset.jsonl) don't block a merge."""
+    Chuen's own unrelated edits (e.g. eval/dataset.jsonl) don't block a merge. Another repo
+    whose main checkout is not on the landing branch: nothing there is touched by the landing."""
+    t = target()
+    if t.land_on and default_branch.current_branch(t.path) != t.land_on:
+        return []
     dirty = {l[3:].strip().strip('"') for l in
              git("status", "--porcelain", "--untracked-files=no").stdout.splitlines() if l.strip()}
-    touched = set(git("diff", "--name-only", f"HEAD...{branch}", check=False).stdout.split())
+    touched = set(git("diff", "--name-only", f"{t.land_ref}...{branch}", check=False).stdout.split())
     return sorted(dirty & touched)
+
+
+def repo_checks(wt: Path, log_name: str) -> tuple[str, str]:
+    """Another repo's own gate (config repos <name>.gate) in the integration tree: what
+    run_checks --fast is for this repo. (verdict, detail) like run_gate; 'skipped' if it has none."""
+    cmds = target().gate_commands(str(C["repo_python_placeholder"]))
+    if not cmds:
+        return "skipped", f"repo {target().name} has no gate in config repos"
+    gate_log = REPORTS / f"{log_name}.repo.log"
+    gate_log.parent.mkdir(parents=True, exist_ok=True)
+    gate_log.write_text("", encoding="utf-8")
+    for cmd in cmds:
+        code, output = run_bounded(cmd, wt, gate_log, C["gate_timeout_s"])
+        if code is None:
+            return "broken", f"`{cmd}` timed out after {C['gate_timeout_s']}s"
+        if code in C["broken_gate_codes"]:
+            return "broken", f"`{cmd}` exited {code} (no tests found / command not found)"
+        if code != 0:
+            tail = output.strip().splitlines()[-3:]
+            return "fail", f"`{cmd}` exited {code}: {' | '.join(tail)} (full output: {gate_log.name})"
+    return "pass", f"repo {target().name} gate: {len(cmds)} command(s) exited 0"
 
 
 def fast_checks(wt: Path, log_name: str = "fast_checks") -> tuple[str, str]:
     """scripts/run_checks.py --fast in the integration tree, if the script supports it.
     Returns (verdict, detail) like run_gate; 'skipped' when there is nothing to run.
-    Output goes to REPORTS/<log_name>.fast.log (run_bounded: the timeout holds)."""
+    Output goes to REPORTS/<log_name>.fast.log (run_bounded: the timeout holds).
+    Another repo (config repos): its own gate instead (repo_checks)."""
+    if not target().home:
+        return repo_checks(wt, log_name)
     script = wt / "scripts" / "run_checks.py"
     if not script.exists():
         return "skipped", "no scripts/run_checks.py"
@@ -1544,18 +1609,18 @@ def check_combined(task: Task, wt: Path) -> tuple[bool, list[str]]:
     if verdict != "pass":
         return False, checks
     verdict, detail = fast_checks(wt, task.slug)
-    checks.append(f"run_checks --fast: {verdict}: {detail}")
+    checks.append(f"{'run_checks --fast' if target().home else 'repo gate'}: {verdict}: {detail}")
     return verdict in ("pass", "skipped"), checks
 
 
 def integration_tree(task: Task, base: str, branch: str) -> tuple[Path, str | None, str]:
     """A fresh detached worktree at `base` with `branch` merged in (--no-ff).
     Returns (path, merge commit or None, detail)."""
-    wt = WORKTREES / f"{task.slug}--integration"
+    wt = worktrees() / f"{task.slug}--integration"
     if wt.exists():
         remove_worktree(wt, "", delete_branch=False)
     git("worktree", "prune", check=False)
-    WORKTREES.mkdir(parents=True, exist_ok=True)
+    worktrees().mkdir(parents=True, exist_ok=True)
     git("worktree", "add", "--detach", str(wt), base)
     link_venv(wt)
     r = git("merge", "--no-ff", "-m", f"orchestra: merge {branch}", branch, cwd=wt, check=False)
@@ -1568,7 +1633,7 @@ def integration_tree(task: Task, base: str, branch: str) -> tuple[Path, str | No
 def merged_already(branch: str) -> str | None:
     """The merge commit of `branch`'s current tip on master's first-parent line, if it is there."""
     for sha in git("rev-list", "--first-parent", "--merges", f"--grep=^orchestra: merge {re.escape(branch)}$",
-                   "HEAD", check=False).stdout.split():
+                   target().land_ref, check=False).stdout.split():
         if git("rev-parse", f"{sha}^2", check=False).stdout.strip() == git("rev-parse", branch, check=False).stdout.strip():
             return sha
     return None
@@ -1591,7 +1656,8 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
     did: an approval covers a diff, not a branch (12 Nov 2026 review: a stacked change already on
     master can be reverted there meanwhile, and the rebuilt merge would quietly restore it)."""
     judged = None  # the diff before_land last cleared, as merge_diff_digest
-    ahead = git("rev-list", "--count", f"HEAD..{branch}", check=False).stdout.strip()
+    t = target()  # another repo (config repos): its land_on, not the main checkout's HEAD
+    ahead = git("rev-list", "--count", f"{t.land_ref}..{branch}", check=False).stdout.strip()
     if ahead in ("", "0"):
         found = merged_already(branch)
         if not found:
@@ -1607,16 +1673,24 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
             if on_merged:
                 on_merged()
         return "merged"
-    off = default_branch.off_default(REPO, C)  # before the combined-tree run: it would test the wrong base
+    # Another repo names its landing branch, so which branch its checkout is on can't misdirect it.
+    off = default_branch.off_default(REPO, C) if t.home else None  # before the combined-tree run
     if off:
         return default_branch.park_reason(off, task.slug)
+    banned = repos.never_commit_hits(git("diff", "--name-only", f"{t.land_ref}...{branch}", check=False).stdout.split(),
+                                     t.never_commit) if t.never_commit else []
+    if banned:  # scan data and the like (config repos never_commit): refused, whatever the gate says
+        return C["repo_never_commit_park"].format(repo=t.name, files=", ".join(banned[:10]), land_on=t.land_on)
     clash = dirty_clash(branch)
     if clash:
         return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand"
     rec["tries"] = 0
+    if not t.home:
+        rec["repo"] = t.name
+        rec["land_on"] = t.land_on
     for _ in range(2):  # master moved while testing -> redo once, then park
         rec["tries"] += 1
-        base = git("rev-parse", "HEAD").stdout.strip()
+        base = git("rev-parse", t.land_ref).stdout.strip()
         rec.update(base=base, commit=None, checks=[])
         try:
             wt, commit, detail = integration_tree(task, base, branch)
@@ -1644,23 +1718,61 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
         finally:
             remove_worktree(wt, "", delete_branch=False)
         with _FileLock(REVIEW / "merge.lock", wait=600, stale=900):  # two lanes may finish together
-            if git("rev-parse", "HEAD").stdout.strip() != base:
-                log(f"integration {task.slug}: master moved while testing (was {base[:8]})")
+            if git("rev-parse", t.land_ref).stdout.strip() != base:
+                log(f"integration {task.slug}: {t.land_on or 'master'} moved while testing (was {base[:8]})")
                 continue
             clash = dirty_clash(branch)
             if clash:
                 return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand"
-            off = default_branch.off_default(REPO, C)  # switched while the combined tree was tested
+            off = default_branch.off_default(REPO, C) if t.home else None  # switched while it was tested
             if off:
                 return default_branch.park_reason(off, task.slug)
-            r = git("merge", "--ff-only", commit, check=False)
-            if r.returncode != 0:
-                return f"fast-forward to the tested merge failed: {(r.stderr or r.stdout).strip()[:200]}; merge by hand"
-            master_health.after_merge(sys.modules[__name__], commit, rec["checks"])  # tested: no second run
+            how = land(commit, base)
+            if how is not None:
+                return how
+            if t.home:
+                master_health.after_merge(sys.modules[__name__], commit, rec["checks"])  # tested: no second run
             if on_merged:
                 on_merged()
             return "merged"
-    return "parked: master moved twice, retry"
+    return "parked: master moved twice, retry" if t.home else C["repo_landing_moved"].format(land_on=t.land_on)
+
+
+def _same_path(a, b) -> bool:
+    try:
+        return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+    except OSError:
+        return False
+
+
+def branch_holder(branch: str) -> Path | None:
+    """The checkout (main or a worktree) that has `branch` checked out, or None."""
+    want, here = f"branch refs/heads/{branch}", None
+    for line in git("worktree", "list", "--porcelain", check=False).stdout.splitlines():
+        if line.startswith("worktree "):
+            here = Path(line[len("worktree "):].strip())
+        elif line.strip() == want:
+            return here
+    return None
+
+
+def land(commit: str, base: str) -> str | None:
+    """Move the target's landing branch from `base` to the tested `commit` (a fast-forward);
+    None when done, else the merge outcome to return. This repo: `merge --ff-only` in the main
+    checkout, as before. Another repo: the same when its main checkout is on land_on (its files
+    follow); if land_on is checked out nowhere, the branch ref is moved only if it still points
+    at `base`; checked out in some other worktree, it is left for Chuen."""
+    t = target()
+    holder = branch_holder(t.land_on) if t.land_on else t.path
+    if holder is not None and not _same_path(holder, t.path):
+        return C["repo_landing_elsewhere"].format(land_on=t.land_on, where=holder)
+    if holder is None:
+        r = git("update-ref", "-m", f"orchestra: land {commit[:12]}", t.land_ref, commit, base, check=False)
+    else:
+        r = git("merge", "--ff-only", commit, check=False)
+    if r.returncode != 0:
+        return f"fast-forward to the tested merge failed: {(r.stderr or r.stdout).strip()[:200]}; merge by hand"
+    return None
 
 
 # ---------------------------------------------------------------- reviewer lane
@@ -1673,7 +1785,7 @@ REVIEW_DIFF_PROMPT = HERE / "review_diff_prompt.md"
 def risk(branch: str, rng: str | None = None) -> str | None:
     """Why this branch's diff (vs master) needs a reviewer, or None if it doesn't. `rng` is the
     diff to judge instead of HEAD...branch (a merge-only run: <master>..<tested merge commit>)."""
-    rng = rng or f"HEAD...{branch}"
+    rng = rng or f"{target().land_ref}...{branch}"
     files = git("diff", "--name-only", rng, check=False).stdout.split()
     pats = C["review_risky_patterns"]
     hits = [f for f in files if any(re.search(p, f) for p in pats)]
@@ -1795,10 +1907,10 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
         return {"verdict": "block", "reasons": f"reviewer lane missing: {argv[0]} not on PATH",
                 "seconds": 0, "cost_usd": None, "lane": rlane, "pick": rp["why"]}
     if head:
-        base = base or git("rev-parse", "HEAD", check=False).stdout.strip() or "HEAD"
+        base = base or git("rev-parse", target().land_ref, check=False).stdout.strip() or target().land_ref
         diff = git("diff", f"{base}..{head}", check=False).stdout
     else:
-        base = git("merge-base", "HEAD", branch, check=False).stdout.strip() or "HEAD"
+        base = git("merge-base", target().land_ref, branch, check=False).stdout.strip() or target().land_ref
         diff = git("diff", f"{base}...{branch}", check=False).stdout
     cut = int(C["review_diff_max_chars"])
     if len(diff) > cut:
@@ -1821,7 +1933,7 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
     argv, prompt_file = prompt_into_argv(argv, prompt, wt / ".review", "reviewer")
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
            and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
-    env.update(ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(REPO), ORCHESTRA_REVIEW="1")
+    env.update(ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(target().path), ORCHESTRA_REVIEW="1")
     log_path = REPORTS / f"{task.slug}.review.log"
     timeout = int(C["review_timeout_s"])
     start = time.time()
@@ -2040,14 +2152,14 @@ def fix_round_worktree(task: Task) -> tuple[Path, str]:
         log(C["auto_fix_no_base_log"].format(slug=task.slug, base=base or "?"))
         return fresh_worktree(task)
     branch = f"review/{task.slug}"
-    wt = WORKTREES / task.slug
+    wt = worktrees() / task.slug
     if wt.exists():
         remove_worktree(wt, branch, delete_branch=False)
     git("worktree", "prune", check=False)
     tip = git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).stdout.strip()
     if tip and tip != git("rev-parse", f"{base}^{{commit}}", check=False).stdout.strip():
         keep_unmerged(branch, task.slug, "a fix round's worktree")
-    WORKTREES.mkdir(parents=True, exist_ok=True)
+    worktrees().mkdir(parents=True, exist_ok=True)
     git("worktree", "add", "-B", branch, str(wt), base)
     link_venv(wt)
     return wt, branch
@@ -2071,6 +2183,18 @@ def build_prompt(task_rel: str, report_rel: str) -> str:
     template = PROMPT_FILE.read_text(encoding="utf-8")
     template = re.sub(r"\A---.*?---\s*", "", template, flags=re.S)
     return template.replace("$ARGUMENTS", f"{task_rel} {report_rel}")
+
+
+def repo_note(task: Task) -> str:
+    """For a task in another repo (config repos): which repo, its landing branch, its python and
+    what it must never commit (config repo_prompt_note). "" for this repo: the prompt as before."""
+    t = target()
+    if t.home:
+        return ""
+    return C["repo_prompt_note"].format(
+        repo=t.name, about=t.about or t.name, path=t.path, branch=f"review/{task.slug}", land_on=t.land_on,
+        python=t.python or "-", never=", ".join(t.never_commit) or "-",
+        push=C["repo_prompt_push_on"] if t.push else "")
 
 
 # ---------------------------------------------------------------- provenance
@@ -2298,8 +2422,8 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
            and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
     env.update(ORCHESTRA_TASK=str(local / "task.md"), ORCHESTRA_REPORT=str(local_report),
-               ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(REPO))
-    prompt = build_prompt(".review/task.md", ".review/report.md")
+               ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(target().path))
+    prompt = build_prompt(".review/task.md", ".review/report.md") + repo_note(task)
     kept = RERUN_KEPT.pop(task.slug, None)  # fresh_worktree saved the old branch: say where
     if kept:
         prompt += C["rerun_keep_note"].format(ref=kept)
@@ -2510,7 +2634,8 @@ def move(src: Path, dest_dir: Path, name: str | None = None) -> Path:
 
 
 def park(task: Task, reason: str, report: Path | None) -> None:
-    reason += master_health.park_note(sys.modules[__name__], task, report)  # "" unless the base was red
+    if target().home:  # this repo's master record says nothing about another repo's base
+        reason += master_health.park_note(sys.modules[__name__], task, report)  # "" unless the base was red
     move(task.path, PARKED)
     if report and report.exists():
         move(report, PARKED, f"{task.slug}.report.md")
@@ -2771,7 +2896,11 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
         state["done"][task.digest] = now().isoformat()
         save_state(state)
         progress["stage"] = "push"
-        if C.get("auto_push") and aftercare_on():
+        refused = push_refused()
+        if refused:  # another repo with push off (config repos): never pushed, and said so
+            ts["push"] = refused
+            log(f"push {task.slug}: {refused}")
+        elif C.get("auto_push") and aftercare_on():
             try:
                 import aftercare
                 pr: dict = {}
@@ -2779,8 +2908,8 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
                     rep = report.relative_to(REPO).as_posix()
                 except ValueError:  # a report outside the repo: name only, never a local path
                     rep = f".review/reports/{report.name}"
-                ts["push"] = aftercare.push(
-                    REPO, C, {"slug": task.slug, "title": task.title, "gate": entry.get("runner_gate", ""),
+                ts["push"] = aftercare.push(  # the target repo (aftercare: only its default branch)
+                    target().path, C, {"slug": task.slug, "title": task.title, "gate": entry.get("runner_gate", ""),
                               "report": rep}, pr)
                 if pr:
                     ts["pr"] = entry["pr"] = pr
@@ -2790,7 +2919,7 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
         progress["stage"] = "archive"
 
     integ: dict = {}
-    touched = set(git("diff", "--name-only", f"HEAD...{branch}", check=False).stdout.split())
+    touched = set(git("diff", "--name-only", f"{target().land_ref}...{branch}", check=False).stdout.split())
     merge = integrate(task, branch, integ, on_merged=push, before_land=before_land)
     ts["integration"] = entry["integration"] = integ
     if held.get("stop"):  # the reviewer stopped a clean, green merge: parked already
@@ -2799,8 +2928,11 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
     try:
         # conflicts.py: learn title words -> files from a merge; after a merge conflict (or a red
         # combined tree where both sides changed the same files) queue one <slug>-merge follow-up.
-        import conflicts
-        merge = conflicts.after_integrate(task, branch, merge, state, touched)
+        # This repo only: its file map and follow-up tasks are this repo's (another repo's conflict
+        # stays a merge by hand).
+        if target().home:
+            import conflicts
+            merge = conflicts.after_integrate(task, branch, merge, state, touched)
     except Exception as e:  # recovery must never lose the merge outcome
         log(f"conflicts: {e!r}")
     log(f"merge {branch}: {merge}")
@@ -2819,6 +2951,15 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
     return "PASS"
 
 
+def push_refused() -> str | None:
+    """Why the target's landing branch is never pushed by the runner (another repo with push off
+    in config repos: pushing it needs Chuen's explicit yes every time), or None."""
+    t = target()
+    if t.home or t.push:
+        return None
+    return C["repo_push_off"].format(repo=t.name, land_on=t.land_on)
+
+
 def merge_waiting(merge: str) -> bool:
     """Is this state `merge` note a PASS still waiting to be merged (by hand)? "merged by <slug>"
     (conflicts.close_original: a follow-up merged its work) is settled too, and is left as it is."""
@@ -2826,11 +2967,23 @@ def merge_waiting(merge: str) -> bool:
             and not merge.startswith("merged by "))
 
 
-def branch_landed(branch: str) -> bool:
-    """The branch is gone, or its tip is on the main checkout's HEAD: nothing left to merge."""
+def branch_landed(branch: str, repo: str = "") -> bool:
+    """The branch is gone, or its tip is on the main checkout's HEAD (another repo, `repo` as
+    named in config repos: on its land_on): nothing left to merge. A repo no longer in config:
+    unknown, so not landed."""
+    global TARGET
+    other = repos.named(repo, C) if repo else None
+    if repo and other is None:
+        return False
+    if TARGET != other:  # judged in the task's own repo, whichever task this tick is running
+        was, TARGET = TARGET, other
+        try:
+            return branch_landed(branch, repo)
+        finally:
+            TARGET = was
     if git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode:
         return True
-    return git("merge-base", "--is-ancestor", branch, "HEAD", check=False).returncode == 0
+    return git("merge-base", "--is-ancestor", branch, target().land_ref, check=False).returncode == 0
 
 
 def drop_landed(state: dict) -> list[str]:
@@ -2841,7 +2994,7 @@ def drop_landed(state: dict) -> list[str]:
     The file is updated under the state lock for just these fields, never by saving `state`
     (a copy a tick may hold, whose save would undo another runner's changes)."""
     found = [slug for slug, ts in sorted((state.get("tasks") or {}).items())
-             if merge_waiting(ts.get("merge", "")) and branch_landed(f"review/{slug}")]
+             if merge_waiting(ts.get("merge", "")) and branch_landed(f"review/{slug}", ts.get("repo") or "")]
     if not found:
         return []
     for slug in found:
@@ -2911,7 +3064,7 @@ def merge_only(task: Task, state: dict, ts: dict) -> str:
     # 9 Nov 2026 two such branches were gated anyway, failed on a stale test and were parked.
     # Not when the runner's own merge of this tip is on master: that is a tick killed after its
     # fast-forward, and integrate() records and pushes it.
-    if (git("merge-base", "--is-ancestor", branch, "HEAD", check=False).returncode == 0
+    if (git("merge-base", "--is-ancestor", branch, target().land_ref, check=False).returncode == 0
             and not merged_already(branch)):
         note = C["merge_only_on_master"].format(branch=branch)
         entry.update(note=note, runner_gate=note)
@@ -2926,12 +3079,12 @@ def merge_only(task: Task, state: dict, ts: dict) -> str:
         move(task.path, day)
         move(report, day, f"{task.slug}.report.md")
         return "PASS"
-    wt = WORKTREES / task.slug
+    wt = worktrees() / task.slug
     try:
         if wt.exists():
             remove_worktree(wt, branch, delete_branch=False)
         git("worktree", "prune", check=False)
-        WORKTREES.mkdir(parents=True, exist_ok=True)
+        worktrees().mkdir(parents=True, exist_ok=True)
         git("worktree", "add", str(wt), branch)  # the branch as it is: no -b, nothing reset
         link_venv(wt)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
@@ -3343,6 +3496,17 @@ def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
     return made
 
 
+def plan_item_line(task: Task, ts: dict, result: str) -> str:
+    """For a merged PASS of a task made from a project-plan item (its plan_item_header line):
+    config plan_item_vault_line naming the item, so the next tidy ticks it. The runner never
+    writes the plan note itself (vault writes are Chuen's and aftercare's). Else ""."""
+    item = task.fields.get(str(C.get("plan_item_header") or "").lower(), "").strip() if C.get("plan_item_header") else ""
+    if not item or result != "PASS" or ts.get("merge") != "merged":
+        return ""
+    integ = ts.get("integration") or {}
+    return C["plan_item_vault_line"].format(item=item, land_on=integ.get("land_on") or C.get("default_branch") or "")
+
+
 def write_vault_note(task: Task, ts: dict, result: str) -> None:
     """One section per finished task in <vault>/Calendar/Orchestra/<date>.md (Chuen, 2 Nov 2026)."""
     vault = Path(os.path.expandvars(os.path.expanduser(C.get("vault_dir", ""))))
@@ -3373,7 +3537,7 @@ def write_vault_note(task: Task, ts: dict, result: str) -> None:
             pushed=ts.get("push", "") if result == "PASS" else "", why=why, task_text=task_text,
             report_text=read(report_file),
             report_path=str(report_file.relative_to(REPO)) if report_file.exists() else "",
-            prompt=h.get("prompt_sha") or "", tokens=h.get("tokens"))
+            prompt=h.get("prompt_sha") or "", tokens=h.get("tokens"), plan_item=plan_item_line(task, ts, result))
     except Exception as e:  # the vault note must never break the runner
         log(f"vault note failed for {task.slug}: {e}")
     try:  # hot.md "Waiting on Chuen": Orchestra's own block, regenerated after every task
@@ -3384,6 +3548,30 @@ def write_vault_note(task: Task, ts: dict, result: str) -> None:
             log(f"hot.md waiting list updated ({len(lines)} item(s))")
     except Exception as e:  # nor must the waiting list
         log(f"hot.md waiting list failed after {task.slug}: {e}")
+
+
+def park_unknown_repos(skip=()) -> list[str]:
+    """Park every queued Queue: auto task whose Repo: header names no repo in config repos, with
+    the reason (config repo_unknown_why): it must never run in this repo instead. Returns the
+    slugs parked. Under the dispatch lock, so two ticks don't both park one task."""
+    out = []
+    try:
+        if not any(t.auto and task_target(t)[1] for t in load_queue()):
+            return out  # the usual case: no lock taken
+        with _dispatch_lock():
+            running = running_tasks()
+            for task in load_queue():
+                if not task.auto or task.slug in running or task.slug in skip:
+                    continue
+                _t, why = task_target(task)
+                if why:
+                    park(task, f"not run: {why}", None)
+                    out.append(task.slug)
+    except TimeoutError:
+        pass
+    except Exception as e:  # noqa: BLE001 -- never stop a tick
+        log(f"unknown-repo check failed: {e!r}")
+    return out
 
 
 def reconcile(state: dict) -> dict:
@@ -3443,12 +3631,22 @@ def _collect(state: dict, info: dict, slug: str) -> str:
         log(f"RECONCILE {slug}: task no longer in the queue; nothing to collect, worktree kept")
         return "not queued"
     task = parse_task(path)
+    global TARGET
+    was = TARGET
+    try:
+        use_target(task)  # its worktree, branch and merge are in the task's repo
+        return _collect_task(state, info, slug, task)
+    finally:
+        TARGET = was
+
+
+def _collect_task(state: dict, info: dict, slug: str, task: Task) -> str:
     if info.get("lane") and info["lane"] != task.lane and lane_pick.is_auto(task.lane, C):  # picked
         task.fields["lane-asked"], task.fields["lane"] = task.lane, info["lane"]
         task.fields["lane-picked"] = info["lane"]
     elif info.get("lane") and info["lane"] != task.lane:  # it ran on a fallback lane
         task.fields["lane-from"], task.fields["lane"] = task.lane, info["lane"]
-    wt, branch = WORKTREES / slug, f"review/{slug}"
+    wt, branch = worktrees() / slug, f"review/{slug}"
     local_report, report = wt / ".review" / "report.md", REPORTS / f"{slug}.md"
     run = run_id(info)
     # Collected already? Its owner (a tick, or an earlier reconciler) can die after saving the
@@ -3490,21 +3688,23 @@ def _collect(state: dict, info: dict, slug: str) -> str:
     return result
 
 
-def install_pre_push() -> bool:
+def install_pre_push(repo: Path | None = None, only_if_missing: bool = False) -> bool:
     """Copy orchestra/hooks/pre-push into the main checkout's hooks folder if it is missing
     or different. Worktrees share that folder, so this covers every session. Returns True
-    when it wrote the hook (logged once, since the next tick finds it identical)."""
+    when it wrote the hook (logged once, since the next tick finds it identical).
+    `repo`: another repo's checkout (config repos); `only_if_missing`: a hook it has of its own
+    is left alone (the runner never pushes such a repo anyway; this stops a lane's push)."""
     if not PRE_PUSH.exists():
         return False
     try:
         r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"],
-                           cwd=REPO, capture_output=True, text=True, timeout=C["git_timeout_s"])
+                           cwd=repo or REPO, capture_output=True, text=True, timeout=C["git_timeout_s"])
         if r.returncode or not r.stdout.strip():
             return False
         dst = Path(r.stdout.strip())
         # sh can't run a CRLF script, and core.autocrlf may have given the tracked copy CRLF
         want = PRE_PUSH.read_bytes().replace(b"\r\n", b"\n")
-        if dst.exists() and dst.read_bytes() == want:
+        if dst.exists() and (only_if_missing or dst.read_bytes() == want):
             return False
         dst.parent.mkdir(parents=True, exist_ok=True)
         existed = dst.exists()
@@ -3889,13 +4089,14 @@ def _tick(dry_run: bool = False) -> str:
     if atrium_live_enabled():  # before the battery return: starting the hub page is cheap and read-only
         atrium_live_step()
     watchdog_step(state)  # before every early return below: an idle or paused Orchestra is always noticed
-    global LOCK_FILE, _BASE
+    global LOCK_FILE, _BASE, TARGET
     parallel = bool(C.get("parallel_lanes") and aftercare_on())
     if parallel:
         _BASE = json.loads(json.dumps(state))
     # Reconcile before dispatching: a killed tick's orphaned lane or leftover report.
     # Allowed on battery: collecting a finished lane is short and saves its work.
     orphans = {s for s, r in reconcile(state).items() if r == "orphan running"}
+    park_unknown_repos(orphans)  # a Repo: name not in config repos: parked with the reason, never run here
     # Off the default branch (someone ran `git switch` in the main checkout): start no lane. A
     # finished lane was collected above; integrate() parked it unmerged, branch kept.
     if default_branch.dispatch_block(REPO, REVIEW, C, log):
@@ -4002,9 +4203,13 @@ def _tick(dry_run: bool = False) -> str:
             ts = task_state(state, task)
             ts["attempts"] += 1
             ts["last_start"] = now().isoformat()
+            where = use_target(task)  # from here on git, worktrees and the merge are in the task's repo
+            if not where.home:
+                ts["repo"] = where.name  # drop_landed() and STATE NOW look for its branch there
             save_state(state)  # count the attempt before running, so a crash still counts
             run = set_lock_task(task.slug, task.lane, timeout=timeout,
-                                **({"merge_only": True} if is_merge_only(task) else {}))
+                                **({"merge_only": True} if is_merge_only(task) else {}),
+                                **({} if where.home else {"repo": where.name}))
         start_watchdog(timeout + C["tick_watchdog_extra_s"])
         fb = ""
         if task.fields.get("lane-from"):
@@ -4046,6 +4251,9 @@ def _tick(dry_run: bool = False) -> str:
             remove_worktree(wt, branch, delete_branch=True)
             save_state(state)
             return "paused"
+        if not target().home:
+            install_pre_push(target().path, only_if_missing=True)  # never overwrite another repo's own hook
+            update_lock(worktree=str(wt))  # the hub's cursors find a worktree outside this repo's -wt folder
         before = main_checkout_status()
         update_lock(before=sorted(before))  # reconcile() needs it to judge stray writes
         prov: dict = {}
@@ -4068,6 +4276,7 @@ def _tick(dry_run: bool = False) -> str:
             _record_crash(state, task, e)
         raise
     finally:
+        TARGET = None  # this repo again for everything after the task (STATE NOW, the next tick's reads)
         release_lock()
         write_state_now()
 

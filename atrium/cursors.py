@@ -154,7 +154,8 @@ def collect(running: list[dict], agents: list[dict], ttl: float, words: dict) ->
         label = a.get("label", r["lane"])
         if per_lane[r["lane"]] > 1:
             label = words["cursor_slot"].format(label=label, slot=r["slot"])
-        rows = touched_cached(root / r["id"], ttl)
+        # a task in another repo (orchestra config repos) names its worktree in the runner's lock
+        rows = touched_cached(Path(r["worktree"]) if r.get("worktree") else root / r["id"], ttl)
         cid = f"{r['lane']}:{r['slot']}"
         last = max(rows, key=lambda f: f["mtime"])["path"] if rows else ""
         cursors.append({"id": cid, "lane": r["lane"], "label": label, "task_id": r["id"], "task": r["task"],
