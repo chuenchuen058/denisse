@@ -146,6 +146,29 @@
   "default_branch": "master",
   "default_remote": "origin",
   "_default_branch": "The branch the runner dispatches from, merges onto and pushes when the remote has no HEAD (refs/remotes/<default_remote>/HEAD wins when set; a name that does not exist locally means unknown, and nothing is blocked). While the main checkout is on another branch or a detached HEAD no lane starts and no PASS is merged: it parks for requeue.py <slug> --merge-only (audit 10 Nov 2026, O1: a `git switch` there sent tasks and merges to the wrong branch, and the log still read merged). default_remote: the remote whose HEAD names it, and the one auto_push pushes to.",
+  "_repos": "Repos Orchestra may work in besides this one (Chuen, 13 Dec 2026: \"build both\"; orchestra/repos.py). A task with a repo_header line (Repo: <name>) runs in that repo: its worktree is <parent>/<repo folder>-wt/<slug>, branched from land_on; the runner re-runs the task's gate there, then merges onto land_on in an integration worktree, runs the task's gate plus the repo's own gate there (scripts/run_checks.py --fast is this repo's, so it is not run), and lands that exact tested commit on land_on (a fast-forward in the main checkout when it is on land_on, else the branch ref moved only if nobody moved it). No header = this repo, exactly as before. Per repo: path (the main checkout), land_on (the branch work lands on, never the checkout's HEAD by accident), python (its venv python, relative to the checkout; {python} in gate commands, repo_python_placeholder), venv_dir (the git-ignored venv folder linked into each worktree so {python} runs there), gate (its own checks; also the gate the planner gives a task for that repo, and a non-human task may use exactly these commands: orchestra/unattended.py), push (false: the runner never pushes it; repo_push_off is the push note), never_commit (paths no merge may add or change there: \"dir/\" a folder, else a glob; no '/' inside = any depth; a hit parks the task with nothing landed, repo_never_commit_park), about (one line for the lane prompt and the planner). mmia: scantovr-case-lab, landing on chuen/accurate-physics (NOT main); .venv-build because the repo's .venv lacks pyvista/pytetwild; push false because pushing it needs Chuen's explicit yes every time; scan data is CC BY-NC-ND, so samples/, out-study/, dist/demo/ and *.nii.gz / *.vtu / *.stl are never committed; nor is .review/, where the runner puts the task and report in each worktree (MMIA does not git-ignore it). An unknown Repo: name is parked with repo_unknown_why. repo_default_venv_dir: the venv folder of this repo (and of a repo with no venv_dir).",
+  "repo_header": "Repo",
+  "repo_default_venv_dir": ".venv",
+  "repo_python_placeholder": "{python}",
+  "repos": {
+    "mmia": {
+      "path": "C:\\Users\\Xichu\\GitHub\\scantovr-case-lab",
+      "land_on": "chuen/accurate-physics",
+      "python": ".venv-build\\Scripts\\python.exe",
+      "venv_dir": ".venv-build",
+      "gate": ["{python} -m unittest physics/test_physics.py physics/test_contact_conform.py physics/test_planning.py"],
+      "push": false,
+      "never_commit": ["samples/", "out-study/", "dist/demo/", "*.nii.gz", "*.vtu", "*.stl", ".review/"],
+      "about": "MMIA (formerly ScanToVR), repo scantovr-case-lab: a Python pipeline that turns liver CT scans into checked 3D cases with finite-element physics and surgical-planning numbers for surgeons"
+    }
+  },
+  "repo_unknown_why": "unknown repo {name!r} in its {header}: line (config repos has: {known}); fix the name or add the repo to config repos, then requeue it",
+  "repo_push_off": "not pushed: repo {repo} has push off (config repos); pushing {land_on} needs Chuen's explicit yes every time",
+  "repo_never_commit_park": "parked: the merge would commit paths repo {repo} must never commit ({files}); nothing landed on {land_on}",
+  "repo_landing_elsewhere": "the landing branch {land_on} is checked out in {where}, not the main checkout; merge by hand",
+  "repo_landing_moved": "parked: {land_on} moved while the merge was tested, twice; retry",
+  "repo_prompt_note": "\n\n## Repo (set by the runner)\nThis task works in repo {repo}, not Denisse: {about}. Your worktree is a checkout of {path} on branch {branch}, made from {land_on}; a PASS is merged onto {land_on} (not main, not master) and is never pushed by the runner{push}. Run its gate with {python}. Never commit: {never}.",
+  "repo_prompt_push_on": " unless config allows it",
 
   "review_risky": true,
   "review_max_lines": 400,
@@ -343,10 +366,13 @@
   "claude_model_by_weight": {"heavy": "opus", "light": "sonnet"},
   "autopilot": true,
   "autopilot_lanes": ["claude", "codex", "copilot"],
-  "autopilot_sources": ["hot_active", "projects", "inbox", "not_done", "odd", "parked", "waiting"],
+  "autopilot_sources": ["hot_active", "projects", "inbox", "plans", "not_done", "odd", "parked", "waiting"],
   "autopilot_sources_off": ["not_done", "odd", "parked"],
   "autopilot_max_per_hour": 2,
   "autopilot_max_per_day": 8,
+  "autopilot_cap_counts_drafts": false,
+  "autopilot_max_drafts_per_day": 8,
+  "_autopilot_caps": "12 Dec 2026: autopilot_max_per_hour/_per_day count auto tasks only (drafts cost nothing until Chuen approves them); drafts have their own autopilot_max_drafts_per_day.",
   "autopilot_max_per_refill": 3,
   "autopilot_dedupe_days": 14,
   "autopilot_report_days": 3,
@@ -373,8 +399,8 @@
   "autopilot_model_options": {"temperature": 0},
   "autopilot_classify_example": {"actionable": true, "repo_only": false, "bugfix": false, "title": "", "files": [""]},
   "autopilot_classify_prompt": "You sort work for Orchestra, which runs coding tasks in a git worktree of Chuen's Denisse repo (a Python tray app) and merges them only if a test gate passes. One item from {source} ({origin}):\n\n{text}\n\nContext: {context}\n\nAnswer in JSON. actionable: true only if it is a concrete piece of work that could be done now (not a note, an observation, or something already done). repo_only: true only if all of it can be done by editing and testing files in the repo: no email, message, post, upload or form in Chuen's name, no spending or subscribing, no deleting anything outside the repo, no signing in or entering a password or key, and no change to Chuen's Obsidian vault outside tests. bugfix: true if it fixes a bug or an error (a failing test or gate, a crash, a traceback, a reviewer-blocked bug, a CI failure, a PARTIAL or FAIL follow-up). title: a short title saying what will be true when it is done. files: the repo paths it would most likely edit, if you can tell; else an empty list.",
-  "autopilot_source_names": {"hot_active": "hot.md, Active right now", "projects": "Atlas/Projects/Projects overview.md (Needs you this week / Orchestra tidy)", "inbox": "the Inbox of Atlas/Task Ideas.md", "not_done": "a report's NOT DONE list", "odd": "a report's ODD list", "parked": "a parked task", "waiting": "hot.md, Waiting on Chuen"},
-  "autopilot_titles": {"hot_active": "{text}", "projects": "{text}", "inbox": "{text}", "not_done": "Follow-up: {text}", "odd": "Follow-up: {text}", "parked": "Fix parked: {text}", "waiting": "{text}"},
+  "autopilot_source_names": {"hot_active": "hot.md, Active right now", "plans": "a project plan", "projects": "Atlas/Projects/Projects overview.md (Needs you this week / Orchestra tidy)", "inbox": "the Inbox of Atlas/Task Ideas.md", "not_done": "a report's NOT DONE list", "odd": "a report's ODD list", "parked": "a parked task", "waiting": "hot.md, Waiting on Chuen"},
+  "autopilot_titles": {"hot_active": "{text}", "plans": "{text}", "projects": "{text}", "inbox": "{text}", "not_done": "Follow-up: {text}", "odd": "Follow-up: {text}", "parked": "Fix parked: {text}", "waiting": "{text}"},
   "autopilot_title_max": 80,
   "battery_lane_slots": 1,
   "battery_weights": ["light"],
@@ -410,14 +436,24 @@
     "sign in": ["\\bsign[- ]?in\\b", "\\blog[- ]?in\\b", "\\bcredentials?\\b", "\\bpassword\\b"],
     "delete or uninstall": ["\\bdelete\\b", "\\bunregister\\b", "\\buninstall\\b", "\\breinstall\\b"],
     "write to the vault": ["\\bvault\\b", "\\bobsidian\\b", "\\bhot\\.md\\b", "\\batlas/"],
-    "change a scheduled task or system setting": ["\\bscheduled[- ]tasks?\\b", "\\btask scheduler\\b", "\\bschtasks\\b", "\\b(un)?register-scheduledtask\\b", "\\bwindows (scheduled )?task\\b", "\\bregistry\\b", "\\bstart-?up\\b", "\\bsettings\\b"]
+    "change a scheduled task or system setting": ["\\bscheduled[- ]tasks?\\b", "\\btask scheduler\\b", "\\bschtasks\\b", "\\b(un)?register-scheduledtask\\b", "\\bwindows (scheduled )?task\\b", "\\bregistry\\b", "\\bstart-?up\\b", "\\bsettings\\b"],
+    "do in person or at the bench": ["\\bmeet(s|ing)?\\b", "\\bminutes with\\b", "\\binterviews?\\b", "\\bin person\\b", "\\bphantoms?\\b", "\\bbench\\b"]
   },
   "autopilot_acts_as_chuen_why": "draft: would {cue} as Chuen ('{match}')",
   "autopilot_chuen_sources": ["waiting", "hot_active", "projects"],
   "autopilot_chuen_source_why": "draft: a {source} item is Chuen's own action and this one names no repo file",
   "autopilot_vault_lists": {"hot_active": {"note": "hot.md", "sections": ["Active right now"]}, "projects": {"note": "Atlas/Projects/Projects overview.md", "sections": ["Needs you this week", "Orchestra tidy"]}},
+  "_autopilot_plans": "Project plans as a planner source (Chuen, 13 Dec 2026: \"his plans are Orchestra's to-do list\"). autopilot_plans: the plan notes read (path under vault_dir) and the repo each one's work is done in (a name in config repos; \"\" = this repo). Stages are the headings that match one of autopilot_plans_stage_patterns, in the note's order; every line under one that matches one of autopilot_plans_item_patterns (an unticked checkbox, its text in the group named text) is a candidate, unless struck through or marked done (autopilot_struck_open, autopilot_done_markers); ticked [x] lines never match. Candidates come round-robin: the first unticked item of every stage, then the second of every stage, and so on. The part of an item's line from the first match of one of autopilot_plans_context_patterns on (a dated progress note such as \"11 Dec: numbers done ...; not yet on the page\") is context for the task, not part of the item; the item's text alone is what the 14-day dedupe keys on. autopilot_plans_context is that context ({stage}, {progress}, {repo}, {about}). The model reads each with autopilot_classify_prompt_by_source[plans]; Queue: auto only for a repo-only change whose repo gate (config repos <repo>.gate) is runnable here, on a guarded lane; the cues in autopilot_acts_as_chuen still make anything that sends, spends, deletes, signs in or touches the vault a draft. Each task gets a repo_header line naming the repo and a plan_item_header line naming the note, line and item; when it PASSes and merges, the runner lists that item in the day's Orchestra vault note (plan_item_vault_line) for the next tidy to tick. The runner never ticks the box itself.",
+  "autopilot_plans": [{"note": "Atlas/Projects/Codex Hackathon/MMIA plan.md", "repo": "mmia"}],
+  "autopilot_plans_stage_patterns": ["^Stage\\b"],
+  "autopilot_plans_item_patterns": ["^\\s*[-*+]\\s+\\[ \\]\\s+(?P<text>.+?)\\s*$"],
+  "autopilot_plans_context_patterns": ["\\s+(?=\\d{1,2}\\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\\.?\\s*:)"],
+  "autopilot_plans_context": "plan stage \"{stage}\"; progress so far: {progress}; repo {repo}: {about}",
+  "autopilot_classify_prompt_by_source": {"plans": "You sort work for Orchestra, which runs coding tasks in a git worktree of one of Chuen's repos and merges them only if a test gate passes. This item is from a project plan; the work would be done in repo {repo}: {about}.\n\n{text}\n\nContext: {context}\n\nAnswer in JSON. actionable: true only if it is a concrete piece of work that could be done now by a coding agent (not a note, a meeting, a lab experiment, a conversation with a person, or something already done). repo_only: true only if all of it can be done by editing and testing files in that repo: no email, message, post, upload or form in Chuen's name, no spending or subscribing, no deleting anything outside the repo, no signing in or entering a password or key, no physical experiment, and no change to Chuen's Obsidian vault. bugfix: true if it fixes a bug or an error. title: a short title saying what will be true when it is done. files: the repo paths it would most likely edit, if you can tell; else an empty list."},
+  "plan_item_header": "Plan-Item",
+  "plan_item_vault_line": "- Plan item done and merged onto {land_on}; tick it in the next tidy: {item}",
   "autopilot_empty_ticks": 3,
-  "autopilot_fallback_hold": ["hot_active", "projects"],
+  "autopilot_fallback_hold": ["hot_active", "projects", "plans"],
   "autopilot_source_line": "Source: {source} ({where})",
   "autopilot_refill_log": "REFILL {n} task(s) from {source}",
   "master_health": true,
@@ -508,5 +544,23 @@
   "atrium_live_restart_when_paused": false,
   "atrium_live_restart_stamp": "atrium_live_restart.json",
   "atrium_live_restart_log": "ATRIUM live restarted pid={pid}",
-  "atrium_live_restart_failed_log": "ATRIUM live not restarted: {error}"
+  "atrium_live_restart_failed_log": "ATRIUM live not restarted: {error}",
+  "watchdog": {
+    "_about": "orchestra/watchdog.py (Chuen, 12 Dec 2026: never again weeks of silent idling). Since when each condition has held; past its limit it becomes a WATCHDOG line in runner.log (repeated every repeat_log_hours) and a line in hot.md Waiting on Chuen.",
+    "file": "watchdog.json",
+    "limits_hours": {
+      "no_work": 12,
+      "paused": 12,
+      "game_mode": 8
+    },
+    "lines": {
+      "no_work": "- Orchestra has had no work it can run for {hours} h (since {since}): add ideas to the Inbox in Atlas/Task Ideas.md, or approve a draft in .review/queue (Queue: draft -> auto).",
+      "paused": "- Orchestra has been paused for {hours} h (since {since}): say \"resume\", or run `orchestra\\campaign.py resume --after-deadline`.",
+      "game_mode": "- Game mode has been on for {hours} h (since {since}): press g in the hub, or run `python -m orchestra.gamemode off`, when you're done playing."
+    },
+    "time_format": "%a %d %b %H:%M UTC",
+    "repeat_log_hours": 6,
+    "log_prefix": "WATCHDOG",
+    "clear_word": "clear: nothing stuck"
+  }
 }

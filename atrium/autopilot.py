@@ -18,6 +18,12 @@ docs/orchestra_vs_thomas.md):
             right now", then Atlas/Projects/Projects overview.md "Needs you this week" and
             "Orchestra tidy" (task 2026-12-11T2130: the Inbox alone had run dry, so from 15 Nov
             the planner logged "nothing new in the sources" once and wrote nothing for weeks)
+  plans     the unticked `- [ ]` items of Chuen's project plans, config autopilot_plans (13 Dec
+            2026: "his plans are Orchestra's to-do list"): each plan names the repo its work is
+            done in (config repos, orchestra/repos.py); the first unticked item of every stage
+            first, then the second, ...; a dated progress note after the item is context. Such
+            a task gets a Repo: and a Plan-Item: line (config repo_header, plan_item_header) and,
+            for Queue: auto, that repo's own gate
   inbox     Inbox lines in the vault's Atlas/Task Ideas.md
   not_done  NOT DONE lines of recent reports (archive and parked)
   odd       ODD lines of recent reports
@@ -78,6 +84,7 @@ class Candidate:
     context: str = ""      # what the classifier and the task body also get
     bugfix: bool = False   # known from the source alone (a PARTIAL/FAIL follow-up, a failed park)
     line: int = 0          # 1-based line in the note it came from; 0 = not from a note
+    repo: str = ""         # the repo the work is done in (config repos); "" = this repo
 
     @property
     def where(self) -> str:
@@ -210,6 +217,79 @@ def from_vault_list(vault: Path | None, cfg: dict, source: str) -> list[Candidat
     return out
 
 
+def _matches(text: str, patterns, flags=0):
+    """The first re.search hit of one of `patterns` in `text`; a pattern that will not compile is skipped."""
+    for pat in patterns or []:
+        try:
+            m = re.search(pat, text, flags)
+        except re.error:
+            continue
+        if m:
+            return m
+    return None
+
+
+def plan_stages(text: str, cfg: dict) -> list[tuple[str, list[tuple[int, str]]]]:
+    """[(stage heading, its lines)] in the note's order: the headings that match one of config
+    autopilot_plans_stage_patterns, each with section_lines() under it."""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^#+\s+(.*?)\s*#*\s*$", line)
+        if m and _matches(m.group(1), cfg.get("autopilot_plans_stage_patterns")):
+            out.append((m.group(1), section_lines(text, m.group(1))))
+    return out
+
+
+def split_progress(item: str, cfg: dict) -> tuple[str, str]:
+    """(the item, its dated progress note) split where one of autopilot_plans_context_patterns
+    first matches; (item, "") when none does."""
+    m = _matches(item, cfg.get("autopilot_plans_context_patterns"))
+    if not m or m.start() == 0:
+        return item.strip(), ""
+    return item[: m.start()].strip(), item[m.start():].strip()
+
+
+def from_plans(vault: Path | None, cfg: dict) -> list[Candidate]:
+    """The unticked items of each plan in config autopilot_plans: round-robin over its stages
+    (every stage's first open item, then every stage's second, ...), each with its note, line
+    and repo. Read only."""
+    if vault is None:
+        return []
+    empty = cfg["autopilot_empty_bullets"]
+    out = []
+    for spec in cfg.get("autopilot_plans") or []:
+        note, repo = str(spec.get("note") or ""), str(spec.get("repo") or "")
+        if not note:
+            continue
+        about = ""
+        if repo:
+            r = _repos().named(repo, cfg)
+            about = r.about if r else ""
+        per_stage = []
+        for stage, body in plan_stages(_read(vault / note), cfg):
+            items = []
+            for n, line in body:
+                m = _matches(line, cfg.get("autopilot_plans_item_patterns"))
+                s = (m.groupdict().get("text") or "").strip() if m else ""
+                if not s or s.strip(" .`").lower() in empty or is_done(s, cfg):
+                    continue
+                item, progress = split_progress(s, cfg)
+                ctx = str(cfg.get("autopilot_plans_context") or "").format(
+                    stage=stage, progress=progress or "-", repo=repo or "-", about=about or "-")
+                items.append(Candidate("plans", note, item, context=ctx, line=n, repo=repo))
+            per_stage.append(items)
+        for rank in range(max((len(x) for x in per_stage), default=0)):
+            out += [items[rank] for items in per_stage if rank < len(items)]
+    return out
+
+
+def _repos():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from orchestra import repos
+    return repos
+
+
 def recent_reports(review: Path, cfg: dict, at: dt.datetime) -> list[Path]:
     cutoff = (at.date() - dt.timedelta(days=int(cfg["autopilot_report_days"]))).isoformat()
     archive = review / "archive"
@@ -285,6 +365,8 @@ def candidates(*, cfg, review, vault, state, at) -> list[Candidate]:
             out += from_reports(review, cfg, at)  # one read gives both; the filter below keeps the wanted
         elif src == "parked":
             out += from_parked(review, state, cfg)
+        elif src == "plans":
+            out += from_plans(vault, cfg)
         elif src == "waiting":
             out += from_waiting(vault, cfg)
         elif src in (cfg.get("autopilot_vault_lists") or {}):
@@ -344,8 +426,11 @@ def model_classify(c: Candidate, cfg: dict) -> dict:
         sys.path.insert(0, str(ROOT))
     import ollama_output
     example = cfg["autopilot_classify_example"]
-    prompt = cfg["autopilot_classify_prompt"].format(source=cfg["autopilot_source_names"].get(c.source, c.source),
-                                                     origin=c.origin, text=c.text, context=c.context or "-")
+    template = (cfg.get("autopilot_classify_prompt_by_source") or {}).get(c.source) or cfg["autopilot_classify_prompt"]
+    target = _repos().named(c.repo, cfg) if c.repo else None
+    prompt = template.format(source=cfg["autopilot_source_names"].get(c.source, c.source), origin=c.origin,
+                             text=c.text, context=c.context or "-", repo=c.repo or "-",
+                             about=(target.about if target else "") or "-")
     import model_routing
     model = model_routing.model_for(cfg.get("autopilot_routing_job"), cfg["autopilot_model"])
     body = {"model": model, "stream": False, "format": ollama_output.schema_from_example(example),
@@ -514,6 +599,18 @@ def make_body(c: Candidate, cfg: dict, why: str) -> str:
     return f"{src.format(source=cfg['autopilot_source'], where=c.where)}\n\n{body}" if src else body
 
 
+def task_headers(c: Candidate, cfg: dict) -> dict:
+    """The extra header lines a candidate's task carries: its repo (config repo_header) and, for a
+    plan item, the note, line and item (config plan_item_header), which the runner names in the
+    vault note when the task merges, for the next tidy to tick. {} for any other candidate."""
+    out = {}
+    if c.repo and cfg.get("repo_header"):
+        out[str(cfg["repo_header"])] = c.repo
+    if c.source == "plans" and cfg.get("plan_item_header"):
+        out[str(cfg["plan_item_header"])] = f"{c.where}: {c.text}"
+    return out
+
+
 def slug_of(title: str) -> str:
     """The part of a task file name the title gives (orchestra/new_task.py create())."""
     return re.sub(r"[^a-z0-9]+", "-", str(title).lower()).strip("-")[:50]
@@ -568,9 +665,11 @@ def save_ledger(review: Path, ledger: dict, at: dt.datetime, keep_days: int) -> 
     os.replace(tmp, review / LEDGER)
 
 
-def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str) -> int:
+def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str, auto: bool | None = None) -> int:
+    """Entries with this status since `delta` ago; auto True/False counts only auto tasks / only drafts."""
     cutoff = (at - delta).isoformat()
-    return sum(1 for e in entries if e.get("status") == status and str(e.get("at", "")) >= cutoff)
+    return sum(1 for e in entries if e.get("status") == status and str(e.get("at", "")) >= cutoff
+               and (auto is None or bool(e.get("auto")) == auto))
 
 
 # ---------------------------------------------------------------- the planner
@@ -595,10 +694,16 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
 
     if power.get("ac") is False:
         return skip("on battery")
-    hour = int(cfg["autopilot_max_per_hour"]) - _since(entries, at, dt.timedelta(hours=1), "created")
-    day = int(cfg["autopilot_max_per_day"]) - _since(entries, at, dt.timedelta(days=1), "created")
+    # 12 Dec 2026: drafts cost nothing until Chuen approves them, so with autopilot_cap_counts_drafts false
+    # they don't use up the auto-task caps (8 drafts from status lines had filled the day and stopped the
+    # planner); they have their own daily cap instead, so hot.md can't fill with them either.
+    only_auto = None if cfg["autopilot_cap_counts_drafts"] else True
+    hour = int(cfg["autopilot_max_per_hour"]) - _since(entries, at, dt.timedelta(hours=1), "created", only_auto)
+    day = int(cfg["autopilot_max_per_day"]) - _since(entries, at, dt.timedelta(days=1), "created", only_auto)
     room = min(hour, day, int(cfg["autopilot_max_per_refill"]))
-    if room <= 0:
+    draft_room = (int(cfg["autopilot_max_drafts_per_day"]) - _since(entries, at, dt.timedelta(days=1), "created", False)
+                  if only_auto else room)
+    if room <= 0 and draft_room <= 0:
         return skip(f"cap reached ({'hour' if hour <= 0 else 'day' if day <= 0 else 'per refill'}: "
                     f"{cfg['autopilot_max_per_hour']}/hour, {cfg['autopilot_max_per_day']}/day)")
     if not any(available.get(l) is None for l in cfg["autopilot_lanes"] if l in available):
@@ -623,8 +728,18 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         same_title = getattr(create, "same_title", lambda _t, _r: [])
 
     load = {l: recent_runs(state, l, at, float(cfg["autopilot_balance_hours"])) for l in cfg["autopilot_lanes"]}
-    gate = list(cfg["autopilot_gate"])
-    can_gate = gate_runnable(gate, repo)
+    home_gate = list(cfg["autopilot_gate"])
+    home_can = gate_runnable(home_gate, repo)
+
+    def where(c: Candidate):
+        """(repo path, gate, gate runnable here, why not) for the repo the candidate's work is in."""
+        if not c.repo:
+            return repo, home_gate, home_can, None
+        r = _repos().named(c.repo, cfg)
+        if r is None:
+            return None, [], False, f"repo {c.repo!r} is not in config repos"
+        g = r.gate_commands(str(cfg.get("repo_python_placeholder") or "{python}"))
+        return r.path, g, gate_runnable(g, r.path), None
     taken: dict = {k: set(v) for k, v in busy.items()}
     made, made_slugs, made_from = [], [], []
 
@@ -633,9 +748,15 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         entries.append({"at": at.isoformat(), "key": c.key, "status": status, "source": c.source,
                         "origin": c.origin, "text": c.text[:200], "why": why, **extra})
 
+    made_auto = made_draft = 0
     for c in cands:
-        if len(made) >= room:
+        if len(made) >= int(cfg["autopilot_max_per_refill"]) or (made_auto >= room and made_draft >= draft_room):
             break
+        c_repo, gate, can_gate, no_repo = where(c)
+        if no_repo:  # a plan naming a repo that config repos doesn't have: never this repo instead
+            note(c, "dropped", no_repo)
+            log(f"AUTOPILOT dropped {c.source} {c.where}: {no_repo}")
+            continue
         # A held candidate keeps its reading: the model is asked once, not every tick.
         cached = (held.get(c.key) or {}).get("cls")
         cls = dict(cached) if isinstance(cached, dict) else classify_one(c, cfg, classify, log, repo)
@@ -683,7 +804,7 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         cue = acts_as_chuen(f"{title}\n{c.text}\n{c.context}", cfg, log)
         if cue:
             auto, why_queue = False, (cue if auto else f"{why_queue}; {cue}")
-        elif auto and c.source in (cfg.get("autopilot_chuen_sources") or []) and not plainly_repo_code(files, repo):
+        elif auto and c.source in (cfg.get("autopilot_chuen_sources") or []) and not plainly_repo_code(files, c_repo):
             auto = False
             why_queue = cfg["autopilot_chuen_source_why"].format(
                 source=cfg["autopilot_source_names"].get(c.source, c.source))
@@ -694,9 +815,17 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             elif safe != lane:
                 lane_why += f"; guarded lane {safe}, not {lane} (not guarded)"
                 lane = safe
+        if (auto and made_auto >= room) or (not auto and made_draft >= draft_room):
+            why = "held: " + ("auto-task cap reached" if auto else "draft cap reached") + "; next refill"
+            if held_before.get(c.key) != why:
+                log(f"AUTOPILOT held {title!r}: {why}")
+            note(c, "held", why, cls=cls)
+            continue
         kind = cfg["bugfix_kinds"][0] if bug and cfg["bugfix_kinds"] else "work"
+        extra = task_headers(c, cfg)  # Repo: / Plan-Item: (a plan item); none for any other source
         path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}"), gate=gate, kind=kind, lane=lane,
-                      auto=auto, source=cfg["autopilot_source"], review=review, weight=cfg["autopilot_weight"])
+                      auto=auto, source=cfg["autopilot_source"], review=review, weight=cfg["autopilot_weight"],
+                      **({"headers": extra} if extra else {}))
         made.append(Path(path))
         made_slugs.append(Path(path).stem)
         if c.origin not in made_from:
@@ -704,7 +833,12 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
         load[lane] = load.get(lane, 0) + 1
         taken[Path(path).stem] = files
         note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto)
-        log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}")
+        if auto:
+            made_auto += 1
+        else:
+            made_draft += 1
+        log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}"
+            + (f"; repo {c.repo}" if c.repo else ""))
     save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
     if made and cfg.get("autopilot_refill_log"):
         log(cfg["autopilot_refill_log"].format(n=len(made), source=", ".join(made_from)))

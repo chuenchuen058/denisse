@@ -275,7 +275,9 @@ def _append_section(vault: Path, section: str, message: str) -> Path:
 def vault_note(vault: Path, *, slug: str, title: str, result: str, lane: str, seconds: int,
                spent: str, merge: str = "", pushed: str = "", why: str = "",
                task_text: str = "", report_text: str = "", report_path: str = "",
-               prompt: str = "", tokens: dict | None = None) -> Path:
+               prompt: str = "", tokens: dict | None = None, plan_item: str = "") -> Path:
+    """`plan_item`: the line saying which project-plan item this merge did (runner config
+    plan_item_vault_line), for the next tidy to tick; the runner never ticks it itself."""
     sec = _sections(report_text)
     status = result + (f", {merge}" if merge else "") + (f", {pushed}" if pushed else "")
     lines = [f"\n## {dt.datetime.now():%H:%M} {title}",
@@ -285,6 +287,8 @@ def vault_note(vault: Path, *, slug: str, title: str, result: str, lane: str, se
         lines.append(f"- Why it stopped: {why}")
     if task_text:
         lines.append(f"- Asked: {_asked(task_text)}")
+    if plan_item:
+        lines.append(plan_item)
     for k in ("DONE", "NOT DONE", "ODD"):
         if sec.get(k) and sec[k].lstrip("- ").rstrip(". ").lower() not in ("none", "", "nothing", "n/a"):
             lines.append(f"\n**{k.capitalize()}**\n{sec[k]}")

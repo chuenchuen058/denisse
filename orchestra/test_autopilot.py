@@ -318,12 +318,44 @@ class PlannerTest(unittest.TestCase):
         self.refill()
         self.assertEqual(self.calls, [])  # decided: not asked again
 
+    def test_drafts_do_not_use_up_the_auto_cap(self):
+        """12 Dec 2026: 8 drafts filled the day's cap and the planner stopped making runnable work."""
+        drafts = [f"Email person {i}" for i in range(4)]
+        for d in drafts:
+            self.answers[d] = {"repo_only": False}
+        self.inbox(*drafts)
+        made = self.refill(autopilot_max_per_hour=2, autopilot_max_per_day=2, autopilot_max_per_refill=10)
+        self.assertEqual(len(made), 4)  # all drafts: none counted against the auto caps
+        self.inbox(*drafts, "Fix the tray", "Speed up the tests")
+        made = self.refill(autopilot_max_per_hour=2, autopilot_max_per_day=2, autopilot_max_per_refill=10,
+                           autopilot_gate=self.known_gate())
+        self.assertEqual(len(made), 2)  # the two auto tasks still fit
+        self.assertTrue(all("Queue: auto" in Path(m).read_text(encoding="utf-8") for m in made))
+
+    def test_drafts_have_their_own_daily_cap(self):
+        drafts = [f"Email person {i}" for i in range(5)]
+        for d in drafts:
+            self.answers[d] = {"repo_only": False}
+        self.inbox(*drafts)
+        made = self.refill(autopilot_max_drafts_per_day=3, autopilot_max_per_refill=10)
+        self.assertEqual(len(made), 3)
+        self.assertTrue(any("draft cap reached" in l for l in self.logs), self.logs)
+
+    def test_counting_drafts_again_is_one_switch(self):
+        drafts = [f"Email person {i}" for i in range(3)]
+        for d in drafts:
+            self.answers[d] = {"repo_only": False}
+        self.inbox(*drafts)
+        made = self.refill(autopilot_cap_counts_drafts=True, autopilot_max_per_hour=2, autopilot_max_per_refill=10)
+        self.assertEqual(len(made), 2)  # the old behaviour
+
     def test_caps_per_hour_then_one_skip_line(self):
         self.inbox("one", "two", "three")
-        self.assertEqual(len(self.refill(autopilot_max_per_hour=2)), 2)
+        caps = {"autopilot_max_per_hour": 2, "autopilot_cap_counts_drafts": True}  # these are drafts here (no known gate)
+        self.assertEqual(len(self.refill(**caps)), 2)
         self.logs.clear()
-        self.assertEqual(self.refill(autopilot_max_per_hour=2), [])
-        self.assertEqual(self.refill(autopilot_max_per_hour=2), [])
+        self.assertEqual(self.refill(**caps), [])
+        self.assertEqual(self.refill(**caps), [])
         skips = [l for l in self.logs if l.startswith("AUTOPILOT skip")]
         self.assertEqual(len(skips), 1, self.logs)  # the reason did not change: logged once
         self.assertIn("cap reached (hour", skips[0])
@@ -428,7 +460,7 @@ class PlannerTest(unittest.TestCase):
         # "tasks generated from log errors" were not copied); Chuen's own notes are still read.
         ship = shipped()
         self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
-                         {"hot_active", "projects", "inbox", "waiting"})
+                         {"hot_active", "projects", "inbox", "plans", "waiting"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
         self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
