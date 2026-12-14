@@ -26,6 +26,11 @@
   session MODULE          one study block (tutor/session.py): a faded worked example, an
   [--week N]              interleaved set, a teach-back; every answer marked at once, part by
                           part, from the notes; slips appended to the error log in the Don area.
+  classroom MODULE        a classroom lesson (tutor/classroom.py): the teacher explains a week's
+  [--week N]              material step by step, the working shown and the file named; classmates
+  [--topic WORDS]         ask the basic question and the exam twist (answer them yourself first if
+                          you like); one check per step marked at once, slips to the error log;
+                          a recap and 3 things to revise into the module's lessons note.
   mock MODULE             a timed 30-45 minute paper from the module's real exam material and taught
   [--minutes N]           weeks only (tutor/mock.py); marked part by part, mistakes into the error log,
   [--status]              the score into progress. --status: next mock day, last score, verdict; no model.
@@ -130,7 +135,7 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
     ap = argparse.ArgumentParser(prog="python -m tutor", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive", "session", "mock", "drill") + CHAT_COMMANDS:
+    for name in ("ingest", "topics", "cards", "anki-sync", "progress", "consult", "learned", "dive", "session", "classroom", "mock", "drill") + CHAT_COMMANDS:
         s = sub.add_parser(name)
         s.add_argument("--vault", default=None)
         s.add_argument("--state", default=None)
@@ -144,6 +149,10 @@ def main(argv=None, anki_client=None, calls=None, learner_core=None, checks=None
         elif name == "session":
             s.add_argument("module")
             s.add_argument("--week", type=int, default=None)
+        elif name == "classroom":
+            s.add_argument("module")
+            s.add_argument("--week", type=int, default=None)
+            s.add_argument("--topic", nargs="+", default=None)
         elif name == "learned":
             s.add_argument("--days", type=int, default=None)
         elif name == "mock":
@@ -252,6 +261,13 @@ def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
         if module is None:
             return 1
         return session.run_cli(paths, module, a.week, calls=calls)
+    if a.cmd == "classroom":
+        # A classroom lesson: steps, classmates' questions, a check marked after each step.
+        from . import classroom
+        module = _module(paths, a.module)
+        if module is None:
+            return 1
+        return classroom.run_cli(paths, module, a.week, " ".join(a.topic or []), calls=calls)
     if a.cmd == "mock":
         from . import mock
         return mock.run_cli(paths, a.module, a.minutes, a.status, calls=calls)

@@ -372,6 +372,7 @@
   "autopilot_max_per_day": 8,
   "autopilot_cap_counts_drafts": false,
   "autopilot_max_drafts_per_day": 8,
+  "autopilot_model_down_minutes": 30,
   "_autopilot_caps": "12 Dec 2026: autopilot_max_per_hour/_per_day count auto tasks only (drafts cost nothing until Chuen approves them); drafts have their own autopilot_max_drafts_per_day.",
   "autopilot_max_per_refill": 3,
   "autopilot_dedupe_days": 14,

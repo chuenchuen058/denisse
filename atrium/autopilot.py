@@ -463,6 +463,9 @@ def gpu_busy(repo: Path, cfg: dict) -> str | None:
         return None
 
 
+_MODEL_DOWN: dict = {}  # until when the local model counts as unreachable (this process)
+
+
 def classify_one(c: Candidate, cfg: dict, classify, log, repo: Path = ROOT) -> dict:
     if classify is None and cfg["autopilot_classifier"] == "model":
         busy = gpu_busy(repo, cfg)
@@ -474,10 +477,22 @@ def classify_one(c: Candidate, cfg: dict, classify, log, repo: Path = ROOT) -> d
         classify = model_classify
     if classify is None:
         return fallback_classify(c, cfg)
+    # 13 Dec 2026: with Ollama down (a stuck auto-update) every candidate was tried on every tick, 289 failed
+    # calls in 40 minutes. After a connection failure the model is skipped for autopilot_model_down_minutes.
+    if classify is model_classify and _MODEL_DOWN.get("until") and dt.datetime.now() < _MODEL_DOWN["until"]:
+        out = fallback_classify(c, cfg)
+        out["why"] = "fallback rule (model unreachable, retry after " + _MODEL_DOWN["until"].strftime("%H:%M") + ")"
+        return out
     try:
         out = dict(classify(c, cfg))
     except Exception as e:  # noqa: BLE001 -- a model that can't answer is the fallback rule, logged
-        log(f"AUTOPILOT model could not classify {c.key} ({type(e).__name__}: {str(e)[:120]}); fallback rule")
+        unreachable = isinstance(e, (OSError, ConnectionError)) or "refused" in str(e)
+        if classify is model_classify and unreachable:
+            _MODEL_DOWN["until"] = dt.datetime.now() + dt.timedelta(minutes=float(cfg["autopilot_model_down_minutes"]))
+            log(f"AUTOPILOT model unreachable ({type(e).__name__}: {str(e)[:120]}); not asked again until "
+                f"{_MODEL_DOWN['until']:%H:%M}; fallback rule meanwhile")
+        else:
+            log(f"AUTOPILOT model could not classify {c.key} ({type(e).__name__}: {str(e)[:120]}); fallback rule")
         return fallback_classify(c, cfg)
     out.setdefault("files", [])
     out.setdefault("title", "")
