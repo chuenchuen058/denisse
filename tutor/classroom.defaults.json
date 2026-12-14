@@ -1,0 +1,69 @@
+{
+  "_help": "python -m tutor classroom MODULE [--week N] [--topic WORDS] (tutor/classroom.py). Chuen, 14 Dec 2026, from OpenMAIC's teaching ideas (no code taken): one KEATS lecture turned into a short lesson he works through. The teacher explains steps (step_count) with the working shown, each resting on a quote from the week's material (session.material) and naming its file; after each step classmates_per_step classmates (personas, in order, wrapping round) ask a question drawn from the same material, which he may answer himself before the teacher does (his answer is marked when mark_classmate_answers); then one check question to him, marked part by part straight away (session.mark_parts) with every partial or wrong part appended to the error log, before the next step starts. At the end a recap (what he got wrong, revise_count things to revise) goes into the module's lessons note (teach.record). Grounding: a step, classmate question or check part whose quote is not really in the material (cards.backed_by) is dropped or said to be uncovered, never marked. Coursework: material whose file name matches coursework.name_patterns, or a note whose frontmatter has a coursework.frontmatter key set to one of its values, is never read; a request whose topic matches coursework.name_patterns, or a week whose only material is coursework, is refused before any model call. Model: engine is a tutor.json cards.engines name (local = Ollama through tutor/model.py); job is the tutor.json model.route_jobs key, so model_routing.json picks the model; think null keeps tutor.json model.think. classroom.defaults.json ships the same values: this file is the one to edit.",
+  "engine": "local",
+  "job": "classroom",
+  "think": null,
+  "step_count": 3,
+  "classmates_per_step": 2,
+  "mark_classmate_answers": true,
+  "revise_count": 3,
+  "personas": [
+    {"key": "confused", "name": "Sam", "role": "the confused one", "asks": "the basic question a student who half-followed the step would ask: what a symbol means, why a line follows from the one before, what the step is for"},
+    {"key": "sharp", "name": "Priya", "role": "the sharp one", "asks": "the edge case or the exam-style twist: what changes if a sign, a limit or a condition is different, or how an exam would ask this step"}
+  ],
+  "coursework": {
+    "name_patterns": ["(?i)coursework", "(?i)\\bassess(ed|ment)\\b", "(?i)\\bsummative\\b"],
+    "frontmatter": {"tags": ["coursework", "assessed"], "assessed": ["true", "yes"], "type": ["coursework"]}
+  },
+  "chars": {"title": 160, "explain": 900, "working": 900, "question": 400, "answer": 500, "part": 400, "recap_item": 240},
+  "say": {
+    "intro": "\n=== {tutor}'s classroom: {module}, week {week}{topic} ===\nFrom: {files}\nClassmates: {classmates}. Answer a classmate yourself, or press Enter to let me answer. Reply '{quit}' to stop.",
+    "topic": " ({topic})",
+    "classmate_list": "{name} ({role})",
+    "classmate_sep": ", ",
+    "step": "\n--- Step {n}/{of}: {title} ---\n{explain}",
+    "working": "Working: {working}",
+    "source": "[{source}]",
+    "classmate": "\n{name} ({role}): {question}",
+    "ask_classmate": "Your answer to {name} (Enter: let {tutor} answer)> ",
+    "teacher": "{tutor}: {answer}  [{source}]",
+    "check": "\nCheck {n}: {question}",
+    "ask_check": "Your answer> ",
+    "no_classmates": "(no classmate question from the notes for this step)",
+    "few_steps": "The notes gave {got} step(s) I can show from your material, not {want}; teaching those.",
+    "no_week": "No week with material found for {module}; give one with --week N.",
+    "no_material": "{tutor} has no lecture material for {module} week {week} to teach a classroom lesson from. Run `python -m tutor ingest` or put the week's files in its Week folder.",
+    "coursework_topic": "That is assessed coursework ({topic}): {tutor} won't work through it with you. Ask for the lecture topic it uses instead.",
+    "coursework_only": "Week {week} of {module} holds only assessed coursework ({files}): {tutor} won't teach from it. Pick a lecture week.",
+    "coursework_left_out": "Left out as assessed coursework: {files}.",
+    "no_lesson": "Could not build a lesson from the notes ({why}); nothing invented.",
+    "ended": "\nClass ended early.",
+    "recap": "\nRecap: {right} right, {partial} partial, {wrong} wrong of {marked} marked part(s); {logged} row(s) added to the error log.",
+    "recap_wrong": "You got wrong:",
+    "recap_wrong_none": "Nothing marked wrong.",
+    "recap_revise": "Revise these {n}:",
+    "recap_item": "  - {text}",
+    "recap_step": "step {n} ({title}): {text}",
+    "recorded": "Recap written to {path}.",
+    "gen_failed": "the model gave no usable lesson: {why}"
+  },
+  "note": {
+    "summary": "Classroom, week {week}{topic}: {right} right, {partial} partial, {wrong} wrong of {marked} marked.",
+    "step": "{title}: {explain}",
+    "wrong_heading": "**Got wrong:**",
+    "wrong_none": "**Got wrong:** nothing.",
+    "revise_heading": "**Revise:**",
+    "item": "- {text}"
+  },
+  "prompt": {
+    "system": "You are {tutor}, teaching a short lesson to a university engineering student from his OWN lecture material only. Never add a fact, formula or number the MATERIAL does not state. Equations in LaTeX between $ signs. Answer with one JSON object and nothing else.",
+    "lesson_user": "Module: {module} ({code}), week {week}.{focus}\n\nTeach this week's material as a lesson of exactly {steps} steps, in order, each building on the last. For each step give: title (a few words); explain (two to four plain sentences: the idea, then the equation); working (the worked working of one example from the material, every line shown, or empty if the step has none); quote (one sentence or equation copied word for word from the MATERIAL that the step rests on); check: ONE question to the student on that step, with its model answer as {min_parts} to {max_parts} parts, each part with its own quote copied word for word from the MATERIAL.\n\nReply with JSON of exactly this shape:\n{schema}\n\nMATERIAL:\n{text}",
+    "focus": " Focus on: {topic}.",
+    "lesson_schema": "{\"title\": \"...\", \"steps\": [{\"title\": \"...\", \"explain\": \"...\", \"working\": \"...\", \"quote\": \"...\", \"check\": {\"question\": \"...\", \"parts\": [{\"part\": \"...\", \"quote\": \"...\"}]}}]}",
+    "classmates_user": "Module: {module} ({code}), week {week}. The teacher has just taught this step:\n\n{title}: {explain}\n{working}\n\nWrite the questions these classmates ask about this step, one each, in this order:\n{who}\n\nEach question must be answerable from the MATERIAL alone. For each give: who (the key above), question (one line, in the classmate's voice), answer (the teacher's brief answer, two sentences at most), quote (one sentence or equation copied word for word from the MATERIAL that the answer rests on).\n\nReply with JSON of exactly this shape:\n{schema}\n\nMATERIAL:\n{text}",
+    "classmate_line": "- {key}: {role}, who asks {asks}",
+    "classmates_schema": "{\"questions\": [{\"who\": \"...\", \"question\": \"...\", \"answer\": \"...\", \"quote\": \"...\"}]}"
+  },
+  "check_parts": {"min": 1, "max": 3},
+  "log_commit": "classroom"
+}
