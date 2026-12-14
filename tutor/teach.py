@@ -246,6 +246,8 @@ def render_note(paths: Paths, module: Module, data: dict, today: dt.date) -> str
         if lesson.get("question"):
             lines += ["", _T["lesson_question"].format(question=lesson["question"]),
                       _T["lesson_answer"].format(answer=lesson["answer"])]
+        if lesson.get("recap"):  # lines another mode wrote already (tutor/classroom.py's recap)
+            lines += [""] + [str(line) for line in lesson["recap"]]
         if lesson.get("links"):
             lines += ["", _T["lesson_sources"].format(links=_N["list_sep"].join(lesson["links"]))]
         lines.append("")

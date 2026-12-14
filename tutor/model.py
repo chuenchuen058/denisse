@@ -124,6 +124,20 @@ def job(name: str):
         _JOB.reset(token)
 
 
+# A mode's own think setting (tutor/classroom.py's "think"); None: tutor.json model.think.
+_THINK = contextvars.ContextVar("tutor_think", default=None)
+
+
+@contextlib.contextmanager
+def think(value):
+    """Calls made inside use Ollama's think = `value` (None leaves model.think)."""
+    token = _THINK.set(value)
+    try:
+        yield
+    finally:
+        _THINK.reset(token)
+
+
 def routing_job() -> str | None:
     """The model_routing.json / local_llm.json job of the operation in progress."""
     return _M["route_jobs"].get(_JOB.get())
@@ -140,7 +154,8 @@ def ollama_call(system: str, user: str, options: dict | None = None, *, schema: 
     tweaks, tutor.json model.retry_options). `schema` is the same JSON
     example used in this operation's prompt, converted to types for format."""
     import local_llm
-    extra = {} if _M.get("think") is None else {"think": _M["think"]}
+    chosen = _THINK.get() if _THINK.get() is not None else _M.get("think")
+    extra = {} if chosen is None else {"think": chosen}
     shape = schema_from_example(json.loads(schema)) if schema is not None else None
     # local_llm: the GPU lease, the model's one num_ctx, a reply cap, a timeout, and per
     # job a reply cache and transport retries.

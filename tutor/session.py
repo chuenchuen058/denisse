@@ -117,9 +117,11 @@ def _clip(text, limit: int) -> str:
 
 # -- writing problems ------------------------------------------------------------------------
 
-def _ask(calls, system: str, user: str, schema: str) -> dict:
-    with model.job(S["job"]):
-        return cards._ask(cards.engine_call(S["engine"], calls), system, user, schema)
+def _ask(calls, system: str, user: str, schema: str, engine: str | None = None, job: str | None = None) -> dict:
+    """One JSON call; `engine`/`job` (another mode reusing the marker, e.g. tutor/classroom.py) default to
+    session.json's."""
+    with model.job(job or S["job"]):
+        return cards._ask(cards.engine_call(engine or S["engine"], calls), system, user, schema)
 
 
 def _parts(raw, key: str, files: list, limit: int, text=None) -> list:
@@ -223,7 +225,8 @@ def _mistake(value) -> str:
     return next((t for t in types if t.casefold() == want), types[-1])
 
 
-def mark_parts(module: Module, problem: str, parts: list, answer: str, calls=None) -> list:
+def mark_parts(module: Module, problem: str, parts: list, answer: str, calls=None,
+               engine: str | None = None, job: str | None = None) -> list:
     """One result per part, in order: {part, state, mistake, comment, fix, source}, state being a
     verdict (right/partial/wrong), uncovered (the notes don't hold it: not marked) or unmarked
     (the marker gave none). Only grounded parts reach the model."""
@@ -238,7 +241,7 @@ def mark_parts(module: Module, problem: str, parts: list, answer: str, calls=Non
         data = _ask(calls, _P["mark_system"].format(**c),
                     _P["mark_user"].format(problem=problem, reference=reference,
                                            answer=_clip(answer, S["chars"]["answer"]) or "-", schema=_P["mark_schema"]),
-                    _P["mark_schema"])
+                    _P["mark_schema"], engine, job)
     except Exception as exc:  # noqa: BLE001 -- his answer stands; it just is not marked
         for i in live:
             results[i].update(state=UNMARKED, comment=_clip(exc, S["chars"]["comment"]) or type(exc).__name__)
@@ -295,8 +298,9 @@ def _candidates(paths: Paths, module: Module, week: int) -> list:
 # -- the session ---------------------------------------------------------------------------------------
 
 class _Run:
-    def __init__(self, paths, module, week, calls, ask, say, rng, today):
+    def __init__(self, paths, module, week, calls, ask, say, rng, today, engine=None, job=None):
         self.paths, self.module, self.week = paths, module, week
+        self.engine, self.job = engine, job  # None: session.json's (tutor/classroom.py passes its own)
         self.calls, self._ask, self.say, self.rng, self.today = calls, ask, say, rng, today
         self.tally = {"marked": 0, _V["right"]: 0, _V["partial"]: 0, _V["wrong"]: 0, UNCOVERED: 0, "logged": 0}
 
@@ -312,7 +316,7 @@ class _Run:
     def mark(self, problem: str, parts: list, answer: str, week: int, module: Module | None = None) -> list:
         """Mark now, say each part now, log the slips now."""
         module = module or self.module
-        results = mark_parts(module, problem, parts, answer, self.calls)
+        results = mark_parts(module, problem, parts, answer, self.calls, self.engine, self.job)
         rows = []
         for r in results:
             if r["state"] == UNCOVERED:

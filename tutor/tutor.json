@@ -124,7 +124,8 @@
     "config_entry": "chat",
     "_route_jobs": "Which model_routing.json job each local call belongs to, by operation. A job left null there keeps config_entry's model.",
     "route_jobs": {"extract": "don_extract", "cards": "don_cards", "check": "don_card_check",
-                   "teach": "don_teach", "consult": "don_consult", "dive": "don_consult", "session": "don_teach"},
+                   "teach": "don_teach", "consult": "don_consult", "dive": "don_consult", "session": "don_teach",
+                   "classroom": "don_classroom"},
     "temperature": 0.2,
     "keep_alive": "10m",
     "chars_per_token": 2.5,
@@ -707,7 +708,8 @@
       "dive": "{tutor}: the daily dive",
       "session": "{tutor}: study session and error log for {module}",
       "mock": "{tutor}: mock exam for {module}",
-      "drill": "{tutor}: code drill for {module}"
+      "drill": "{tutor}: code drill for {module}",
+      "classroom": "{tutor}: classroom lesson and error log for {module}"
     }
   },
 
@@ -1094,7 +1096,7 @@
     "sync_after_cards": {
       "enabled": true,
       "file": "unsynced.json",
-      "not_before": ["consult", "topics", "anki-sync", "dive", "session"],
+      "not_before": ["consult", "topics", "anki-sync", "dive", "session", "classroom"],
       "say_pending": "  anki         {n} module(s) left unsynced last time: syncing them first",
       "say_still": "  anki         {n} module(s) still unsynced (AnkiConnect not answering); tried again next run"
     },
@@ -1126,6 +1128,7 @@
         "session": "session {module} week {week}: {parts} part(s) marked, {missed} wrong or partial (error log)",
         "mock": "mock {module}: {marks}/{total} ({pct}%) in {used} min; {logged} mistake(s) logged",
         "drill": "drill {module}: {outcome}",
+        "classroom": "classroom {module} week {week}: {steps} step(s), {parts} part(s) marked, {missed} wrong or partial (error log)",
         "busy": "{command}: not started, another local-model job was running"
       },
       "synced": "synced",
