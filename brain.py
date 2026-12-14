@@ -1185,6 +1185,9 @@ def _run_tool(name: str, args: dict, confirm, used: set | None = None) -> str:
         if name in used:
             return err["already_ran"].format(name=name)
         used.add(name)
+    refused = tools.precheck(name)
+    if refused:
+        return refused
     if confirm is not None and not confirm(name, args):
         return tool_policy.tool(name).get("declined_result") or err["declined"].format(name=name)
     call_args = _rescue_arg_names(func, args)
