@@ -4,6 +4,13 @@
   "log_file": "memory/delegate.log",
   "timeout_s": 600,
 
+  "_daily_cap": "Chuen, 26 Nov 2026: every hand-off is confirmed AND capped. max_per_window hand-offs in any rolling window_hours; at the cap the model is told (say.at_cap) and nothing is asked or sent. uses_file records when each hand-off started; a use older than the window no longer counts. A dry run is not counted.",
+  "daily_cap": {
+    "max_per_window": 5,
+    "window_hours": 24,
+    "uses_file": "memory/delegate_uses.json"
+  },
+
   "_engines": "Tried in this order. args: '{name}' as a whole argument is replaced by that value (prompt, system, allowed, disallowed, home, outfile); anything else is passed as written. add_dir_flag is repeated before each existing read folder. stdin: the system text and prompt go on stdin instead of argv. reads_outfile: the answer is read from {outfile}, not stdout.",
   "engines": {
     "claude": {
@@ -91,6 +98,7 @@
   "handoff_fail": "hand-off FAILED \"{task}\": {text}",
 
   "say": {
+    "at_cap": "I've already handed {used} jobs to Claude in the last {hours} hours, which is the limit, so I'm not sending another. Nothing was sent. A slot frees up at {free_at:%H:%M on %d %b}.",
     "not_installed": "That's a job for Claude or Codex, and neither is installed on this laptop, so I can't hand it off.",
     "dry_run": "Handing that to Claude -- it can read your files and search the web. I'll tell you when it's done and save it in {drafts}.",
     "started": "Handing that to Claude -- it can read your files and search the web. Usually a minute or two; I'll tell you when it's done, and it'll be saved in your vault under {drafts}.",

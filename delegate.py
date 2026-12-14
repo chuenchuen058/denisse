@@ -117,6 +117,48 @@ def _is_non_answer(text: str) -> bool:
 
 
 LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), *CONFIG["log_file"].split("/"))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+USES_FILE = os.path.join(_HERE, *CONFIG["daily_cap"]["uses_file"].split("/"))
+
+
+def _recent_uses(now: dt.datetime) -> list:
+    """Start times of hand-offs still inside the cap's window, oldest first."""
+    window = dt.timedelta(hours=CONFIG["daily_cap"]["window_hours"])
+    try:
+        with open(USES_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return []
+    uses = []
+    for item in raw if isinstance(raw, list) else []:
+        try:
+            when = dt.datetime.fromisoformat(item)
+        except (TypeError, ValueError):
+            continue
+        if now - window < when <= now:
+            uses.append(when)
+    return sorted(uses)
+
+
+def cap_refusal(now: dt.datetime | None = None) -> str:
+    """What to say when the cap is reached ("" while under it)."""
+    now = now or dt.datetime.now()
+    cap = CONFIG["daily_cap"]
+    uses = _recent_uses(now)
+    if len(uses) < cap["max_per_window"]:
+        return ""
+    free_at = uses[-cap["max_per_window"]] + dt.timedelta(hours=cap["window_hours"])
+    return CONFIG["say"]["at_cap"].format(used=len(uses), hours=cap["window_hours"], free_at=free_at)
+
+
+def _record_use(now: dt.datetime) -> None:
+    uses = _recent_uses(now) + [now]
+    try:
+        os.makedirs(os.path.dirname(USES_FILE), exist_ok=True)
+        with open(USES_FILE, "w", encoding="utf-8") as f:
+            json.dump([u.isoformat() for u in uses], f)
+    except OSError:
+        pass
 
 
 def _log(line: str) -> None:
@@ -255,6 +297,10 @@ def start(task: str, context: list | None = None) -> str:
         return say["not_installed"]
     if DRY_RUN:
         return say["dry_run"].format(drafts=drafts)
+    refused = cap_refusal()
+    if refused:
+        return refused
+    _record_use(dt.datetime.now())
 
     def work():
         ok, text, engine, failures = run(task, context)
