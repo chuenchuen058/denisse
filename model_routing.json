@@ -6,6 +6,7 @@
     "don_cards": {"model": null, "today": "config.json models.chat", "what": "Don writes the local kinds of flashcard from a note (tutor/cards.py generate)"},
     "don_card_check": {"model": null, "today": "config.json models.chat", "what": "Don checks written cards against their note (tutor/cards.py check)"},
     "don_teach": {"model": null, "today": "config.json models.chat", "what": "Don's local lesson on one topic (tutor/teach.py)"},
+    "don_classroom": {"model": null, "today": "config.json models.chat", "what": "Don's classroom lesson: steps, classmates' questions and per-step marking (tutor/classroom.py)"},
     "don_consult": {"model": null, "today": "config.json models.chat", "what": "Don's opinion from Chuen's notes (tutor/consult.py)"},
     "denisse_brain": {"model": null, "today": "config.json models.chat", "what": "Denisse's replies and tool choice (brain.py; scored by eval/run_eval.py)"},
     "orchestra_local_team": {"model": null, "today": "orchestra/models.json local_team_model", "what": "Orchestra's scout, planner and librarian (orchestra/local_team/core.py)"},
