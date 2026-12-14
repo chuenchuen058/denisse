@@ -906,12 +906,18 @@ class LiveServer(ThreadingHTTPServer):
         self.conns: dict = {}  # request socket -> "idle" | "working" | "cut"
         self.handlers: list[threading.Thread] = []
         self.tracking = threading.Lock()  # conns and handlers (accepting never waits on a write)
+        # read here, on the thread that builds the server, never first thing in serve_forever:
+        # socketserver's shutdown() waits for ever for a loop that never started, and on 14 Dec
+        # 2026 a serving thread that met the config half rewritten died before its loop, so the
+        # test's shutdown() hung (master red: atrium/test_hub_bugs.py TIMEOUT). A bad config
+        # now fails make_server() in its caller.
+        self.accept_poll = float(_server()["accept_poll_s"])
         super().__init__(*a, **k)
 
     def serve_forever(self, poll_interval=None):
         """shutdown() returns once the accept loop looks up, so within accept_poll_s (it was
         socketserver's own half second, paid by every stop and by every test that serves)."""
-        super().serve_forever(float(_server()["accept_poll_s"]) if poll_interval is None else poll_interval)
+        super().serve_forever(self.accept_poll if poll_interval is None else poll_interval)
 
     def process_request(self, request, client_address):
         t = threading.Thread(target=self.process_request_thread, args=(request, client_address),
