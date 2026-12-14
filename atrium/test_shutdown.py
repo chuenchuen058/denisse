@@ -95,6 +95,25 @@ class BoundedCloseTest(ServerBase):
             c.request("GET", "/data")
             c.getresponse().read()
 
+    def test_a_config_mid_rewrite_as_it_starts_serving_does_not_hang_the_stop(self):
+        # 14 Dec 2026 (master red, atrium/test_hub_bugs.py TIMEOUT): the serving thread read the
+        # config first thing, met it half rewritten, died before socketserver's loop began, and
+        # shutdown() then waited for ever for that loop. What it needs is read when it is built.
+        srv = self.live.make_server()
+        cfg = self.tmp / "atrium.json"
+        good = cfg.read_text(encoding="utf-8")
+        cfg.write_text("", encoding="utf-8")  # a rewrite caught half way: truncated, not yet written
+        serving = threading.Thread(target=srv.serve_forever, daemon=True)
+        serving.start()
+        stop = threading.Thread(target=srv.shutdown, daemon=True)
+        stop.start()
+        stop.join(5)
+        cfg.write_text(good, encoding="utf-8")
+        srv.server_close()
+        self.assertFalse(stop.is_alive(), "shutdown() waiting for a serve loop that never started")
+        serving.join(5)
+        self.assertFalse(serving.is_alive())
+
     def test_restart_with_an_idle_keepalive_starts_the_new_hub(self):
         srv, popen, t, done = self.running()
         tab = self.keepalive(srv)  # the page's own connection, idle after its last answer
