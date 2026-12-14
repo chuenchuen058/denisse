@@ -301,6 +301,7 @@ class _Run:
     def __init__(self, paths, module, week, calls, ask, say, rng, today, engine=None, job=None):
         self.paths, self.module, self.week = paths, module, week
         self.engine, self.job = engine, job  # None: session.json's (tutor/classroom.py passes its own)
+        self.log_slips = True  # False: marked and said, nothing appended to the error log (a dry run)
         self.calls, self._ask, self.say, self.rng, self.today = calls, ask, say, rng, today
         self.tally = {"marked": 0, _V["right"]: 0, _V["partial"]: 0, _V["wrong"]: 0, UNCOVERED: 0, "logged": 0}
 
@@ -337,7 +338,7 @@ class _Run:
                 rows.append({"date": self.today.isoformat(), "module": module.title, "week": week,
                              "problem": _clip(problem, S["chars"]["log_problem"]), "mistake": r["mistake"],
                              "fix": r["fix"] or r["part"]})
-        if rows:
+        if rows and self.log_slips:
             errorlog.append(self.paths, rows, self.today)
             self.tally["logged"] += len(rows)
         return results

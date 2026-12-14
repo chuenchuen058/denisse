@@ -138,6 +138,21 @@ def think(value):
         _THINK.reset(token)
 
 
+# A mode's own model (tutor/classroom.py's "model"); None: model_routing.json / config.json's.
+_MODEL = contextvars.ContextVar("tutor_model", default=None)
+
+
+@contextlib.contextmanager
+def own_model(name):
+    """Calls made inside use Ollama model `name` unless model_routing.json pins the job (or the bench
+    override is set); None leaves today's routing."""
+    token = _MODEL.set(name or None)
+    try:
+        yield
+    finally:
+        _MODEL.reset(token)
+
+
 def routing_job() -> str | None:
     """The model_routing.json / local_llm.json job of the operation in progress."""
     return _M["route_jobs"].get(_JOB.get())
@@ -146,6 +161,8 @@ def routing_job() -> str | None:
 def model_name() -> str:
     """The Ollama model for the operation in progress."""
     import model_routing
+    if _MODEL.get():
+        return model_routing.model_for(routing_job(), _MODEL.get())
     return model_routing.model_for(routing_job(), entry=_M["config_entry"])
 
 

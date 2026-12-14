@@ -184,7 +184,7 @@ class MarkingTests(ClassroomFixture):
             self.assertTrue(between, f"step {k + 1}'s check is marked before step {k + 2}")
 
     def test_a_wrong_answer_lands_in_the_error_log(self):
-        self.go(*self.all_answers("nonsense"), model=Model(verdict="wrong"))
+        self.go(*self.all_answers("nonsense"), model=Model(verdict="wrong"), write=True)
         rows = errorlog.read(self.paths)
         self.assertEqual(len(rows), C["step_count"])
         self.assertEqual({r["module"] for r in rows}, {"Signals and Systems"})
@@ -193,21 +193,29 @@ class MarkingTests(ClassroomFixture):
         self.assertTrue(any("You got wrong" in o or o == C["say"]["recap_wrong"] for o in self.out))
 
     def test_right_answers_log_nothing(self):
-        self.go(*self.all_answers())
+        self.go(*self.all_answers(), write=True)
         self.assertEqual(errorlog.read(self.paths), [])
+
+    def test_a_dry_run_marks_but_writes_nothing(self):
+        self.go(*self.all_answers("nonsense"), model=Model(verdict="wrong"), write=False)
+        self.assertTrue([o for o in self.out if o.startswith("  - ")], "still marked and said")
+        self.assertEqual(errorlog.read(self.paths), [])
+        self.assertFalse(os.path.exists(errorlog.path(self.paths)))
+        self.assertFalse(os.path.exists(teach.lessons_path(self.paths, self.module)))
 
     def test_quit_ends_the_class(self):
         self.assertEqual(self.go("", "", S["faded"]["quit_replies"][0]), 0)
         self.assertIn(C["say"]["ended"], self.out)
 
-    def test_marking_runs_under_the_classroom_job(self):
+    def test_marking_runs_under_the_classroom_job_and_model(self):
         seen = []
 
         def call(system, user, **kw):
-            seen.append(model._JOB.get())
+            seen.append((self.model.kind(user), model._JOB.get(), model._MODEL.get(), model._THINK.get()))
             return self.model(system, user, **kw)
         self.go(*self.all_answers(), model=call)
-        self.assertEqual(set(seen), {C["job"]})
+        self.assertIn("mark", {k for k, *_ in seen})
+        self.assertEqual({tuple(x[1:]) for x in seen}, {(C["job"], C["model"] or None, C["think"])})
         self.assertIn(C["job"], conf.CONFIG["model"]["route_jobs"])
 
 
@@ -283,6 +291,23 @@ class ConfigTests(unittest.TestCase):
         for p in C["personas"]:
             self.assertTrue(all(p.get(k) for k in ("key", "name", "role", "asks")), p)
         self.assertEqual(len({p["key"] for p in C["personas"]}), len(C["personas"]))
+
+    def test_classroom_model_is_used_unless_routing_pins_one(self):
+        import tempfile
+        import model_routing
+        env = model_routing.override_env()
+        with mock.patch.dict(os.environ, {env: ""} if env else {}):
+            with model.job(C["job"]), model.own_model("own:1b"):
+                self.assertEqual(model.model_name(), "own:1b")
+            with tempfile.TemporaryDirectory() as tmp:
+                pinned = os.path.join(tmp, "routing.json")
+                with open(pinned, "w", encoding="utf-8") as f:
+                    json.dump({"jobs": {conf.CONFIG["model"]["route_jobs"][C["job"]]: {"model": "pinned:1b"}}}, f)
+                with mock.patch.dict(os.environ, {"MODEL_ROUTING": pinned}), model.job(C["job"]), \
+                        model.own_model("own:1b"):
+                    self.assertEqual(model.model_name(), "pinned:1b")
+        with model.job(C["job"]), model.own_model(None):
+            self.assertIsNone(model._MODEL.get())
 
     def test_think_setting_reaches_the_call(self):
         with model.think(True):

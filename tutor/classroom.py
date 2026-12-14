@@ -148,7 +148,7 @@ def pick_week(paths: Paths, module: Module, week: int | None, topic: str) -> int
 # -- the model ----------------------------------------------------------------------------------
 
 def _ask(calls, system: str, user: str, schema: str) -> dict:
-    with model.think(C["think"]):
+    with model.think(C["think"]), model.own_model(C["model"]):
         return session._ask(calls, system, user, schema, C["engine"], C["job"])
 
 
@@ -241,9 +241,14 @@ class _Class(session._Run):
     """session._Run's ask (quit vocabulary) and mark (say each part now, log the slips now),
     under the classroom's engine and job; it keeps what he got wrong for the recap."""
 
-    def __init__(self, paths, module, week, calls, ask, say, today):
+    def __init__(self, paths, module, week, calls, ask, say, today, write=True):
         super().__init__(paths, module, week, calls, ask, say, None, today, engine=C["engine"], job=C["job"])
+        self.log_slips = write
         self.missed = []   # (step n, step title, part result)
+
+    def mark(self, *args, **kwargs) -> list:
+        with model.think(C["think"]), model.own_model(C["model"]):
+            return super().mark(*args, **kwargs)
 
     def mark_step(self, n: int, title: str, problem: str, parts: list, answer: str) -> list:
         results = self.mark(problem, parts, answer, self.week)
@@ -317,7 +322,7 @@ def record(paths: Paths, module: Module, week: int, topic: str, steps: list, kla
 def run(paths: Paths, module: Module, week: int | None = None, topic: str = "", calls=None, ask=input,
         say=print, today: dt.date | None = None, write=True) -> int:
     """The class. 0 when it ran (or he stopped it), 1 when it was refused or had nothing to teach from.
-    `write` False keeps the vault untouched (the recap is still said)."""
+    `write` False keeps the vault untouched: no error-log rows, no lessons note, no commit (the recap is still said)."""
     today = today or dt.date.today()
     topic = (topic or "").strip()
     why = coursework_request(module, topic)
@@ -352,7 +357,7 @@ def run(paths: Paths, module: Module, week: int | None = None, topic: str = "", 
         say(_SAY["coursework_left_out"].format(files=", ".join(mat["left_out"])))
     if len(steps) < int(C["step_count"]):
         say(_SAY["few_steps"].format(got=len(steps), want=C["step_count"]))
-    klass = _Class(paths, module, week, calls, ask, say, today)
+    klass = _Class(paths, module, week, calls, ask, say, today, write)
     try:
         for n, step in enumerate(steps, 1):
             klass.step(n, len(steps), step)
