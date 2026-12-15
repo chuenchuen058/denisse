@@ -1455,19 +1455,28 @@ def unlink_link(p: Path) -> None:
             os.rmdir(p)
 
 
+def linked_names() -> list[str]:
+    """The git-ignored folders linked into a worktree: the venv, plus the repo's config link_dirs."""
+    t = target()
+    names = [t.venv_dir or str(C["repo_default_venv_dir"]), *getattr(t, "link_dirs", ())]
+    return [n for i, n in enumerate(names) if n and n not in names[:i]]
+
+
 def link_venv(wt: Path) -> None:
     """The venv is git-ignored, so a worktree has none; link the main one in so the
-    session and the gate can run .venv\\Scripts\\python.exe. Another repo's: its config venv_dir."""
+    session and the gate can run .venv\\Scripts\\python.exe. Another repo's: its config venv_dir.
+    Its config link_dirs (data a run needs, e.g. scans) are linked the same way (16 Dec 2026:
+    MMIA real-scan runs parked because worktrees had no samples/ or .ts-env/)."""
     t = target()
-    name = t.venv_dir or str(C["repo_default_venv_dir"])
-    src, dst = t.path / name, wt / name
-    if not src.exists() or dst.exists():
-        return
-    if os.name == "nt":
-        subprocess.run(["cmd", "/c", "mklink", "/J", str(dst), str(src)], capture_output=True,
-                       timeout=C["git_timeout_s"])
-    else:
-        os.symlink(src, dst, target_is_directory=True)
+    for name in linked_names():
+        src, dst = t.path / name, wt / name
+        if not src.exists() or dst.exists():
+            continue
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(dst), str(src)], capture_output=True,
+                           timeout=C["git_timeout_s"])
+        else:
+            os.symlink(src, dst, target_is_directory=True)
 
 
 def keep_unmerged(branch: str, slug: str, why: str) -> str | None:
@@ -1492,7 +1501,7 @@ def keep_unmerged(branch: str, slug: str, why: str) -> str | None:
 
 
 def remove_worktree(wt: Path, branch: str, delete_branch: bool) -> None:
-    for name in {str(C["repo_default_venv_dir"]), target().venv_dir} - {""}:
+    for name in {str(C["repo_default_venv_dir"]), target().venv_dir, *linked_names()} - {""}:
         unlink_link(wt / name)  # first, so nothing can recurse into the real venv
     git("worktree", "remove", "--force", str(wt), check=False)
     if delete_branch:

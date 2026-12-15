@@ -156,6 +156,7 @@
       "land_on": "chuen/accurate-physics",
       "python": ".venv-build\\Scripts\\python.exe",
       "venv_dir": ".venv-build",
+      "link_dirs": ["samples", ".ts-env"],
       "gate": ["{python} -m unittest physics/test_physics.py physics/test_contact_conform.py physics/test_planning.py"],
       "push": false,
       "never_commit": ["samples/", "out-study/", "dist/demo/", "*.nii.gz", "*.vtu", "*.stl", ".review/"],
