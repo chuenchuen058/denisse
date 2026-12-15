@@ -38,6 +38,8 @@ FALLBACK = {"beta": "alpha"}
 TIMEOUTS = {"light": 20, "heavy": 60}
 INVARIANTS = ("no_concurrent_runs", "none_lost", "state_sums", "collected_once", "no_dead_locks", "master_merges_gated",
               "origin_gated", "no_orphans", "worktrees", "ticks_clean")
+EVIDENCE_LOG_LINES = 60     # runner.log lines kept per task (or in all, when no task is named) in a failed report
+EVIDENCE_LINE_CHARS = 400   # each cut to this many characters
 GIT_ID = {"GIT_AUTHOR_NAME": "soak", "GIT_AUTHOR_EMAIL": "soak@example.invalid",
           "GIT_COMMITTER_NAME": "soak", "GIT_COMMITTER_EMAIL": "soak@example.invalid"}
 
@@ -602,7 +604,54 @@ class Soak:
             if len(f["details"]) > 12:
                 lines.append(f"      ... {len(f['details']) - 12} more")
         lines += ["", f"VERDICT: {'PASS' if ok else 'FAIL'} ({sum(not f['ok'] for f in self.findings)} invariant(s) broken)"]
+        if not ok:
+            lines += self.evidence()
         return "\n".join(lines) + "\n"
+
+    def evidence(self) -> list[str]:
+        """What a broken invariant needs to be understood after the temp repo is gone: for each
+        task a failing detail names, where its file is, its state entry and its runner.log lines;
+        for each lock file named, what it holds. 10 Nov 2026: the short soak failed inside the
+        runner's gate ("worktree soak-2-03 for a queued task that won't run again") and never
+        outside it, and the gate log had only that one line to go on."""
+        details = [d for f in self.findings if not f["ok"] for d in f["details"]]
+        slugs = sorted({p["slug"] for p in self.plans if any(p["slug"] in d for d in details)})
+        locks = sorted({m for d in details for m in re.findall(r"[\w.-]+\.lock", d)})
+        try:
+            log = (self.review / "runner.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as e:
+            log = [f"(runner.log unreadable: {e})"]
+        try:
+            st = self.state()
+        except (OSError, ValueError) as e:
+            st = {"tasks": {}, "_unreadable": repr(e)}
+        out = ["", "## Evidence"]
+        if "_unreadable" in st:
+            out.append(f"state.json unreadable: {st['_unreadable']}")
+        for slug in slugs:
+            where = [d.name if d.parent == self.review else f"archive/{d.name}"
+                     for d in (self.review / "queue", self.review / "parked",
+                               *sorted((self.review / "archive").glob("*")))
+                     if (d / f"{slug}.md").exists()]
+            ts = st.get("tasks", {}).get(slug, {})
+            hist = [{k: h.get(k) for k in ("result", "run", "recovered", "runner_gate", "crash", "note") if h.get(k)}
+                    for h in ts.get("history", [])]
+            shown = {k: ts.get(k) for k in ("attempts", "last_result", "last_end", "merge", "push")}
+            shown["integration"] = (ts.get("integration") or {}).get("checks")
+            out += [f"### {slug}",
+                    f"task file in: {', '.join(where) or 'nowhere'}; worktree: "
+                    f"{'present' if (self.worktrees / slug).exists() else 'gone'}",
+                    f"state: {json.dumps(shown)}", f"history: {json.dumps(hist)}"]
+            out += [f"    {l[:EVIDENCE_LINE_CHARS]}" for l in [l for l in log if slug in l][-EVIDENCE_LOG_LINES:]]
+        for name in locks:
+            try:
+                held = (self.review / name).read_text(encoding="utf-8", errors="replace")[:EVIDENCE_LINE_CHARS]
+                out.append(f"### {name}: {held!r}")
+            except OSError as e:
+                out.append(f"### {name}: unreadable ({e})")
+        if not slugs:  # nothing named a task: the end of the log is the best there is
+            out += ["### runner.log, last lines"] + [f"    {l[:EVIDENCE_LINE_CHARS]}" for l in log[-EVIDENCE_LOG_LINES:]]
+        return out
 
     def cleanup(self) -> None:
         for t in self.ticks:

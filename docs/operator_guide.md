@@ -221,8 +221,11 @@ allowance with its reset far off is **conserved** (only urgent tasks, down to th
 tasks fall back as for LIMITED, logged `fallback: codex held: 10% weekly left, reset in 41h`);
 in the last `allowance_spend_down_hours` before a reset it is **spent down** (preferred by the
 autopilot and by `Lane: auto` tasks). Bug fixes on Claude are never held. With no `Model:`
-header a claude task gets `claude_model_by_kind` / `_by_weight` (START line: `model=sonnet (light task ...)`).
-Everything is in `orchestra/config.json` (`allowance`, `allowance_*`, `claude_model_by_*`);
+header a claude task gets the first of `claude_model_by_kind` / `_by_work` / `_by_weight` that has a model
+for it (START line: `model=sonnet (light task ...)`; `orchestra/README.md`, "Which Claude model"); a retry
+after a TIMEOUT / NO_REPORT (or a too-hard PARTIAL) runs one tier up (`ESCALATE`), and a limit on one
+tier (Opus's weekly) holds that tier, not the lane.
+Everything is in `orchestra/config.json` (`allowance`, `allowance_*`, `claude_model_*`);
 history in `.review/allowance.json`; `status.py`, STATE NOW and the hub's usage table show it.
 
 `atrium.import_chats` is a dry run until you add `--apply`. `install_task.ps1`
