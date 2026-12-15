@@ -27,7 +27,7 @@ from atrium.test_live import w
 from atrium.test_compact import BrowserBase, Fixture, browser, tearDownModule as _close  # noqa: F401 -- browser shared
 
 HERE = Path(__file__).resolve().parent
-DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]
+DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]
 LAY = BOARD["layout"]
 SIZES = [(1280, 665), (1920, 1080), (844, 390)]
 RULES = {"empty", "zero", "paused_zero"}
@@ -44,7 +44,8 @@ def rings(page: str) -> str:
 
 class ConfigTest(unittest.TestCase):
     def test_the_defaults_file_has_the_same_layout(self):
-        self.assertEqual({k: v for k, v in LAY.items() if not k.startswith("_")}, DEFAULTS["layout"])
+        self.assertEqual({k: v for k, v in LAY.items() if not k.startswith("_")},
+                         {k: v for k, v in DEFAULTS["layout"].items() if not k.startswith("_")})  # "_" = notes
 
     def test_every_width_name_has_columns_and_every_rule_is_known(self):
         names = set(BOARD["compact"]["widths"]) | {LAY["default_width"]}

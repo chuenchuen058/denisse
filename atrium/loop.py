@@ -24,7 +24,7 @@ until the process list shows the loop (or its command exits, or buttons.pending_
 until then the card reads starting_state and a second Start is refused, however slow the new
 loop is to write its first line. A STOP file Start had to clear is put back when the launch
 fails, so a Stop asked for is not lost to a start that never happened. Every word, path, pattern, limit and argv: atrium/config.json "live" ->
-"board" -> "loop" (defaults: atrium/config_defaults.json "live" -> "loop").
+"board" -> "loop" (defaults: atrium/config_defaults.json "live" -> "board" -> "loop").
 """
 from __future__ import annotations
 
@@ -46,10 +46,10 @@ ALIVE, DEAD, UNKNOWN = "alive", "dead", "unknown"  # what the process list says 
 
 
 def cfg() -> dict:
-    """ "live" -> "board" -> "loop" over the defaults file's "live" -> "loop" (conf.layered, dict
+    """ "live" -> "board" -> "loop" over the defaults file's "live" -> "board" -> "loop" (conf.layered, dict
     by dict), so a config copy older than the card still serves (it lists no project and has no
     buttons)."""
-    return conf.layered(("live", "loop"), ("live", "board", "loop"))
+    return conf.layered(("live", "board", "loop"), ("live", "board", "loop"))
 
 
 def buttons(c: dict | None = None) -> dict | None:

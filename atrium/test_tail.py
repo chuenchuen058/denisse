@@ -19,8 +19,9 @@ from atrium import board, loop, snapshot
 from atrium.test_board import BOARD, BoardBase, fixture, section
 from atrium.test_hub_robust import keys
 from atrium.test_loop import BUILDING, Base as LoopBase, C as LOOP, SESSION
+from atrium.test_atrium_config import full_config
 
-SHIPPED = json.loads((Path(__file__).with_name("config.json")).read_text(encoding="utf-8"))["snapshot"]["tail"]
+SHIPPED = full_config()["snapshot"]["tail"]  # config.json over config_defaults.json
 
 
 class Counting:

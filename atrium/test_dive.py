@@ -25,7 +25,7 @@ from tutor import rules as trules
 from tutor.test_dive import COVERED, MARKING, fake_model, make_vault
 
 HERE = pathlib.Path(__file__).resolve().parent
-DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["dive"]
+DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["dive"]
 W, PW = DEFAULTS["words"], DEFAULTS["page_words"]
 TK = tconf.CONFIG["dive"]
 FIRST = TK["tiers"][0]

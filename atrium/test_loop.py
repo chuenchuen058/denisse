@@ -592,7 +592,7 @@ class CardTest(Base):
         self.assertIsNone(loop.page_cfg())  # and it has no buttons
 
     def test_the_defaults_file_carries_the_same_settings_with_no_project_and_the_buttons_off(self):
-        d = json.loads(conf.DEFAULT.with_name("config_defaults.json").read_text(encoding="utf-8"))["live"]["loop"]
+        d = json.loads(conf.DEFAULT.with_name("config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["loop"]
         self.assertEqual(d["projects"], [])
         self.assertIs(d["buttons"]["on"], False)
         self.assertEqual({k: v for k, v in d["buttons"].items() if k != "on"},

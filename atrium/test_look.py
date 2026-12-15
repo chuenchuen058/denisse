@@ -16,7 +16,7 @@ from atrium.test_board import BOARD, SHIPPED, BoardBase, fixture
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / SHIPPED["live"]["page_dir"]
-DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["look"]
+DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["look"]
 LOOK = BOARD["look"]
 AA = 4.5
 

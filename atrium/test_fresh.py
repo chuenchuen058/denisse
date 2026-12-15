@@ -138,7 +138,7 @@ class ConfigTest(Base):
     def test_defaults_file_has_the_same_keys(self):
         d = json.loads(conf.DEFAULT.with_name("config_defaults.json").read_text(encoding="utf-8"))["live"]["fresh"]
         real = {k: v for k, v in FRESH.items() if not k.startswith("_")}
-        self.assertEqual(sorted(d), sorted(real))
+        self.assertEqual(sorted(k for k in d if not k.startswith("_")), sorted(real))  # "_" = notes
         self.assertEqual(sorted(d["words"]), sorted(real["words"]))
         self.assertLess(SHIPPED["live"]["keepalive_s"], real["silent_s"])  # a quiet stream is not a dead one
         self.assertLess(SHIPPED["live"]["refresh_s"], real["amber_after_s"])  # nor is a normal wait old data

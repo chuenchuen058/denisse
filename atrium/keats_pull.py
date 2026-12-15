@@ -10,7 +10,7 @@ Only the live page's own server calls act(): atrium/live.py checks the loopback 
 same-origin Origin and the JSON body like its other writes, and this checks the page's token
 (run_claude.TOKEN, as the loop buttons do). One pull at a time: refused while the keats lock is
 held or this hub's own launch is still starting. Every word, path, limit and argv:
-config_defaults.json "live" -> "keats", under config.json "live" -> "board" -> "keats" (off
+config_defaults.json "live" -> "board" -> "keats", under config.json "live" -> "board" -> "keats" (off
 unless that says "on": true).
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ _PENDING: dict = {}  # this hub's last launch: {"proc", "at" (datetime), "t" (mo
 
 
 def cfg() -> dict:
-    return conf.layered(("live", "keats"), ("live", "board", "keats"))
+    return conf.layered(("live", "board", "keats"), ("live", "board", "keats"))
 
 
 def on(c: dict | None = None) -> bool:

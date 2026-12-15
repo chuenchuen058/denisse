@@ -4,7 +4,7 @@
 // countdown ring, each mark straight after its answer, the day at the end; and around that the
 // sea, which darkens as the depth gauge sinks, the bubbles, and a creature for the tier an
 // answer earned. Every word, colour, timing and creature is K: the settings the server wrote
-// into the page (atrium/config_defaults.json "live" -> "dive" -> "page").
+// into the page (atrium/config_defaults.json "live" -> "board" -> "dive" -> "page").
 // Opening the page never starts or moves a dive (Chuen, 26 Nov 2026): a prompt left open is held
 // off the screen until he presses, and a countdown that ran out while nobody could see the page
 // (K.away) is sent as "again", so the prompt is asked again, not scored as out of time.

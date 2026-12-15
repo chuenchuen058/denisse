@@ -79,7 +79,7 @@ def lane_detail(a: dict, x: dict, mine: list[dict]) -> str:
                  for when, rest in x["log"] if r["id"] in rest][-c["max_log"]:]
         parts += [_block(w["files"], files, empty), _block(w["log"], lines, empty)]
     if not mine:
-        t = board._b()["today"]["time"]
+        t = board.today_cfg()["time"]
         done = sorted((r for r in x["timeline"] if r["lane"] == a["lane"] and r["end"] is not None),
                       key=lambda r: r["start"], reverse=True)[:c["max_runs"]]
         parts.append(_block(w["earlier"], [

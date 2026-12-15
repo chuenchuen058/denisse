@@ -5,6 +5,7 @@ temp copy (ATRIUM_CONFIG), reloads, and checks the behaviour follows the data.
 Temp vault, temp .review, temp home; no network, no real vault."""
 import copy
 import datetime as dt
+import functools
 import importlib
 import json
 import os
@@ -18,7 +19,24 @@ from unittest import mock
 from atrium import conf
 
 ROOT = Path(__file__).resolve().parent.parent
-SHIPPED = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))
+RAW = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))  # config.json as it is: overrides only
+REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
+
+
+def full_config() -> dict:
+    """config.json with every block a module reads through conf.layered() filled in from
+    config_defaults.json: every value a module sees, in one dict, as config.json held them all
+    before 16 Dec 2026. A test that edits a copy of this and points ATRIUM_CONFIG at it gets
+    the shipped behaviour plus its edit."""
+    out = copy.deepcopy(RAW)
+    for _, default_at, config_at, keys in _layered_calls():
+        holder = out
+        for k in config_at[:-1]:
+            holder = holder.setdefault(k, {})
+        base = conf._at(REAL_DEFAULTS, default_at)
+        holder[config_at[-1]] = conf.overlay(base if isinstance(base, dict) else {},
+                                             holder.get(config_at[-1]) or {}, keys)
+    return out
 
 
 def w(root, rel, text):
@@ -211,14 +229,13 @@ class ConfigDrivesAtrium(unittest.TestCase):
 # -- one place for the defaults file and laying blocks over it (ROADMAP 'Centralize configuration
 # overlays', Codex 23 Nov 2026) -----------------------------------------------------------
 # every block a module reads over the defaults file: (module, reader, defaults path)
-LAYERED = (("loop", "cfg", ("live", "loop")), ("board", "needs_cfg", ("live", "needs")),
-           ("board", "allowance_cfg", ("live", "allowance")), ("board", "today_cfg", ("live", "today")),
-           ("board", "roadmaps_cfg", ("live", "roadmaps")), ("board", "look_cfg", ("live", "look")),
-           ("board", "compact_cfg", ("live", "compact")), ("board", "focus_cfg", ("live", "focus")),
-           ("freshness", "cfg", ("live", "freshness")), ("live", "_fresh", ("live", "fresh")),
-           ("backend", "cfg", ("live", "backend")), ("keats_pull", "cfg", ("live", "keats")),
+LAYERED = (("loop", "cfg", ("live", "board", "loop")), ("board", "needs_cfg", ("live", "board", "needs")),
+           ("board", "allowance_cfg", ("live", "board", "allowance")), ("board", "today_cfg", ("live", "board", "today")),
+           ("board", "roadmaps_cfg", ("live", "board", "roadmaps")), ("board", "look_cfg", ("live", "board", "look")),
+           ("board", "compact_cfg", ("live", "board", "compact")), ("board", "focus_cfg", ("live", "board", "focus")),
+           ("freshness", "cfg", ("live", "board", "freshness")), ("live", "_fresh", ("live", "fresh")),
+           ("backend", "cfg", ("live", "backend")), ("keats_pull", "cfg", ("live", "board", "keats")),
            ("suggest", "_c", ("suggest",)), ("snapshot", "tail_cfg", ("snapshot", "tail")))
-REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
 
 
 class OverlayTest(unittest.TestCase):
@@ -292,22 +309,22 @@ class LayeredTest(unittest.TestCase):
 
     def test_nested_overrides_keep_the_defaults_beside_them(self):
         from atrium import board, loop
-        self.defaults["live"]["needs"]["words"] = {"a": "A", "b": "B"}
+        self.defaults["live"]["board"]["needs"]["words"] = {"a": "A", "b": "B"}
         self.cfg["live"]["board"]["needs"] = {"words": {"b": "mine"}}
-        self.defaults["live"]["look"]["vars"] = {"sp-1": "1px", "sp-2": "2px"}
+        self.defaults["live"]["board"]["look"]["vars"] = {"sp-1": "1px", "sp-2": "2px"}
         self.cfg["live"]["board"]["look"] = {"vars": {"sp-2": "9px"}}
         self.write()
         self.assertEqual({k: board.needs_cfg()["words"][k] for k in "ab"}, {"a": "A", "b": "mine"})
         self.assertEqual(board.look_cfg()["vars"], {"sp-1": "1px", "sp-2": "9px"})
-        self.assertEqual(loop.cfg(), conf.overlay(self.defaults["live"]["loop"], self.cfg["live"]["board"]["loop"]))
+        self.assertEqual(loop.cfg(), conf.overlay(self.defaults["live"]["board"]["loop"], self.cfg["live"]["board"]["loop"]))
 
     def test_an_older_config_and_a_lost_defaults_file(self):
         from atrium import board, freshness
         self.cfg["live"]["board"].pop("needs", None)
         self.cfg["live"]["board"]["focus"] = None  # an empty block: the defaults stand
         self.write()
-        self.assertEqual(board.needs_cfg(), conf.overlay(self.defaults["live"]["needs"], {}))
-        self.assertEqual(board.focus_cfg()["words"], conf.overlay(self.defaults["live"]["focus"]["words"], {}))
+        self.assertEqual(board.needs_cfg(), conf.overlay(self.defaults["live"]["board"]["needs"], {}))
+        self.assertEqual(board.focus_cfg()["words"], conf.overlay(self.defaults["live"]["board"]["focus"]["words"], {}))
         self.def_path.unlink()  # no defaults file: config.json's own keys
         self.assertEqual(freshness.cfg(), conf.overlay({}, self.cfg["live"]["board"]["freshness"]))
         self.def_path.write_text("[1, 2]", encoding="utf-8")  # not an object: the same
@@ -332,7 +349,7 @@ class LayeredTest(unittest.TestCase):
         self.assertIs(getattr(conf._held, "data", None), None)
         with conf.held():
             board.needs_cfg()
-            self.defaults["live"]["needs"]["probe"] = "edited"
+            self.defaults["live"]["board"]["needs"]["probe"] = "edited"
             self.write()
             self.assertNotIn("probe", board.needs_cfg())  # the build keeps the copy it started with
         with conf.held():
@@ -349,7 +366,7 @@ class LayeredTest(unittest.TestCase):
         seen = {}
         with conf.held():
             mine = board.needs_cfg()
-            self.defaults["live"]["needs"]["probe"] = "other thread"
+            self.defaults["live"]["board"]["needs"]["probe"] = "other thread"
             self.write()
             t = threading.Thread(target=lambda: seen.setdefault("other", board.needs_cfg()))
             t.start(), t.join()
@@ -388,5 +405,111 @@ class BuildReadsTest(unittest.TestCase):
         self.assertEqual(result.errors + result.failures, [], result.errors + result.failures)
 
 
+# -- the whole configuration as atrium/ resolves it (Chuen, 16 Dec 2026: config.json holds only
+# what differs from config_defaults.json) -------------------------------------------------
+REFERENCE = Path(__file__).with_name("test_config_reference.json")
+
+
+@functools.lru_cache(maxsize=None)
+def _layered_calls():
+    """Every conf.layered(default_at, config_at[, keys]) call in atrium/*.py, found in the source
+    (a new reader is in the snapshot without being listed here): [(module, default_at, config_at, keys)]."""
+    import ast
+    import importlib
+    calls = []
+    for p in sorted((ROOT / "atrium").glob("*.py")):
+        if p.name.startswith("test_") or p.name == "conf.py":
+            continue
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            f = getattr(node, "func", None)
+            if not (isinstance(f, ast.Attribute) and f.attr == "layered"
+                    and isinstance(f.value, ast.Name) and f.value.id == "conf"):
+                continue
+            args = []
+            for a in node.args:
+                try:
+                    args.append(ast.literal_eval(a))
+                except ValueError:  # a named tuple of keys (board.ROADMAPS_KEYS): the module's value
+                    args.append(getattr(importlib.import_module(f"atrium.{p.stem}"), a.id))
+            calls.append((p.stem, args[0], args[1], args[2] if len(args) > 2 else None))
+    return tuple(calls)
+
+
+SHIPPED = full_config()  # every value, as the modules see it
+
+
+def _bare(v):
+    if isinstance(v, dict):
+        return {k: _bare(x) for k, x in v.items() if not (isinstance(k, str) and k.startswith("_"))}
+    if isinstance(v, list):
+        return [_bare(x) for x in v]
+    return v
+
+
+def resolved() -> dict:
+    """{"layered": each layered block by its config.json path, "raw": config.json's other keys
+    (notes dropped)}: everything a module can read, whichever file a value sits in."""
+    calls = _layered_calls()
+    out = {"layered": {}, "raw": _bare(conf.load())}
+    for _, default_at, config_at, keys in calls:
+        name = ".".join(config_at)
+        assert name not in out["layered"], f"two readers of {name}"
+        out["layered"][name] = conf.layered(default_at, config_at, keys)
+    for _, _, config_at, _ in calls:  # a layered block is read only through layered()
+        node = out["raw"]
+        for k in config_at[:-1]:
+            node = node.get(k) or {}
+        node.pop(config_at[-1], None)
+    return out
+
+
+class ResolvedConfigTest(unittest.TestCase):
+    """The shipped files, resolved, equal the committed reference: an edit to config.json or
+    config_defaults.json that changes what a module reads fails here until the reference is
+    rewritten on purpose (python -m atrium.test_atrium_config --write-reference)."""
+
+    def test_the_resolved_config_equals_the_reference(self):
+        with mock.patch.dict(os.environ, {"ATRIUM_CONFIG": ""}):
+            got = resolved()
+        want = json.loads(REFERENCE.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(got["layered"]), sorted(want["layered"]))
+        for name in want["layered"]:
+            self.assertEqual(got["layered"][name], want["layered"][name], name)
+        self.assertEqual(got["raw"], want["raw"])
+
+    def test_config_json_repeats_no_default(self):
+        """Every layered block in config.json holds only what differs from its default."""
+        same = []
+        for _, default_at, config_at, keys in _layered_calls():
+            same += repeats(conf._at(REAL_DEFAULTS, default_at), conf._at(RAW, config_at), keys, config_at)
+        self.assertEqual(same, [], "config.json repeats these defaults")
+
+
+def repeats(base, top, keys, at=()) -> list[tuple]:
+    """The paths in top that could go without changing conf.overlay(base, top, keys): a value equal
+    to base's, at any depth the overlay rule looks into (every dict for the deep rule; the top
+    level and the named blocks for the flat one; elsewhere top's block stands whole)."""
+    if not (isinstance(base, dict) and isinstance(top, dict)):
+        return []
+    out = []
+    for k, v in top.items():
+        if (isinstance(k, str) and k.startswith("_")) or k not in base:
+            continue
+        if _bare(v) == _bare(base[k]):
+            out.append(at + (k,))
+        elif keys is None:
+            out += repeats(base[k], v, None, at + (k,))
+        elif k in keys:  # a named block: one level, then the blocks named inside it
+            inner = tuple(n[len(k) + 1:] for n in keys if n.startswith(k + "."))
+            out += repeats(base[k], v, inner, at + (k,))
+    return out
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:] == ["--write-reference"]:
+        os.environ.pop("ATRIUM_CONFIG", None)
+        REFERENCE.write_text(json.dumps(resolved(), indent=1, ensure_ascii=False, sort_keys=True) + "\n",
+                             encoding="utf-8")
+        print(REFERENCE)
+    else:
+        unittest.main(verbosity=2)

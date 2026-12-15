@@ -243,9 +243,13 @@ class EndpointTest(SwitchBase):
 
 class ConfigTest(LiveBase):
     def test_config_and_defaults_match(self):
+        # config.json holds only overrides (16 Dec 2026): it overrides none of the switch's
+        # settings, so what the switch reads is the defaults block, and its note sits there
         cfg = json.loads(conf.DEFAULT.with_name("config.json").read_text(encoding="utf-8"))
-        self.assertEqual(cfg["live"]["denisse"], SHIPPED["live"]["denisse"])
-        self.assertEqual(cfg["live"]["_denisse"], SHIPPED["live"]["_denisse"])
+        dflt = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))["live"]
+        self.assertNotIn("denisse", cfg["live"])
+        self.assertEqual(SHIPPED["live"]["denisse"], conf.overlay(dflt["denisse"], {}, ("words",)))
+        self.assertTrue(dflt["_denisse"])
 
     def test_the_stop_file_is_the_trays(self):
         for name in ("tray.json", "tray.defaults.json"):
