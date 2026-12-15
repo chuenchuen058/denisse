@@ -8,7 +8,7 @@ its threshold, one with no time of its own, and (live.dress) game mode's freeze.
 click into one row per source: when it was written (its mtime, or a newest-of for a folder or a
 glob), when this server last read it, and why a time is missing. Names and times only: nothing of a
 source's contents is shown. Every source, card mapping, threshold, time format, class and word:
-atrium/config.json "live" -> "board" -> "freshness" over atrium/config_defaults.json "live" -> "freshness".
+atrium/config.json "live" -> "board" -> "freshness" over atrium/config_defaults.json "live" -> "board" -> "freshness".
 """
 from __future__ import annotations
 
@@ -26,9 +26,9 @@ _seen: dict[str, tuple[dt.datetime, dt.datetime | None]] = {}
 
 
 def cfg() -> dict:
-    """ "live" -> "board" -> "freshness" over the defaults file's "live" -> "freshness", dict by
+    """ "live" -> "board" -> "freshness" over the defaults file's "live" -> "board" -> "freshness", dict by
     dict, so a config copy older than this line still gets it (or, with neither, no line at all)."""
-    return conf.layered(("live", "freshness"), ("live", "board", "freshness"))
+    return conf.layered(("live", "board", "freshness"), ("live", "board", "freshness"))
 
 
 def e(s) -> str:

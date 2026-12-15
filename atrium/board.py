@@ -558,9 +558,9 @@ def _merged(x: dict) -> str:
 
 # -- needs a look: what needs Chuen (config "needs"; Codex review, 20 Nov 2026) ---------
 def needs_cfg() -> dict:
-    """ "live" -> "board" -> "needs" over atrium/config_defaults.json "live" -> "needs", dict by
+    """ "live" -> "board" -> "needs" over atrium/config_defaults.json "live" -> "board" -> "needs", dict by
     dict, so a config copy older than the strip still serves."""
-    return conf.layered(("live", "needs"), ("live", "board", "needs"))
+    return conf.layered(("live", "board", "needs"), ("live", "board", "needs"))
 
 
 def _dur(seconds: float, w: dict) -> str:
@@ -1041,9 +1041,9 @@ def _limits(x: dict) -> str:
 
 
 def allowance_cfg() -> dict:
-    """ "live" -> "board" -> "allowance" over the defaults file's "live" -> "allowance", dict by
+    """ "live" -> "board" -> "allowance" over the defaults file's "live" -> "board" -> "allowance", dict by
     dict, so a config copy older than the allowance rows still serves (they are then off)."""
-    return conf.layered(("live", "allowance"), ("live", "board", "allowance"))
+    return conf.layered(("live", "board", "allowance"), ("live", "board", "allowance"))
 
 
 def _span(secs: float, w: dict) -> str:
@@ -1256,9 +1256,9 @@ def _activity(x: dict) -> str:
 
 
 def today_cfg() -> dict:
-    """ "live" -> "board" -> "today" over atrium/config_defaults.json "live" -> "today", dict by
+    """ "live" -> "board" -> "today" over atrium/config_defaults.json "live" -> "board" -> "today", dict by
     dict, so a config copy older than the combined Today card still serves."""
-    return conf.layered(("live", "today"), ("live", "board", "today"))
+    return conf.layered(("live", "board", "today"), ("live", "board", "today"))
 
 
 def day_start(now: dt.datetime, c: dict) -> dt.datetime:
@@ -1479,21 +1479,21 @@ ROADMAPS_KEYS = ("words", "git", "parse", "work", "work.words", "work.class", "w
 def roadmaps_cfg() -> dict:
     """ "live" -> "board" -> "roadmaps": config.json's keys laid over atrium/config_defaults.json
     (ROADMAPS_KEYS key by key), so a config copy older than the card still serves."""
-    return conf.layered(("live", "roadmaps"), ("live", "board", "roadmaps"), ROADMAPS_KEYS)
+    return conf.layered(("live", "board", "roadmaps"), ("live", "board", "roadmaps"), ROADMAPS_KEYS)
 
 
 def look_cfg() -> dict:
     """ "live" -> "board" -> "look": the page's sizes (type, spacing, corners, motion) as CSS
     variables, which bars fill up, and the legend of the status dots. config.json's keys laid over
     atrium/config_defaults.json (vars key by key), so an older config copy still gets a styled page."""
-    return conf.layered(("live", "look"), ("live", "board", "look"), ("vars",))
+    return conf.layered(("live", "board", "look"), ("live", "board", "look"), ("vars",))
 
 
 def compact_cfg() -> dict:
     """ "live" -> "board" -> "compact": the page's breakpoints, the compact (phone) mode's card
     order, which logs and lists fold, and its sizes. config.json's keys laid over
     atrium/config_defaults.json (widths, folds, vars and words key by key)."""
-    return conf.layered(("live", "compact"), ("live", "board", "compact"), ("widths", "folds", "vars", "words"))
+    return conf.layered(("live", "board", "compact"), ("live", "board", "compact"), ("widths", "folds", "vars", "words"))
 
 
 LAYOUT_PAGE_KEYS = ("on", "default_width", "columns", "row_px", "fill", "spans", "count", "light", "fit", "rings")
@@ -1502,8 +1502,8 @@ LAYOUT_PAGE_KEYS = ("on", "default_width", "columns", "row_px", "fill", "spans",
 def layout_cfg() -> dict:
     """ "live" -> "board" -> "layout": how the cards pack on the page (app.js pack; ROADMAP 'too
     much blank space', 25 Nov 2026) and how the stat tiles that say nothing collapse. config.json's
-    block laid over atrium/config_defaults.json "live" -> "layout" dict by dict."""
-    return conf.layered(("live", "layout"), ("live", "board", "layout"))
+    block laid over atrium/config_defaults.json "live" -> "board" -> "layout" dict by dict."""
+    return conf.layered(("live", "board", "layout"), ("live", "board", "layout"))
 
 
 FOCUS_PAGE_KEYS = ("storage_key", "override", "cards", "rows", "keep", "pick", "pick_card", "pick_fallback",
@@ -1512,9 +1512,9 @@ FOCUS_PAGE_KEYS = ("storage_key", "override", "cards", "rows", "keep", "pick", "
 
 def focus_cfg() -> dict:
     """ "live" -> "board" -> "focus": the study focus view (ROADMAP 'Add a study focus view', Codex
-    23 Nov 2026). config.json's keys laid over atrium/config_defaults.json "live" -> "focus"
+    23 Nov 2026). config.json's keys laid over atrium/config_defaults.json "live" -> "board" -> "focus"
     (rows and words key by key)."""
-    return conf.layered(("live", "focus"), ("live", "board", "focus"), ("rows", "words"))
+    return conf.layered(("live", "board", "focus"), ("live", "board", "focus"), ("rows", "words"))
 
 
 def _slot_hours(s: str) -> float:

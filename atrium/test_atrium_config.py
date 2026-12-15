@@ -211,12 +211,12 @@ class ConfigDrivesAtrium(unittest.TestCase):
 # -- one place for the defaults file and laying blocks over it (ROADMAP 'Centralize configuration
 # overlays', Codex 23 Nov 2026) -----------------------------------------------------------
 # every block a module reads over the defaults file: (module, reader, defaults path)
-LAYERED = (("loop", "cfg", ("live", "loop")), ("board", "needs_cfg", ("live", "needs")),
-           ("board", "allowance_cfg", ("live", "allowance")), ("board", "today_cfg", ("live", "today")),
-           ("board", "roadmaps_cfg", ("live", "roadmaps")), ("board", "look_cfg", ("live", "look")),
-           ("board", "compact_cfg", ("live", "compact")), ("board", "focus_cfg", ("live", "focus")),
-           ("freshness", "cfg", ("live", "freshness")), ("live", "_fresh", ("live", "fresh")),
-           ("backend", "cfg", ("live", "backend")), ("keats_pull", "cfg", ("live", "keats")),
+LAYERED = (("loop", "cfg", ("live", "board", "loop")), ("board", "needs_cfg", ("live", "board", "needs")),
+           ("board", "allowance_cfg", ("live", "board", "allowance")), ("board", "today_cfg", ("live", "board", "today")),
+           ("board", "roadmaps_cfg", ("live", "board", "roadmaps")), ("board", "look_cfg", ("live", "board", "look")),
+           ("board", "compact_cfg", ("live", "board", "compact")), ("board", "focus_cfg", ("live", "board", "focus")),
+           ("freshness", "cfg", ("live", "board", "freshness")), ("live", "_fresh", ("live", "fresh")),
+           ("backend", "cfg", ("live", "backend")), ("keats_pull", "cfg", ("live", "board", "keats")),
            ("suggest", "_c", ("suggest",)), ("snapshot", "tail_cfg", ("snapshot", "tail")))
 REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
 
@@ -292,22 +292,22 @@ class LayeredTest(unittest.TestCase):
 
     def test_nested_overrides_keep_the_defaults_beside_them(self):
         from atrium import board, loop
-        self.defaults["live"]["needs"]["words"] = {"a": "A", "b": "B"}
+        self.defaults["live"]["board"]["needs"]["words"] = {"a": "A", "b": "B"}
         self.cfg["live"]["board"]["needs"] = {"words": {"b": "mine"}}
-        self.defaults["live"]["look"]["vars"] = {"sp-1": "1px", "sp-2": "2px"}
+        self.defaults["live"]["board"]["look"]["vars"] = {"sp-1": "1px", "sp-2": "2px"}
         self.cfg["live"]["board"]["look"] = {"vars": {"sp-2": "9px"}}
         self.write()
         self.assertEqual({k: board.needs_cfg()["words"][k] for k in "ab"}, {"a": "A", "b": "mine"})
         self.assertEqual(board.look_cfg()["vars"], {"sp-1": "1px", "sp-2": "9px"})
-        self.assertEqual(loop.cfg(), conf.overlay(self.defaults["live"]["loop"], self.cfg["live"]["board"]["loop"]))
+        self.assertEqual(loop.cfg(), conf.overlay(self.defaults["live"]["board"]["loop"], self.cfg["live"]["board"]["loop"]))
 
     def test_an_older_config_and_a_lost_defaults_file(self):
         from atrium import board, freshness
         self.cfg["live"]["board"].pop("needs", None)
         self.cfg["live"]["board"]["focus"] = None  # an empty block: the defaults stand
         self.write()
-        self.assertEqual(board.needs_cfg(), conf.overlay(self.defaults["live"]["needs"], {}))
-        self.assertEqual(board.focus_cfg()["words"], conf.overlay(self.defaults["live"]["focus"]["words"], {}))
+        self.assertEqual(board.needs_cfg(), conf.overlay(self.defaults["live"]["board"]["needs"], {}))
+        self.assertEqual(board.focus_cfg()["words"], conf.overlay(self.defaults["live"]["board"]["focus"]["words"], {}))
         self.def_path.unlink()  # no defaults file: config.json's own keys
         self.assertEqual(freshness.cfg(), conf.overlay({}, self.cfg["live"]["board"]["freshness"]))
         self.def_path.write_text("[1, 2]", encoding="utf-8")  # not an object: the same
@@ -332,7 +332,7 @@ class LayeredTest(unittest.TestCase):
         self.assertIs(getattr(conf._held, "data", None), None)
         with conf.held():
             board.needs_cfg()
-            self.defaults["live"]["needs"]["probe"] = "edited"
+            self.defaults["live"]["board"]["needs"]["probe"] = "edited"
             self.write()
             self.assertNotIn("probe", board.needs_cfg())  # the build keeps the copy it started with
         with conf.held():
@@ -349,7 +349,7 @@ class LayeredTest(unittest.TestCase):
         seen = {}
         with conf.held():
             mine = board.needs_cfg()
-            self.defaults["live"]["needs"]["probe"] = "other thread"
+            self.defaults["live"]["board"]["needs"]["probe"] = "other thread"
             self.write()
             t = threading.Thread(target=lambda: seen.setdefault("other", board.needs_cfg()))
             t.start(), t.join()

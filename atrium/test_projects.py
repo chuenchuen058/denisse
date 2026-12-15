@@ -229,7 +229,7 @@ class ConfigTest(Base):
             self.assertEqual({**ROADS["parse"], **groups[0]}[k], v, k)  # a key it leaves out is parse's
 
     def test_the_defaults_file_carries_the_same_settings(self):
-        d = json.loads(conf.DEFAULT.with_name("config_defaults.json").read_text(encoding="utf-8"))["live"]["roadmaps"]
+        d = json.loads(conf.DEFAULT.with_name("config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["roadmaps"]
         self.assertEqual(d["projects"], [])
         for k, v in ROADS.items():
             if k != "projects" and not k.startswith("_"):
