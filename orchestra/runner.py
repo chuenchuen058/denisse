@@ -68,6 +68,7 @@ if str(HERE.parent) not in sys.path:  # no_window.py lives at the repo root; app
 import no_window  # noqa: E402
 no_window.install()
 import allowance  # noqa: E402  each lane's allowance, resets and the spend-down/conserve plan (config allowance)
+import claude_model  # noqa: E402  which Claude model a claude-lane task runs on (config claude_model_*)
 import campaign  # noqa: E402  deadline + pause/stop; reads .review/campaign.json and control.json
 import default_branch  # noqa: E402  is the main checkout on the default branch? Off it: no dispatch, no merge (audit 10 Nov, O1)
 import consult  # noqa: E402  the study tutor's opinion before a lane starts; data in consult.json, advisory
@@ -621,9 +622,10 @@ def _merge_into(fresh: dict, state: dict, base: dict) -> dict:
     for k, v in state["done"].items():
         if base["done"].get(k) != v:
             fresh["done"][k] = v
-    for k, v in state.get("lanes", {}).items():
-        if base.get("lanes", {}).get(k) != v:
-            fresh.setdefault("lanes", {})[k] = v
+    for key in ("lanes", "claude_models"):  # claude_models: a model tier out of allowance (claude_model.py)
+        for k, v in state.get(key, {}).items():
+            if base.get(key, {}).get(k) != v:
+                fresh.setdefault(key, {})[k] = v
     for w, runs in state["durations"].items():
         fresh["durations"].setdefault(w, []).extend(runs[len(base["durations"].get(w, [])):])
     for day, u in state["days"].items():
@@ -845,19 +847,37 @@ def allowance_path() -> Path:
 
 
 def choose_model(task: Task, lane: str | None = None) -> tuple[str | None, str]:
-    """(model for `claude --model`, why). The task's Model: header wins; else config
-    claude_model_by_kind (e.g. bugfix), then claude_model_by_weight; "" = the CLI's default.
-    Chuen, 9 Nov 2026: stretch the Max plan, a smaller model for light work. Claude lane only."""
+    """(model for `claude --model`, why) from the task alone: the Model: header, else config
+    claude_model_by_order's tables (kind, work, weight); None = the CLI's default. Chuen, 9 Nov
+    2026: stretch the Max plan. What the allowance plan estimates a run with; the model a run
+    really uses is model_choice()'s (an escalated retry, a tier out of allowance). Claude only."""
     if (lane or task.lane) != "claude":
         return None, ""
-    model = task.fields.get("model", "").strip()
-    if model:
-        return (model, "Model: header") if re.fullmatch(r"[A-Za-z0-9._-]{2,64}", model) else (None, "bad Model: header ignored")
-    for key, table in (("kind", C["claude_model_by_kind"]), ("weight", C["claude_model_by_weight"])):
-        val = getattr(task, key)
-        if str(table.get(val) or "").strip():
-            return str(table[val]).strip(), f"{val} task (claude_model_by_{key})"
-    return None, "CLI default"
+    c = claude_model.choose(C, task.fields, task.kind, task.weight, task.priority, {}, {}, now())
+    return (c["model"] or None), c["why"]
+
+
+def model_choice(task: Task, state: dict) -> dict:
+    """{model, why, pinned, wait} for this task's next claude run (orchestra/claude_model.py):
+    choose_model's pick, then the escalation its last attempt left (claude_model_escalate_*), then
+    one tier down while that tier is out of allowance (claude_model_low_patterns)."""
+    return claude_model.choose(C, task.fields, task.kind, task.weight, task.priority,
+                               task_state(state, task), state, now())
+
+
+def pick_model(task: Task, state: dict) -> str:
+    """Fix this run's model at dispatch: in the task state (model_run, which finish() reads, also
+    when reconcile collects the run) and on the task (model-chosen, for run_lane). Returns the
+    START line's text for it ("" off the claude lane)."""
+    ts = task_state(state, task)
+    if task.lane != "claude":
+        ts.pop("model_run", None)
+        task.fields.pop("model-chosen", None)
+        return ""
+    c = model_choice(task, state)
+    ts["model_run"] = {"model": c["model"], "why": c["why"], "pinned": c["pinned"]}
+    task.fields["model-chosen"] = c["model"]
+    return f" model={c['model'] or 'default'} ({c['why']})"
 
 
 def allowance_hold(task: Task, state: dict, lane: str | None = None, data: dict | None = None) -> str | None:
@@ -1217,6 +1237,10 @@ def why_not_runnable(task: Task, state: dict) -> str | None:
         # fallback_lane() may name a lane lane_pick found unavailable (e.g. over the spend cap).
         if held and ("lane-asked" in task.fields or not fallback_lane(task, state)):
             return held
+    if task.lane == "claude":  # its model tier is out of allowance and it may not step down
+        wait = model_choice(task, state)["wait"]
+        if wait:
+            return wait
     if task.kind == "maintenance" and not maintenance_allowed(state):
         return f"maintenance cap ({int(C['maint_share'] * 100)}%) reached today"
     # The cap is Claude Code's cost figure; Codex/Gemini runs aren't priced, so it never blocks them.
@@ -2420,10 +2444,9 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
         argv += ["--settings", str(hook_settings(wt))]
         # "Model: fable" (or any alias/id `claude --model` takes) in a task header picks the
         # model for that one task. Chuen, 2 Nov 2026: Fable for really hard tasks, Claude decides.
-        # Without one, config claude_model_by_kind / _by_weight (choose_model; 9 Nov 2026).
-        model = choose_model(task)[0]
-        if model:
-            argv += ["--model", model]
+        # Without one, config claude_model_by_* (9-10 Nov 2026), fixed at dispatch (pick_model).
+        model = task.fields["model-chosen"] if "model-chosen" in task.fields else choose_model(task)[0]
+        argv += claude_model.argv(C, model or "")
     # claude -p started from inside another Claude Code session returns nothing unless these
     # are stripped (Thomas's notes); harmless when they aren't set.
     # ANTHROPIC_API_KEY / AUTH_TOKEN would make claude bill the API instead of Chuen's Max plan
@@ -2728,6 +2751,7 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
         entry["lane_asked"], entry["pick_why"] = task.fields.get("lane-asked", ""), task.fields.get("pick-why", "")
     if run:
         entry["run"] = run
+    esc = _model_outcome(task, ts, entry, info, report)
     ts["history"].append(entry)
     ts.update(last_end=entry["end"], last_result=info["result"])
     log(f"{info['result']} {task.slug} after {seconds}s (attempt {ts['attempts']}, {spent}) "
@@ -2755,13 +2779,36 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
             return "RUNNER-CRASHED"
     if needs_human(info["human"]):
         park(task, f"waiting on Chuen: {info['human']}", report)
-    elif info["result"] in ("PARTIAL", "FAIL"):
+    elif info["result"] in ("PARTIAL", "FAIL") and not esc:
         park(task, f"{info['result']}: a blind re-run won't change it (see report)", report)
     elif ts["attempts"] > C["infra_retries"]:
         park(task, f"{info['result']} again after {ts['attempts']} attempts", report)
     elif report.exists():
         os.replace(report, REPORTS / f"{task.slug}.attempt{ts['attempts']}.md")
     return info["result"]
+
+
+def _model_outcome(task: Task, ts: dict, entry: dict, info: dict, report: Path) -> str | None:
+    """Record the model this run was dispatched with (history model_chosen / model_why), and if
+    the result escalates (claude_model_escalate_*), the model the retry runs on, one tier up
+    (returned; kept as model_next for model_choice). None off the claude lane or no escalation."""
+    run = ts.get("model_run")
+    if task.lane != "claude" or not isinstance(run, dict):
+        return None
+    model = str(run.get("model") or "")
+    entry.update(model_chosen=model, model_why=str(run.get("why") or ""))
+    if ts["attempts"] > C["infra_retries"] or needs_human(info["human"]):
+        return None
+    try:
+        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+    except OSError:
+        text = ""
+    esc = claude_model.escalation(C, model, bool(run.get("pinned")), info["result"], text)
+    if esc:
+        ts.update(model_next=esc, model_next_why=f"escalated from {model} after {info['result']}")
+        entry["escalated_to"] = esc
+        log(f"ESCALATE {task.slug}: {model} -> {esc} for the retry (after {info['result']})")
+    return esc
 
 
 def record_allowance_run(task: Task, seconds: int, lane_info: dict) -> None:
@@ -2773,7 +2820,7 @@ def record_allowance_run(task: Task, seconds: int, lane_info: dict) -> None:
         text = ""
     try:
         allowance.record_run(allowance_path(), C, task.lane, now(), slug=task.slug, weight=task.weight,
-                             model=lane_info.get("model") or choose_model(task)[0],
+                             model=lane_info.get("model") or task.fields.get("model-chosen") or choose_model(task)[0],
                              tokens=lane_info.get("tokens"), cost=lane_info.get("cost_usd"),
                              turns=lane_info.get("turns"), seconds=seconds, log_text=text)
     except Exception as e:  # noqa: BLE001
@@ -3301,15 +3348,22 @@ def _limited(task: Task, state: dict, ts: dict, hit: str, seconds: int, spent: s
     parsed = parse_limit_until(hit)
     until = (parsed or period_until(hit)
              or now() + dt.timedelta(minutes=C["limit_default_min"]))
-    state.setdefault("lanes", {})[task.lane] = {"limited_until": until.isoformat(),
-                                                "since": now().isoformat(), "message": hit[:300]}
-    if parsed and C["auth_fix_hint"] not in hit:  # a real reset time, not a sign-in retry guess: learn it
+    low = claude_model.low_tier(C, hit) if task.lane == "claude" else None
+    rec = {"since": now().isoformat(), "message": hit[:300]}
+    if low:  # one model tier's allowance (e.g. Opus's weekly limit), not the lane's: the others still run
+        state.setdefault("claude_models", {})[claude_model.tier_key(C, low)] = {"low_until": until.isoformat(), **rec}
+    else:
+        state.setdefault("lanes", {})[task.lane] = {"limited_until": until.isoformat(), **rec}
+    # A real reset time, not a sign-in retry guess: learn it. Not for one tier's limit (low): the
+    # lane's own windows are untouched by it, and learning it would hold the whole lane.
+    if parsed and not low and C["auth_fix_hint"] not in hit:
         try:
             allowance.record_limit(allowance_path(), C, task.lane, now(), parsed, hit)
         except Exception as e:  # noqa: BLE001 -- learning must never cost the LIMITED record
             log(f"allowance: could not record the limit for {task.lane}: {e!r}")
     ts["attempts"] = max(0, ts["attempts"] - 1)
-    note = f"lane {task.lane} limited until {until:%Y-%m-%d %H:%M}: {hit[:200]}"
+    what = f"model {low} on lane {task.lane}" if low else f"lane {task.lane}"
+    note = f"{what} limited until {until:%Y-%m-%d %H:%M}: {hit[:200]}"
     entry = {"end": now().isoformat(), "result": "LIMITED", "seconds": seconds, "lane": task.lane,
              "weight": task.weight, "note": note, "premise": "not stated", "spent": spent,
              **(provenance or provenance_fields(task.lane, None, {}))}
@@ -3317,7 +3371,7 @@ def _limited(task: Task, state: dict, ts: dict, hit: str, seconds: int, spent: s
         entry["run"] = run
     ts["history"].append(entry)
     ts.update(last_end=entry["end"], last_result="LIMITED")
-    log(f"LIMITED {task.slug} lane={task.lane} until {until.isoformat(sep=' ', timespec='minutes')}"
+    log(f"LIMITED {task.slug} lane={task.lane}{f' model={low}' if low else ''} until {until.isoformat(sep=' ', timespec='minutes')}"
         f" (attempt not counted): {hit[:200]}")
     return "LIMITED"
 
@@ -4212,6 +4266,7 @@ def _tick(dry_run: bool = False) -> str:
             ts = task_state(state, task)
             ts["attempts"] += 1
             ts["last_start"] = now().isoformat()
+            mtxt = "" if is_merge_only(task) else pick_model(task, state)  # saved with the attempt below
             where = use_target(task)  # from here on git, worktrees and the merge are in the task's repo
             if not where.home:
                 ts["repo"] = where.name  # drop_landed() and STATE NOW look for its branch there
@@ -4238,8 +4293,6 @@ def _tick(dry_run: bool = False) -> str:
             fb += f" ({task.fields['route-why']}; header lane {task.fields['lane-routed']})"
         elif not fb:
             fb = f" ({allowance_note(task)})"
-        model, model_why = choose_model(task)
-        mtxt = f" model={model} ({model_why})" if model else (f" model=default ({model_why})" if model_why else "")
         log(f"START {task.slug} lane={task.lane}{fb}{mtxt} weight={task.weight} timeout={timeout}s attempt={ts['attempts']}")
         visible.lane_started(task, C, REVIEW, REPO, log, alive=proc_created)  # never raises
         try:
