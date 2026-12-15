@@ -22,7 +22,7 @@ from atrium.test_loop import BUILDING, Base as LoopBase
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / SHIPPED["live"]["page_dir"]
-DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["compact"]
+DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["compact"]
 CX = BOARD["compact"]
 LONG = "Steal a Specimen with an extraordinarily long project name that never fits on one phone line"
 LONG_WORD = "Supercalifragilisticexpialidociousprojectnamewithoutanyspaces"

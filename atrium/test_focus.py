@@ -24,7 +24,7 @@ from atrium.test_compact import BrowserBase, tearDownModule as _close_browser
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / SHIPPED["live"]["page_dir"]
-DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["focus"]
+DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["focus"]
 FOCUS = BOARD["focus"]
 W = FOCUS["words"]
 KEYS = BOARD["interactive"]["keys"]

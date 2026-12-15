@@ -385,9 +385,9 @@ class ConfigTest(unittest.TestCase):
         defaults = json.loads((conf.DEFAULT.parent / "config_defaults.json").read_text(encoding="utf-8"))
         for k in ("stable", "keep_file", "overdue", "finished"):
             self.assertEqual(SG[k], defaults["suggest"][k], k)
-        self.assertEqual(FR["paused"], defaults["live"]["freshness"]["paused"])
+        self.assertEqual(FR["paused"], defaults["live"]["board"]["freshness"]["paused"])
         self.assertIn("paused", FR["order"])
-        self.assertEqual(LAY["fit"], defaults["live"]["layout"]["fit"])
+        self.assertEqual(LAY["fit"], defaults["live"]["board"]["layout"]["fit"])
         self.assertIn("fit", board.LAYOUT_PAGE_KEYS)
 
 

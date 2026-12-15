@@ -18,8 +18,9 @@ from pathlib import Path
 from unittest import mock
 
 from atrium import conf
+from atrium.test_atrium_config import full_config
 
-SHIPPED = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))
+SHIPPED = full_config()  # config.json with its layered blocks filled from config_defaults.json
 PROBE = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))["live"]["probe"]
 
 

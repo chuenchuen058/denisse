@@ -10,7 +10,7 @@ not yet shown).
 Only the live page's own server calls act(): atrium/live.py checks the loopback Host, the
 same-origin Origin and the JSON body like its other writes, and this checks the page's token
 (run_claude.TOKEN, as the loop and KEATS buttons do). One action at a time. Every word, path
-and limit: config_defaults.json "live" -> "dive", under config.json "live" -> "board" ->
+and limit: config_defaults.json "live" -> "board" -> "dive", under config.json "live" -> "board" ->
 "dive" (off unless that says "on": true; the dive's own numbers, tiers and prompts are
 tutor/tutor.json "dive").
 
@@ -47,7 +47,7 @@ _LOCK = threading.Lock()  # one press at a time: a mark is a model call, and the
 
 
 def cfg() -> dict:
-    return conf.layered(("live", "dive"), ("live", "board", "dive"))
+    return conf.layered(("live", "board", "dive"), ("live", "board", "dive"))
 
 
 def on(c: dict | None = None) -> bool:
