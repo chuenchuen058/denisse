@@ -188,6 +188,18 @@ class RunnerModelTest(unittest.TestCase):
         self.assertNotIn("model_next", ts)
         self.assertTrue((self.R.REVIEW / "parked" / "p.md").exists())
 
+    def test_a_limit_said_in_claude_api_error_field(self):
+        # The real 10 Nov 2026 reviewer log line, trimmed.
+        reply = "You've hit your 5-hour limit · resets 5:20am (Europe/London)"
+        log = self.R.REVIEW / "lane.log"
+        log.write_text(json.dumps({"type": "result", "is_error": True, "api_error_status": 429,
+                                   "api_error": "usage_limit_reached", "result": "no words to match"}))
+        self.assertIn("usage_limit_reached", self.R.detect_limit("claude", log) or "")
+        log.write_text(json.dumps({"type": "result", "result": reply}))
+        hit = self.R.detect_limit("claude", log)
+        self.assertIsNotNone(hit, "the text alone is enough too")
+        self.assertEqual(self.R.parse_limit_until(hit).strftime("%H:%M"), "05:20")
+
     def test_a_tier_limit_marks_the_tier_not_the_lane(self):
         p = self.add("h", lane="claude")
         p.write_text(p.read_text().replace("Weight: light", "Weight: heavy"))  # the template is always light

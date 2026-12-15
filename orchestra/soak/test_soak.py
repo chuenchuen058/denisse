@@ -65,6 +65,45 @@ class PlansTest(unittest.TestCase):
             self.assertIn("budget/ has 3", r.stdout)
 
 
+class EvidenceTest(unittest.TestCase):
+    """A failed report carries the story of each task a broken invariant names."""
+
+    def test_failed_report_names_where_the_task_is_and_what_the_log_said(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            soak = harness.Soak(minutes=0.1, seed=2, tasks=4, procs=1, quiet=True)
+            soak.root = Path(tmp)
+            (soak.review / "queue").mkdir(parents=True)
+            (soak.review / "archive" / "2026-11-10").mkdir(parents=True)
+            slug, other = soak.plans[1]["slug"], soak.plans[2]["slug"]
+            (soak.review / "queue" / f"{slug}.md").write_text("# t\n", encoding="utf-8")
+            (soak.worktrees / slug).mkdir(parents=True)
+            (soak.review / "state.json").write_text(json.dumps({"done": {}, "tasks": {slug: {
+                "attempts": 1, "last_result": "PASS", "merge": "merged",
+                "history": [{"result": "PASS", "run": "1@x", "recovered": True}]}}}), encoding="utf-8")
+            (soak.review / "runner.log").write_text(
+                f"t0 START {slug} lane=beta\nt1 START {other} lane=beta\nt2 RECONCILE {slug} failed: boom\n",
+                encoding="utf-8")
+            (soak.review / "merge.lock").write_text('{"pid": 1}', encoding="utf-8")
+            soak.findings = [{"name": "worktrees", "ok": False,
+                              "details": [f"worktree {slug} for a queued task that won't run again"]},
+                             {"name": "no_dead_locks", "ok": False, "details": ["merge.lock left behind (dead)"]},
+                             {"name": "none_lost", "ok": True, "details": []}]
+            soak.summary = lambda: dict.fromkeys((
+                "seconds", "ticks", "ticks_killed", "lane_starts", "reviews", "merged", "pushed", "merge_by_hand",
+                "archived", "parked", "queued", "results", "parked_reasons", "master_commits", "origin_commits"), 0)
+            report = soak.report()
+            self.assertIn("## Evidence", report)
+            self.assertIn(f"### {slug}", report)
+            self.assertIn("task file in: queue; worktree: present", report)
+            self.assertIn('"merge": "merged"', report)
+            self.assertIn('"recovered": true', report)
+            self.assertIn(f"RECONCILE {slug} failed: boom", report)
+            self.assertNotIn(other, report)                      # only the tasks a detail names
+            self.assertIn("""### merge.lock: '{"pid": 1}'""", report)
+            soak.findings = [{"name": "none_lost", "ok": True, "details": []}]
+            self.assertNotIn("## Evidence", soak.report())       # a green report stays short
+
+
 SLOW_ENV = "RUN_CHECKS_SLOW"  # scripts/run_checks.py SLOW_ENV, set by a run without --fast
 
 

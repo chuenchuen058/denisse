@@ -720,7 +720,13 @@ def _limit_text(lane_log: Path) -> str:
                     out.append(f"Claude usage limit reached ({info.get('rateLimitType', '?')})|{int(info['resetsAt'])}")
                 continue
             if isinstance(data, dict) and data.get("type") in ("result", "error"):
-                out.append(str(data.get("result") or data.get("error") or data.get("message") or ""))
+                said = str(data.get("result") or data.get("error") or data.get("message") or "")
+                code = data.get("api_error")
+                if isinstance(code, str) and code in C["limit_api_errors"]:
+                    # claude -p says it in a field too (10 Nov 2026: api_error usage_limit_reached
+                    # beside "You've hit your 5-hour limit", which no text pattern matched then)
+                    said = f"Claude usage limit reached ({code}): {said}"
+                out.append(said)
             continue
         out.append(s)
     return "\n".join(out)
