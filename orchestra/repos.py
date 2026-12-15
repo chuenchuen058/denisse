@@ -7,6 +7,8 @@ maps each name to where that repo is and how work lands there:
     land_on       the branch PASSes are merged onto (never the checkout's HEAD by accident)
     python        its venv python, relative to the checkout (gate commands say {python})
     venv_dir      the git-ignored venv folder linked into each worktree, so {python} runs there
+    link_dirs     other git-ignored folders linked into each worktree the same way (data a run
+                  needs, e.g. MMIA's scans and its TotalSegmentator env; Chuen, 16 Dec 2026)
     gate          the repo's own checks: re-run in the integration tree after the task's gate,
                   and the gate the planner gives a task for that repo
     push          whether the runner may push the landing branch after a merge
@@ -34,6 +36,7 @@ class Target:
     land_on: str | None = None     # None = the main checkout's HEAD (the home repo, as before)
     python: str = ""
     venv_dir: str = ""
+    link_dirs: tuple = field(default_factory=tuple)
     gate: tuple = field(default_factory=tuple)
     push: bool = True
     never_commit: tuple = field(default_factory=tuple)
@@ -90,6 +93,7 @@ def named(name: str, cfg: dict) -> Target | None:
     return Target(name=str(key), path=_expand(spec["path"]), land_on=str(spec.get("land_on") or "") or None,
                   python=str(spec.get("python") or ""),
                   venv_dir=str(spec.get("venv_dir") or cfg.get("repo_default_venv_dir") or ""),
+                  link_dirs=tuple(str(d) for d in spec.get("link_dirs") or [] if str(d).strip()),
                   gate=tuple(str(c) for c in spec.get("gate") or []), push=bool(spec.get("push", False)),
                   never_commit=tuple(str(p) for p in spec.get("never_commit") or []),
                   about=str(spec.get("about") or ""))

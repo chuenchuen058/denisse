@@ -212,6 +212,18 @@ def create(title: str, *, body: str | None = None, gate: list[str] | None = None
             n += 1
 
 
+def model_header(model: str | None) -> dict:
+    """{"Model": model} for create(headers=...), or {} for none. ValueError for a value the
+    runner would not put on a command line (config claude_model_name_pattern)."""
+    model = (model or "").strip()
+    if not model:
+        return {}
+    pattern = _config_value("claude_model_name_pattern", lambda v: isinstance(v, str) and v)
+    if pattern and not re.fullmatch(pattern, model):
+        raise ValueError(f"--model must be a model alias or id like sonnet or auto, not {model!r}")
+    return {"Model": model}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("title")
@@ -228,11 +240,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--body-file", default=None, help="the task's body (UTF-8 text), instead of the template's")
     ap.add_argument("--gate", action="append", default=None, help="a gate command (repeat for several)")
     ap.add_argument("--from", dest="source", default=None, help="the agent handing the work over (From: header)")
+    ap.add_argument("--model", default=None,
+                    help="Claude model for a claude-lane task (a Model: header): an alias such as haiku, sonnet, "
+                         "opus or fable pins it; none, or auto, lets config claude_model_by_* choose")
     a = ap.parse_args(argv)
     body = Path(a.body_file).read_text(encoding="utf-8") if a.body_file else None
     try:
         path = create(a.title, body=body, gate=a.gate, priority=a.priority, weight=a.weight, kind=a.kind,
-                      lane=a.lane, work=a.work, auto=a.auto, source=a.source, say=print)
+                      lane=a.lane, work=a.work, auto=a.auto, source=a.source, say=print,
+                      headers=model_header(a.model))
     except ValueError as e:
         print(f"new_task: {e}", file=sys.stderr)
         return 2

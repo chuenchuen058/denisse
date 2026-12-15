@@ -264,6 +264,32 @@ waits `auth_retry_min` like a limit, and its `auth_fix_hints` entry says what to
 
 Both are priced lanes (not in `unpriced_lanes`), so the daily spend cap applies to them.
 
+## Which Claude model a task runs on (`claude_model.py`)
+
+Every claude-lane task runs `claude --model <alias>` picked per task, to stretch
+the Max plan (Chuen, 9-10 Nov 2026). A `Model:` header naming a model
+(`new_task.py --model`) pins it. Otherwise the first table in
+`claude_model_by_order` with a model for the task wins:
+
+| Table | Shipped |
+|---|---|
+| `claude_model_by_kind` (`Kind:`) | bugfix -> opus, maintenance -> haiku |
+| `claude_model_by_work` (`Work:`, `new_task.py --work`; an explicit header only) | plan / audit / security / review -> fable, debug -> opus, writing / extract / study -> haiku |
+| `claude_model_by_weight` (`Weight:`) | heavy -> opus, light -> sonnet |
+
+- The `START` line says `model=<m> (<why>)`; the history entry gets
+  `model_chosen` / `model_why`. The model is fixed at dispatch (`model_run` in
+  the task's state), so a run reconcile collects is credited correctly.
+- Escalation: the retry after a TIMEOUT or NO_REPORT, or after a PARTIAL whose
+  report matches `claude_model_escalate_partial_patterns` (that PARTIAL is then
+  retried once instead of parked), runs one tier up (`claude_model_tiers`), at
+  most `claude_model_escalate_max`. `ESCALATE` in `runner.log`. Never for a
+  pinned model.
+- A limit line naming one tier (`claude_model_low_patterns`, e.g.
+  `seven_day_opus`) marks that tier low in `state.json` `claude_models`, not the
+  whole lane. Non-urgent unpinned tasks then run one tier down; urgent or
+  pinned ones wait.
+
 ## Handing work to the queue (`new_task.py`)
 
 Every agent that has real work for a repo hands it to the queue rather than
