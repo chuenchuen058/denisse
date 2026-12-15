@@ -23,8 +23,9 @@ from pathlib import Path
 from unittest import mock
 
 from atrium import conf
+from atrium.test_atrium_config import full_config
 
-SHIPPED = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))
+SHIPPED = full_config()  # config.json with its layered blocks filled from config_defaults.json
 FRI = dt.datetime(2026, 11, 13, 10, 0)   # a Friday, outside the study slots
 SAT = dt.datetime(2026, 11, 14, 10, 0)
 
@@ -763,7 +764,7 @@ class CardMarkupTest(Base):
 class ConfigTest(unittest.TestCase):
     def test_defaults_carry_the_same_keys(self):
         d = json.loads((Path(conf.DEFAULT).with_name("config_defaults.json")).read_text(encoding="utf-8"))["suggest"]
-        self.assertEqual(set(d), set(SHIPPED["suggest"]))
+        self.assertEqual({k for k in d if not k.startswith("_")}, {k for k in SHIPPED["suggest"] if not k.startswith("_")})
 
 
 if __name__ == "__main__":

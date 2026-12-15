@@ -16,8 +16,9 @@ from unittest import mock
 
 import testing_git
 from atrium import conf
+from atrium.test_atrium_config import full_config
 
-SHIPPED = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))
+SHIPPED = full_config()  # config.json with its layered blocks filled from config_defaults.json
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
            "GIT_CONFIG_NOSYSTEM": "1"}

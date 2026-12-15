@@ -79,7 +79,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_the_defaults_file_has_the_same_keys(self):
         d = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))["live"]["board"]["freshness"]
-        self.assertEqual(set(d), {k for k in FR if not k.startswith("_")})
+        self.assertEqual({k for k in d if not k.startswith("_")}, {k for k in FR if not k.startswith("_")})
         self.assertEqual(set(d["words"]), set(FW))
         self.assertEqual(set(d["sources"]), set(SRC))
 

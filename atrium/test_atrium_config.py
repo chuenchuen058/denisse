@@ -5,6 +5,7 @@ temp copy (ATRIUM_CONFIG), reloads, and checks the behaviour follows the data.
 Temp vault, temp .review, temp home; no network, no real vault."""
 import copy
 import datetime as dt
+import functools
 import importlib
 import json
 import os
@@ -18,7 +19,24 @@ from unittest import mock
 from atrium import conf
 
 ROOT = Path(__file__).resolve().parent.parent
-SHIPPED = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))
+RAW = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))  # config.json as it is: overrides only
+REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
+
+
+def full_config() -> dict:
+    """config.json with every block a module reads through conf.layered() filled in from
+    config_defaults.json: every value a module sees, in one dict, as config.json held them all
+    before 16 Dec 2026. A test that edits a copy of this and points ATRIUM_CONFIG at it gets
+    the shipped behaviour plus its edit."""
+    out = copy.deepcopy(RAW)
+    for _, default_at, config_at, keys in _layered_calls():
+        holder = out
+        for k in config_at[:-1]:
+            holder = holder.setdefault(k, {})
+        base = conf._at(REAL_DEFAULTS, default_at)
+        holder[config_at[-1]] = conf.overlay(base if isinstance(base, dict) else {},
+                                             holder.get(config_at[-1]) or {}, keys)
+    return out
 
 
 def w(root, rel, text):
@@ -218,7 +236,6 @@ LAYERED = (("loop", "cfg", ("live", "board", "loop")), ("board", "needs_cfg", ("
            ("freshness", "cfg", ("live", "board", "freshness")), ("live", "_fresh", ("live", "fresh")),
            ("backend", "cfg", ("live", "backend")), ("keats_pull", "cfg", ("live", "board", "keats")),
            ("suggest", "_c", ("suggest",)), ("snapshot", "tail_cfg", ("snapshot", "tail")))
-REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
 
 
 class OverlayTest(unittest.TestCase):
@@ -393,6 +410,7 @@ class BuildReadsTest(unittest.TestCase):
 REFERENCE = Path(__file__).with_name("test_config_reference.json")
 
 
+@functools.lru_cache(maxsize=None)
 def _layered_calls():
     """Every conf.layered(default_at, config_at[, keys]) call in atrium/*.py, found in the source
     (a new reader is in the snapshot without being listed here): [(module, default_at, config_at, keys)]."""
@@ -414,7 +432,10 @@ def _layered_calls():
                 except ValueError:  # a named tuple of keys (board.ROADMAPS_KEYS): the module's value
                     args.append(getattr(importlib.import_module(f"atrium.{p.stem}"), a.id))
             calls.append((p.stem, args[0], args[1], args[2] if len(args) > 2 else None))
-    return calls
+    return tuple(calls)
+
+
+SHIPPED = full_config()  # every value, as the modules see it
 
 
 def _bare(v):
@@ -460,7 +481,7 @@ class ResolvedConfigTest(unittest.TestCase):
         """Every layered block in config.json holds only what differs from its default."""
         same = []
         for _, default_at, config_at, keys in _layered_calls():
-            same += repeats(conf._at(REAL_DEFAULTS, default_at), conf._at(SHIPPED, config_at), keys, config_at)
+            same += repeats(conf._at(REAL_DEFAULTS, default_at), conf._at(RAW, config_at), keys, config_at)
         self.assertEqual(same, [], "config.json repeats these defaults")
 
 
