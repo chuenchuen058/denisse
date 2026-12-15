@@ -388,5 +388,107 @@ class BuildReadsTest(unittest.TestCase):
         self.assertEqual(result.errors + result.failures, [], result.errors + result.failures)
 
 
+# -- the whole configuration as atrium/ resolves it (Chuen, 16 Dec 2026: config.json holds only
+# what differs from config_defaults.json) -------------------------------------------------
+REFERENCE = Path(__file__).with_name("test_config_reference.json")
+
+
+def _layered_calls():
+    """Every conf.layered(default_at, config_at[, keys]) call in atrium/*.py, found in the source
+    (a new reader is in the snapshot without being listed here): [(module, default_at, config_at, keys)]."""
+    import ast
+    import importlib
+    calls = []
+    for p in sorted((ROOT / "atrium").glob("*.py")):
+        if p.name.startswith("test_") or p.name == "conf.py":
+            continue
+        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            f = getattr(node, "func", None)
+            if not (isinstance(f, ast.Attribute) and f.attr == "layered"
+                    and isinstance(f.value, ast.Name) and f.value.id == "conf"):
+                continue
+            args = []
+            for a in node.args:
+                try:
+                    args.append(ast.literal_eval(a))
+                except ValueError:  # a named tuple of keys (board.ROADMAPS_KEYS): the module's value
+                    args.append(getattr(importlib.import_module(f"atrium.{p.stem}"), a.id))
+            calls.append((p.stem, args[0], args[1], args[2] if len(args) > 2 else None))
+    return calls
+
+
+def _bare(v):
+    if isinstance(v, dict):
+        return {k: _bare(x) for k, x in v.items() if not (isinstance(k, str) and k.startswith("_"))}
+    if isinstance(v, list):
+        return [_bare(x) for x in v]
+    return v
+
+
+def resolved() -> dict:
+    """{"layered": each layered block by its config.json path, "raw": config.json's other keys
+    (notes dropped)}: everything a module can read, whichever file a value sits in."""
+    calls = _layered_calls()
+    out = {"layered": {}, "raw": _bare(conf.load())}
+    for _, default_at, config_at, keys in calls:
+        name = ".".join(config_at)
+        assert name not in out["layered"], f"two readers of {name}"
+        out["layered"][name] = conf.layered(default_at, config_at, keys)
+    for _, _, config_at, _ in calls:  # a layered block is read only through layered()
+        node = out["raw"]
+        for k in config_at[:-1]:
+            node = node.get(k) or {}
+        node.pop(config_at[-1], None)
+    return out
+
+
+class ResolvedConfigTest(unittest.TestCase):
+    """The shipped files, resolved, equal the committed reference: an edit to config.json or
+    config_defaults.json that changes what a module reads fails here until the reference is
+    rewritten on purpose (python -m atrium.test_atrium_config --write-reference)."""
+
+    def test_the_resolved_config_equals_the_reference(self):
+        with mock.patch.dict(os.environ, {"ATRIUM_CONFIG": ""}):
+            got = resolved()
+        want = json.loads(REFERENCE.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(got["layered"]), sorted(want["layered"]))
+        for name in want["layered"]:
+            self.assertEqual(got["layered"][name], want["layered"][name], name)
+        self.assertEqual(got["raw"], want["raw"])
+
+    def test_config_json_repeats_no_default(self):
+        """Every layered block in config.json holds only what differs from its default."""
+        same = []
+        for _, default_at, config_at, keys in _layered_calls():
+            same += repeats(conf._at(REAL_DEFAULTS, default_at), conf._at(SHIPPED, config_at), keys, config_at)
+        self.assertEqual(same, [], "config.json repeats these defaults")
+
+
+def repeats(base, top, keys, at=()) -> list[tuple]:
+    """The paths in top that could go without changing conf.overlay(base, top, keys): a value equal
+    to base's, at any depth the overlay rule looks into (every dict for the deep rule; the top
+    level and the named blocks for the flat one; elsewhere top's block stands whole)."""
+    if not (isinstance(base, dict) and isinstance(top, dict)):
+        return []
+    out = []
+    for k, v in top.items():
+        if (isinstance(k, str) and k.startswith("_")) or k not in base:
+            continue
+        if _bare(v) == _bare(base[k]):
+            out.append(at + (k,))
+        elif keys is None:
+            out += repeats(base[k], v, None, at + (k,))
+        elif k in keys:  # a named block: one level, then the blocks named inside it
+            inner = tuple(n[len(k) + 1:] for n in keys if n.startswith(k + "."))
+            out += repeats(base[k], v, inner, at + (k,))
+    return out
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if sys.argv[1:] == ["--write-reference"]:
+        os.environ.pop("ATRIUM_CONFIG", None)
+        REFERENCE.write_text(json.dumps(resolved(), indent=1, ensure_ascii=False, sort_keys=True) + "\n",
+                             encoding="utf-8")
+        print(REFERENCE)
+    else:
+        unittest.main(verbosity=2)

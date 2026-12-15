@@ -1,0 +1,4969 @@
+{
+ "layered": {
+  "checked_handoff": {
+   "agent": "claude",
+   "checks_heading": "## Checks (run {time} in `{cwd}`)",
+   "dir": "Calendar/Sessions",
+   "file": "{date} {project} handoff.md",
+   "file_again": "{date} {project} handoff {n}.md",
+   "files_section": "Files",
+   "frontmatter": "---\nname: {name}\ndescription: Checked handoff for {project} ({date}) - goal, state, files, changes, failed approaches, next step, verified against the repo.\ntype: session-handoff\nproject: {project}\nupdated: {date}\ntags: [{tags}]\n---\n",
+   "git_timeout_s": 20,
+   "labels": {
+    "bad_mark": "❌",
+    "branch": "branch `{branch}` at {head}",
+    "clean": "working tree clean",
+    "dirty": "{n} uncommitted file(s): {files}{more}",
+    "failed": "{n} check(s) failed:",
+    "file_missing": "`{path}` NOT FOUND",
+    "file_ok": "`{path}` exists",
+    "missing": "not saved: the draft is missing or has an empty section: {sections}",
+    "more": " (+{n} more)",
+    "no_git": "not a git repository (no git state recorded)",
+    "no_vault": "vault not found; nothing saved",
+    "ok_mark": "✅",
+    "saved": "saved checked handoff: {path}",
+    "test": "test `{cmd}` exited {code}\n\n```\n{tail}\n```"
+   },
+   "line": "checked handoff for {project}; next: {next} → [[{note}]]",
+   "max_dirty_listed": 15,
+   "next_chars": 140,
+   "next_section": "Next step",
+   "path_pattern": "(?m)^\\s*[-*]\\s+`([^`]+)`",
+   "required_sections": [
+    "Goal",
+    "Current state",
+    "Files",
+    "Changes",
+    "Failed approaches",
+    "Next step"
+   ],
+   "resume_heading": "## Resume prompt",
+   "resume_prompt": "Read [[{note}]] (a checked handoff). Re-run the Checks first, then continue from Next step. Do not retry anything listed under Failed approaches unless something has changed.",
+   "tags": [
+    "handoff",
+    "session",
+    "checked"
+   ],
+   "test_tail_lines": 15,
+   "test_timeout_s": 300,
+   "time_format": "%H:%M",
+   "title": "# {project} - checked handoff {date}"
+  },
+  "handoff_nudge": {
+   "model_levels": {
+    "[1m]": 600000
+   },
+   "nudge_at_tokens": 140000,
+   "off_env": "ATRIUM_HANDOFF_NUDGE",
+   "off_values": [
+    "0",
+    "off",
+    "false",
+    "no"
+   ],
+   "rearm_ratio": 0.5,
+   "reason": "Context is at about {tokens:,} tokens (nudge level {level:,}). Before carrying on, use the handoff skill now: write a checked handoff for project '{project}' (goal, current state, files, changes, failed approaches, next step) and save it with atrium.checked_handoff. Then tell Chuen in one line that it is saved and that he can /compact or /clear, and stop.",
+   "state_file": "Dev/handoff-nudge-state.json",
+   "usage_fields": [
+    "input_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens"
+   ]
+  },
+  "live.assets": {
+   "read_tries": 3,
+   "unavailable_status": 503,
+   "words": {
+    "restart_only": "The Atrium hub could not read its page files when it started (they were changing). Restart the hub to load them."
+   }
+  },
+  "live.backend": {
+   "check_s": 5,
+   "files_join": ", ",
+   "files_max": 3,
+   "files_more": "{what} and {n} more",
+   "restart": {
+    "creationflags": [
+     "CREATE_NEW_PROCESS_GROUP"
+    ],
+    "delay_s": 0.5,
+    "drop_args": [
+     "--open"
+    ],
+    "http_path": "/hub/restart",
+    "on": true,
+    "page_words": [
+     "button",
+     "confirm",
+     "restarting",
+     "failed"
+    ]
+   },
+   "roots": [
+    "atrium",
+    "orchestra"
+   ],
+   "skip": [
+    "test_*.py"
+   ],
+   "time_format": "%H:%M",
+   "words": {
+    "already": "The hub is already restarting.",
+    "busy": "Not now: a loop Start or Stop, or another button, is still being handled. Try again in a moment.",
+    "button": "Restart hub",
+    "confirm": "Restart the Atrium hub? Only this page's server restarts: coding loops, Orchestra and game mode keep running, and the page reconnects by itself.",
+    "failed": "Could not restart the hub: {why}",
+    "no_command": "Can't tell how this hub was started, so it can't restart itself. Restart it by hand.",
+    "off": "Restart hub is off in atrium/config.json",
+    "restarting": "Restarting the hub…",
+    "stale": "The hub's code changed at {changed} ({files}); it is still running what it loaded at {started}. Restart the hub to load it.",
+    "stale_newer_page": "The hub's code changed at {changed} ({files}) and this page is newer than the hub running it, so parts may be missing. Restart the hub to load it.",
+    "when_unknown": "an unknown time"
+   }
+  },
+  "live.board.allowance": {
+   "classes": {
+    "bad": "cd bad",
+    "ok": "cd sub",
+    "warn": "cd warn"
+   },
+   "colour": "var(--sub)",
+   "fit_h": 5,
+   "groups": [
+    {
+     "agent": "codex",
+     "label": "Codex",
+     "lanes": [
+      "codex"
+     ],
+     "loops": []
+    },
+    {
+     "agent": "claude",
+     "label": "Claude",
+     "lanes": [
+      "claude"
+     ],
+     "loops": [
+      "roblox",
+      "atrium"
+     ]
+    }
+   ],
+   "limit_left_pct": 2,
+   "limit_states": [
+    "limit"
+   ],
+   "min_samples": 3,
+   "min_span_min": 15,
+   "on": true,
+   "sleep_states": [
+    "sleeping"
+   ],
+   "stale_min": 90,
+   "window_names": {
+    "10080": "week",
+    "300": "5 h"
+   },
+   "window_other": "{h} h",
+   "words": {
+    "cant": "allowance rows could not be built ({why})",
+    "dur_d": "{d} d {h} h",
+    "dur_h": "{h} h {m} min",
+    "dur_m": "{m} min",
+    "few": "too few samples to forecast",
+    "heading": "Allowance (what the providers report)",
+    "join": " · ",
+    "lane_limited": "{who} lane limited until {time}",
+    "lane_out": "{left}% left in the {window} window",
+    "lane_plan": "Orchestra estimates {left}% left for the {who} lane",
+    "lasts": "lasts to the reset at this rate",
+    "left": "{left}% left · resets {reset} (in {in})",
+    "loop_limit": "{who} loop stopped at a usage limit",
+    "loop_sleeping": "{who} loop asleep until {time} for the reset",
+    "no_quota": "its logs report no allowance",
+    "no_samples": "no allowance seen in its logs yet",
+    "out": "used up · resets {reset} (in {in})",
+    "reset": "reset {time} since last seen: a fresh window",
+    "row_name": "{label} {window}",
+    "runs_out": "runs out ~{time} at this rate",
+    "shared": "shared by {users}",
+    "stale": "{left}% left when last seen {ago} ago · resets {reset}",
+    "steady": "not rising lately",
+    "unknown": "remaining unknown · {why}",
+    "unknown_held": "used up until {time} (from a reset record)",
+    "user_lane": "{label} lane",
+    "user_loop": "{name} loop",
+    "users_join": ", "
+   }
+  },
+  "live.board.compact": {
+   "compact_at": "phone",
+   "first": [
+    "needs_look",
+    "roadmaps",
+    "loop"
+   ],
+   "folds": {
+    "activity": true,
+    "lists": [
+     "done",
+     "changes"
+    ],
+    "loop_actions": true
+   },
+   "storage_key": "atrium-opened",
+   "vars": {
+    "tap": "44px"
+   },
+   "widths": {
+    "narrow": 900,
+    "phone": 560
+   },
+   "words": {
+    "activity": "The last {n} events"
+   }
+  },
+  "live.board.dive": {
+   "answer_chars": 600,
+   "away": {
+    "again": true,
+    "gap_ms": 2000
+   },
+   "colour": "accent",
+   "http_path": "/dive",
+   "line_chars": 200,
+   "lock_wait_s": 90,
+   "low_s": 5,
+   "module": "",
+   "on": true,
+   "page": {
+    "boot_mark": "__DIVE_BOOT__",
+    "bubbles": {
+     "count": 16,
+     "opacity": [
+      0.12,
+      0.4
+     ],
+     "rise_ms": [
+      9000,
+      21000
+     ],
+     "size_px": [
+      4,
+      14
+     ],
+     "sway_px": [
+      -26,
+      26
+     ]
+    },
+    "creatures": [
+     {
+      "box": "0 0 60 40",
+      "name": "plankton",
+      "says": "A drift of plankton goes by.",
+      "shapes": [
+       {
+        "cx": 12,
+        "cy": 20,
+        "fill": "#bfe9d9",
+        "r": 4,
+        "tag": "circle"
+       },
+       {
+        "cx": 26,
+        "cy": 11,
+        "fill": "#d8f3c9",
+        "r": 3,
+        "tag": "circle"
+       },
+       {
+        "cx": 31,
+        "cy": 28,
+        "fill": "#bfe9d9",
+        "r": 5,
+        "tag": "circle"
+       },
+       {
+        "cx": 44,
+        "cy": 17,
+        "fill": "#d8f3c9",
+        "r": 3.5,
+        "tag": "circle"
+       },
+       {
+        "cx": 51,
+        "cy": 30,
+        "fill": "#bfe9d9",
+        "r": 2.5,
+        "tag": "circle"
+       },
+       {
+        "d": "M8 20q-4-3-7 0M27 26q-4-3-7 1M41 16q-3-4-7-2",
+        "fill": "none",
+        "stroke": "#bfe9d9",
+        "stroke-linecap": "round",
+        "stroke-width": 1.2,
+        "tag": "path"
+       }
+      ],
+      "vars": {
+       "cr-bob": "5px",
+       "cr-ms": "11000ms",
+       "cr-o": "0.85",
+       "cr-top": "16%",
+       "cr-w": "clamp(56px, 8vw, 96px)"
+      }
+     },
+     {
+      "box": "0 0 80 44",
+      "name": "reef fish",
+      "says": "A reef fish darts past.",
+      "shapes": [
+       {
+        "d": "M24 22L4 7l5 15-5 15z",
+        "fill": "#e58f3f",
+        "tag": "path"
+       },
+       {
+        "d": "M34 11q10-10 20-1z",
+        "fill": "#e58f3f",
+        "tag": "path"
+       },
+       {
+        "cx": 44,
+        "cy": 22,
+        "fill": "#f2a65a",
+        "rx": 25,
+        "ry": 13,
+        "tag": "ellipse"
+       },
+       {
+        "d": "M38 10q7 12 0 24M50 10q7 12 0 24",
+        "fill": "none",
+        "stroke": "#fbe3c2",
+        "stroke-linecap": "round",
+        "stroke-width": 3.5,
+        "tag": "path"
+       },
+       {
+        "cx": 60,
+        "cy": 19,
+        "fill": "#10222e",
+        "r": 2.6,
+        "tag": "circle"
+       }
+      ],
+      "vars": {
+       "cr-bob": "6px",
+       "cr-ms": "8000ms",
+       "cr-o": "0.95",
+       "cr-top": "22%",
+       "cr-w": "clamp(72px, 10vw, 128px)"
+      }
+     },
+     {
+      "box": "0 0 60 82",
+      "name": "jellyfish",
+      "says": "A jellyfish pulses by.",
+      "shapes": [
+       {
+        "d": "M16 33q-6 14 0 24q5 10-1 19M26 34q5 14-1 26q-4 8 1 16M35 34q-5 13 1 25q4 9-1 17M44 33q6 13 0 24q-5 10 1 19",
+        "fill": "none",
+        "stroke": "#b993ea",
+        "stroke-linecap": "round",
+        "stroke-width": 2,
+        "tag": "path"
+       },
+       {
+        "d": "M8 34Q8 6 30 6Q52 6 52 34Q41 28 30 34Q19 28 8 34z",
+        "fill": "#c9a7f0",
+        "tag": "path"
+       },
+       {
+        "d": "M17 24q4-10 13-11",
+        "fill": "none",
+        "stroke": "#efe2ff",
+        "stroke-linecap": "round",
+        "stroke-width": 2,
+        "tag": "path"
+       }
+      ],
+      "vars": {
+       "cr-bob": "9px",
+       "cr-ms": "12000ms",
+       "cr-o": "0.9",
+       "cr-top": "18%",
+       "cr-w": "clamp(60px, 8vw, 104px)"
+      }
+     },
+     {
+      "box": "0 0 112 44",
+      "name": "squid",
+      "says": "A squid jets through the dark.",
+      "shapes": [
+       {
+        "d": "M34 18q-14-7-31-3M33 21q-16-1-31 3M33 24q-15 3-29 7M34 27q-12 7-25 12",
+        "fill": "none",
+        "stroke": "#d4627b",
+        "stroke-linecap": "round",
+        "stroke-width": 2.4,
+        "tag": "path"
+       },
+       {
+        "d": "M86 22l12-13 10 13-10 13z",
+        "fill": "#d4627b",
+        "tag": "path"
+       },
+       {
+        "d": "M42 22Q60 3 104 22Q60 41 42 22z",
+        "fill": "#e2748b",
+        "tag": "path"
+       },
+       {
+        "cx": 40,
+        "cy": 22,
+        "fill": "#e2748b",
+        "rx": 9,
+        "ry": 8,
+        "tag": "ellipse"
+       },
+       {
+        "cx": 42,
+        "cy": 19,
+        "fill": "#f6f1e7",
+        "r": 3,
+        "tag": "circle"
+       },
+       {
+        "cx": 43,
+        "cy": 19,
+        "fill": "#10222e",
+        "r": 1.4,
+        "tag": "circle"
+       }
+      ],
+      "vars": {
+       "cr-bob": "5px",
+       "cr-ms": "7000ms",
+       "cr-o": "0.95",
+       "cr-top": "24%",
+       "cr-w": "clamp(96px, 14vw, 176px)"
+      }
+     },
+     {
+      "box": "0 0 100 64",
+      "name": "anglerfish",
+      "says": "An anglerfish's lantern glows.",
+      "shapes": [
+       {
+        "d": "M18 36L2 21l5 15-5 15z",
+        "fill": "#4a6079",
+        "tag": "path"
+       },
+       {
+        "d": "M14 36Q16 14 46 12Q78 12 86 34Q80 55 48 57Q22 56 14 36z",
+        "fill": "#5a7290",
+        "tag": "path"
+       },
+       {
+        "d": "M88 33Q74 40 60 37Q72 49 85 45z",
+        "fill": "#0d1722",
+        "tag": "path"
+       },
+       {
+        "d": "M63 39l3 4 3-4 3 4 3-4 3 4 3-4",
+        "fill": "none",
+        "stroke": "#e9eef2",
+        "stroke-linejoin": "round",
+        "stroke-width": 1.3,
+        "tag": "path"
+       },
+       {
+        "cx": 66,
+        "cy": 25,
+        "fill": "#e9eef2",
+        "r": 3.4,
+        "tag": "circle"
+       },
+       {
+        "cx": 67,
+        "cy": 25,
+        "fill": "#0d1722",
+        "r": 1.5,
+        "tag": "circle"
+       },
+       {
+        "d": "M54 13Q62 0 84 8",
+        "fill": "none",
+        "stroke": "#5a7290",
+        "stroke-linecap": "round",
+        "stroke-width": 1.8,
+        "tag": "path"
+       },
+       {
+        "cx": 86,
+        "cy": 9,
+        "fill": "#ffe08a",
+        "opacity": 0.25,
+        "r": 7,
+        "tag": "circle"
+       },
+       {
+        "cx": 86,
+        "cy": 9,
+        "fill": "#ffe08a",
+        "r": 3.4,
+        "tag": "circle"
+       }
+      ],
+      "vars": {
+       "cr-bob": "4px",
+       "cr-ms": "10000ms",
+       "cr-o": "1",
+       "cr-top": "20%",
+       "cr-w": "clamp(96px, 13vw, 168px)"
+      }
+     },
+     {
+      "box": "0 0 150 72",
+      "name": "lantern ray",
+      "says": "A lantern ray glides out of the trench. Few ever see one.",
+      "shapes": [
+       {
+        "d": "M74 36Q40 33 4 38",
+        "fill": "none",
+        "stroke": "#7f93f0",
+        "stroke-linecap": "round",
+        "stroke-width": 2,
+        "tag": "path"
+       },
+       {
+        "d": "M142 36Q104 8 60 3Q80 24 72 36Q80 48 60 69Q104 64 142 36z",
+        "fill": "#5b6fd6",
+        "tag": "path"
+       },
+       {
+        "d": "M138 36Q110 26 78 36Q110 46 138 36z",
+        "fill": "#7f93f0",
+        "tag": "path"
+       },
+       {
+        "cx": 84,
+        "cy": 18,
+        "fill": "#aef0ff",
+        "r": 2.6,
+        "tag": "circle"
+       },
+       {
+        "cx": 98,
+        "cy": 23,
+        "fill": "#aef0ff",
+        "r": 2.2,
+        "tag": "circle"
+       },
+       {
+        "cx": 112,
+        "cy": 28,
+        "fill": "#aef0ff",
+        "r": 1.8,
+        "tag": "circle"
+       },
+       {
+        "cx": 84,
+        "cy": 54,
+        "fill": "#aef0ff",
+        "r": 2.6,
+        "tag": "circle"
+       },
+       {
+        "cx": 98,
+        "cy": 49,
+        "fill": "#aef0ff",
+        "r": 2.2,
+        "tag": "circle"
+       },
+       {
+        "cx": 112,
+        "cy": 44,
+        "fill": "#aef0ff",
+        "r": 1.8,
+        "tag": "circle"
+       },
+       {
+        "cx": 130,
+        "cy": 34,
+        "fill": "#0d1722",
+        "r": 1.6,
+        "tag": "circle"
+       }
+      ],
+      "vars": {
+       "cr-bob": "8px",
+       "cr-ms": "13000ms",
+       "cr-o": "1",
+       "cr-top": "18%",
+       "cr-w": "clamp(140px, 22vw, 280px)"
+      }
+     }
+    ],
+    "data_path": "/dive/data",
+    "date_format": {
+     "day": "numeric",
+     "month": "short"
+    },
+    "file": "dive.html",
+    "hub_path": "/",
+    "lang": "en",
+    "number_locale": "en-GB",
+    "on": true,
+    "path": "/dive",
+    "ring": {
+     "amber_s": 10,
+     "box": 100,
+     "r": 44,
+     "red_s": 5
+    },
+    "send": [
+     "hub_path",
+     "title",
+     "lang",
+     "number_locale",
+     "date_format",
+     "theme",
+     "themes",
+     "vars",
+     "ring",
+     "timing",
+     "bubbles",
+     "creatures",
+     "words"
+    ],
+    "theme": "dark",
+    "themes": {
+     "dark": {
+      "sea": [
+       {
+        "at": 0,
+        "bottom": "#0b4466",
+        "top": "#125f82"
+       },
+       {
+        "at": 0.03,
+        "bottom": "#093a5a",
+        "top": "#0f5475"
+       },
+       {
+        "at": 0.1,
+        "bottom": "#072c49",
+        "top": "#0c4567"
+       },
+       {
+        "at": 0.25,
+        "bottom": "#051d35",
+        "top": "#09304f"
+       },
+       {
+        "at": 0.5,
+        "bottom": "#030f20",
+        "top": "#061f38"
+       },
+       {
+        "at": 1,
+        "bottom": "#00030a",
+        "top": "#020a17"
+       }
+      ],
+      "vars": {
+       "accent": "#ffd166",
+       "bad": "#ffa193",
+       "bubble": "rgba(255, 255, 255, 0.55)",
+       "field": "rgba(3, 16, 30, 0.35)",
+       "focus": "#ffffff",
+       "gauge-fill": "#ffd166",
+       "gauge-track": "rgba(255, 255, 255, 0.18)",
+       "line": "rgba(255, 255, 255, 0.16)",
+       "ok": "#8fe3b0",
+       "on-accent": "#1b1400",
+       "panel": "rgba(3, 16, 30, 0.58)",
+       "ray": "rgba(255, 255, 255, 0.10)",
+       "ring": "#eef6fb",
+       "ring-track": "rgba(255, 255, 255, 0.18)",
+       "sub": "#c5d9e5",
+       "text": "#eef6fb",
+       "warn": "#ffc857"
+      }
+     }
+    },
+    "timing": {
+     "gauge_ease": 3,
+     "gauge_ms": 1600,
+     "tick_ms": 100
+    },
+    "title": "Don's dive",
+    "vars": {
+     "deck-w": "680px",
+     "ease": "cubic-bezier(.22, 1, .36, 1)",
+     "ease-bob": "ease-in-out",
+     "ease-tick": "linear",
+     "field-h": "56px",
+     "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",
+     "fs-lg": "clamp(20px, 3.2vw, 28px)",
+     "fs-md": "16px",
+     "fs-ring": "clamp(18px, 4vh, 26px)",
+     "fs-sm": "14px",
+     "fs-xl": "clamp(40px, 9vw, 76px)",
+     "fs-xs": "12px",
+     "fw": "400",
+     "fw-bold": "600",
+     "fw-mid": "500",
+     "gauge-bar": "6px",
+     "gauge-dot": "14px",
+     "gauge-w": "84px",
+     "lh": "1.45",
+     "lh-tight": "1.15",
+     "q-min": "240px",
+     "rad": "14px",
+     "rad-ctl": "10px",
+     "ray-fade": "6",
+     "ray-h": "45vh",
+     "ring-size": "clamp(64px, 16vh, 104px)",
+     "ring-stroke": "7",
+     "row-n": "24px",
+     "slide": "28px",
+     "sp-1": "4px",
+     "sp-2": "8px",
+     "sp-3": "12px",
+     "sp-4": "16px",
+     "sp-5": "24px",
+     "sp-6": "32px",
+     "t-bob": "1500ms",
+     "t-fade": "420ms",
+     "t-fast": "160ms",
+     "t-pulse": "1300ms",
+     "t-slide": "520ms",
+     "t-stagger": "70ms",
+     "t-tick": "100ms",
+     "tap": "44px",
+     "track-big": "-0.02em"
+    },
+    "words": {
+     "answer_label": "Your answer",
+     "back": "Back to the hub",
+     "best": "Best depth {best} m, {date}",
+     "busy": {
+      "again": "Putting that prompt back",
+      "answer": "Don is marking your answer",
+      "expired": "Time is up",
+      "load": "Finding today's dive",
+      "mark": "Don is marking again",
+      "next": "Don is writing the next prompt",
+      "start": "Don is drawing the dive"
+     },
+     "count": "{n} of {of}",
+     "depth": "{depth} m",
+     "depth_max": "{max} m",
+     "empty": "Type an answer first.",
+     "failed": "The dive did not get through: {why}",
+     "final_depth": "{depth} m",
+     "final_head": "Today's dive",
+     "final_of": "of {max} m · {points} points",
+     "finish": "See the dive",
+     "gauge_label": "Depth {depth} m of {max} m",
+     "hint": "{key} to answer",
+     "intro": {
+      "none": "{count} open prompts, {seconds} seconds each, one answer each. Don marks each one from your notes as you go. A deeper answer scores more, down to {max} m. One scored dive a day.",
+      "open": "Today's dive is drawn: {count} prompts, {seconds} seconds each.",
+      "running": "Today's dive is under way: prompt {n} of {count} is next, {depth} m so far.",
+      "unmarked": "{unmarked} answer(s) still to mark, {depth} m so far."
+     },
+     "intro_head": "Don's dive",
+     "left": "{s}",
+     "load_failed": "Can't reach the hub: {why}",
+     "mark": "Mark again",
+     "meta": "{module} · {topic}",
+     "next": "Next prompt",
+     "no_answer": "No answer",
+     "no_best": "No best depth yet",
+     "no_streak": "No streak yet",
+     "placeholder": "One answer",
+     "points": "+{points} points · {metres} m deeper",
+     "resume": "Carry on",
+     "retry": "Try again",
+     "row": "{topic}",
+     "row_metres": "{metres} m",
+     "seconds_label": "{s} seconds left",
+     "sources": "From {sources}",
+     "sources_join": ", ",
+     "start": "Dive",
+     "streak": "{n} days in a row",
+     "streak_one": "1 day in a row",
+     "submit": "Answer",
+     "tomorrow": "One scored dive a day. The next one opens tomorrow.",
+     "yours": "You said: {answer}"
+    }
+   },
+   "page_words": {
+    "answer_label": "Your answer",
+    "busy": "{action}: Don is on it",
+    "close": "Close",
+    "depth": "{depth} m of {max} m",
+    "failed": "The dive did not get through: {why}",
+    "left": "{s} s",
+    "mark": "Mark again",
+    "meta": "{n} of {of} · {module} · {topic}",
+    "next": "Next prompt",
+    "no_answer": "No answer",
+    "placeholder": "One answer",
+    "sources": "From {sources}",
+    "sources_join": ", ",
+    "submit": "Answer",
+    "time_up": "Time is up",
+    "unseen": "Putting that prompt back",
+    "yours": "You said: {answer}"
+   },
+   "result_class": {
+    "expired": "bad",
+    "marked": "ok",
+    "refused": "",
+    "unmarked": "",
+    "wrong": "bad"
+   },
+   "said_s": 60,
+   "state_class": {
+    "done": "",
+    "none": "idle",
+    "open": "run",
+    "running": "run",
+    "unmarked": "warn"
+   },
+   "submit_key": "Enter",
+   "tick_ms": 200,
+   "words": {
+    "best": "best {best} m ({date})",
+    "busy": "Don is still on the last press; try again in a moment.",
+    "confirm_start": "Start today's dive?\n\n{count} open prompts, {seconds} s each, one answer each. Don marks each one from your notes as you go. One scored dive a day.",
+    "mark": "Mark again",
+    "no_best": "no best depth yet",
+    "off": "The Dive card is off (live.board.dive.on in atrium/config.json).",
+    "page_link": "Full screen",
+    "results": "Today's answers",
+    "resume": "Carry on",
+    "row": "{topic}: {explanation}",
+    "row_n": "{n}",
+    "start": "Dive",
+    "state": {
+     "done": "Today's dive: {depth} m of {max} m",
+     "none": "No dive yet today: {count} prompts, {seconds} s each",
+     "open": "Today's dive is drawn: {count} prompts, {seconds} s each",
+     "running": "Prompt {n} of {count} · {depth} m so far",
+     "unmarked": "{unmarked} answer(s) still to mark · {depth} m so far"
+    }
+   }
+  },
+  "live.board.focus": {
+   "cards": [
+    "do_next",
+    "today",
+    "needs_look"
+   ],
+   "days_off": null,
+   "due": "li[data-today=\"due\"]",
+   "due_attr": "data-sg",
+   "due_card": "today",
+   "due_fallback": 1,
+   "folds": "details[data-fold], details[data-src], details.why-these",
+   "keep": "[data-focus-pick], [data-focus-due], li[data-today=\"failed\"], li[data-need-alert]",
+   "on": true,
+   "override": "boundary",
+   "pick": "li.sg.study",
+   "pick_card": "do_next",
+   "pick_fallback": "li.sg",
+   "rows": {
+    "do_next": "ul.do-next > li",
+    "needs_look": "ul.needs > li",
+    "today": "ul > li"
+   },
+   "slots": null,
+   "storage_key": "atrium-focus",
+   "words": {
+    "day_off": "none today, a day off",
+    "label_off": "Focus",
+    "label_on": "Focus until {to}",
+    "midnight": "midnight",
+    "no_slots": "none set",
+    "slot": "{from} to {to}",
+    "slots_join": ", ",
+    "title_hand_off": "Focus off by hand until {to}. Press to go back to your slots",
+    "title_hand_on": "Focus on by hand until {to}. Press to go back to your slots",
+    "title_off": "Study focus: only the study task, its deadline and what failed. Comes on by itself in your study slots ({slots})",
+    "title_slot": "In your study slot until {to}. Press to leave focus until then"
+   }
+  },
+  "live.board.freshness": {
+   "ages": [
+    [
+     86400,
+     "{n} d"
+    ],
+    [
+     3600,
+     "{n} h"
+    ],
+    [
+     60,
+     "{n} min"
+    ]
+   ],
+   "cards": {
+    "activity": [
+     "runner_log"
+    ],
+    "credits": [
+     "state"
+    ],
+    "cursors": [
+     "running",
+     "worktrees"
+    ],
+    "do_next": [
+     "tasks",
+     "notes"
+    ],
+    "funds": [
+     "funds"
+    ],
+    "lanes": [
+     "state",
+     "runner_log",
+     "running"
+    ],
+    "limits": [
+     "state",
+     "running",
+     "ledger",
+     "loops"
+    ],
+    "local": [
+     "local",
+     "runner_log"
+    ],
+    "loop": [
+     "loops"
+    ],
+    "markets": [
+     "markets"
+    ],
+    "merged": [
+     "state",
+     "runner_log"
+    ],
+    "needs_look": [
+     "tasks",
+     "loops"
+    ],
+    "progress": [
+     "state",
+     "spend"
+    ],
+    "projects": [
+     "hot"
+    ],
+    "roadmaps": [
+     "roadmaps",
+     "loops"
+    ],
+    "sponsors": [
+     "sponsors"
+    ],
+    "today": [
+     "state",
+     "runner_log",
+     "loops"
+    ],
+    "tokens": [
+     "state",
+     "ledger"
+    ],
+    "tree": [
+     "hot",
+     "tasks",
+     "roadmaps"
+    ],
+    "up_next": [
+     "tasks"
+    ]
+   },
+   "class": "src",
+   "classes": {
+    "failed": "bad",
+    "frozen": "idle",
+    "live": "",
+    "ok": "",
+    "paused": "idle",
+    "stale": "warn",
+    "unknown": "idle"
+   },
+   "order": [
+    "failed",
+    "stale",
+    "ok",
+    "unknown",
+    "paused",
+    "live"
+   ],
+   "paused": {
+    "class": "top-line",
+    "join": ", ",
+    "notice": "{idle} · so {names} last changed {age} ago; the cards show them as they were",
+    "sources": [
+     "state",
+     "runner_log"
+    ]
+   },
+   "sources": {
+    "funds": {
+     "name": "funds.json",
+     "path": "hub/funds.json",
+     "read": "json",
+     "root": "review",
+     "stale_after_s": 1209600
+    },
+    "hot": {
+     "name": "hot.md",
+     "path": "hot.md",
+     "read": "text",
+     "root": "vault",
+     "stale_after_s": 1209600
+    },
+    "ledger": {
+     "name": "the token ledger",
+     "path": "{ledger}",
+     "read": "json",
+     "root": "review",
+     "stale_after_s": 86400
+    },
+    "local": {
+     "kind": "live",
+     "name": "Ollama and the GPU"
+    },
+    "loops": {
+     "kind": "loops",
+     "name": "the loop logs",
+     "read": "any",
+     "stale_after_s": null
+    },
+    "markets": {
+     "name": "markets.json",
+     "path": "hub/markets.json",
+     "read": "json",
+     "root": "review",
+     "stale_after_s": 129600
+    },
+    "notes": {
+     "kind": "unknown",
+     "name": "the Do next notes",
+     "no_time": "several notes, each read again when it changes: no one time for them all"
+    },
+    "roadmaps": {
+     "kind": "projects",
+     "name": "the project roadmaps and repos",
+     "read": "any",
+     "stale_after_s": null
+    },
+    "runner_log": {
+     "name": "runner.log",
+     "path": "runner.log",
+     "read": "text",
+     "root": "review",
+     "stale_after_s": 21600
+    },
+    "running": {
+     "kind": "live",
+     "name": "the running tasks and lane slots",
+     "tables": [
+      "running",
+      "usage"
+     ]
+    },
+    "spend": {
+     "kind": "live",
+     "name": "the spend table",
+     "tables": [
+      "spend"
+     ]
+    },
+    "sponsors": {
+     "name": "the sponsor tracker export",
+     "path": "Atlas/Clubs/KCLMSoc/Sponsor tracker.csv",
+     "read": "text",
+     "root": "vault",
+     "stale_after_s": 604800
+    },
+    "state": {
+     "name": "state.json",
+     "path": "state.json",
+     "read": "json",
+     "root": "review",
+     "stale_after_s": 21600
+    },
+    "tasks": {
+     "name": "the task folders",
+     "path": [
+      "queue",
+      "parked"
+     ],
+     "root": "review",
+     "stale_after_s": null,
+     "tables": [
+      "tasks",
+      "waiting"
+     ]
+    },
+    "worktrees": {
+     "kind": "live",
+     "name": "the worktrees"
+    }
+   },
+   "time_other": "%d %b %H:%M",
+   "time_today": "%H:%M",
+   "words": {
+    "age_now": "under a minute",
+    "built": "card built {time} (the header’s time); the times above are its sources’ own",
+    "more": " · {n} more",
+    "no_time": "no time of its own",
+    "row_failed": "{name}: can’t read it ({why})",
+    "row_frozen": "Game mode is on: nothing is read again until it is off, so these times are from the last build",
+    "row_last_read": " · last read {read}",
+    "row_live": "{name}: asked afresh at every build, no time of its own",
+    "row_never_read": " · not read since the hub started",
+    "row_ok": "{name}: written {time} · {age} ago · read {read}",
+    "row_paused": " · Orchestra is paused, so it is not written",
+    "row_stale": " · older than {limit}",
+    "row_unknown": "{name}: read {read} · {why}",
+    "row_written": " · written {time}, {age} ago",
+    "sum_failed": "can’t read {name}{more}",
+    "sum_frozen": "frozen by game mode since {time}",
+    "sum_frozen_unknown": "frozen by game mode",
+    "sum_live": "read live",
+    "sum_ok": "sources · oldest {age} ({name})",
+    "sum_one": "{name} · {age} old",
+    "sum_paused": "as of Orchestra's pause",
+    "sum_stale": "{name} is {age} old{more}",
+    "sum_unknown": "source time unknown",
+    "why_table": "the {table} table: {why}"
+   }
+  },
+  "live.board.keats": {
+   "anchor": "keats-pull",
+   "argv": [
+    "{python}",
+    "-u",
+    "-m",
+    "keats",
+    "pull",
+    "--unattended"
+   ],
+   "check_s": 1.5,
+   "console_log": "pull-console.log",
+   "http_path": "/keats-pull",
+   "line_chars": 160,
+   "lock_wait_s": 10,
+   "log_lines": 8,
+   "on": true,
+   "pending_s": 30,
+   "python": ".venv/Scripts/python.exe",
+   "said_s": 60,
+   "state_class": {
+    "done": "idle",
+    "ended": "bad",
+    "failed": "bad",
+    "login": "warn",
+    "never": "idle",
+    "running": "run",
+    "starting": "run",
+    "unknown": "warn"
+   },
+   "time_other": "%d %b %H:%M",
+   "time_today": "%H:%M",
+   "words": {
+    "busy": "{action}: asked for, waiting for the hub",
+    "confirm_pull": "Pull new KEATS files into the vault now?\n\nIt runs python -m keats pull in the background (no window) and commits only the files it adds.",
+    "contract": "{text}",
+    "exited": "KEATS pull ended at once (exit {code}); see its log.",
+    "failed": "Pull KEATS failed: {why}",
+    "finished": "KEATS pull finished at once; see its log.",
+    "log_head": "Last pull's log ({path})",
+    "name": "KEATS pull",
+    "no_log": "No log yet ({path}).",
+    "no_python": "No Python at {path}.",
+    "off": "Pull KEATS is off (live.board.keats.on in atrium/config.json).",
+    "pull": "Pull KEATS",
+    "running": "A KEATS pull is already running.",
+    "said": "{said}",
+    "started": "KEATS pull started; its log shows here as it goes.",
+    "state": {
+     "done": "last pull {time}",
+     "ended": "pull from {time} stopped without finishing",
+     "failed": "last pull {time} failed",
+     "login": "sign-in needed ({time})",
+     "never": "no pull yet",
+     "running": "pulling since {time}",
+     "starting": "starting",
+     "unknown": "can't read the pull's state"
+    }
+   }
+  },
+  "live.board.layout": {
+   "columns": {
+    "narrow": 2,
+    "phone": 1,
+    "wide": 4
+   },
+   "count": {
+    "do_next": {
+     "inner": "ul.do-next",
+     "items": "ul.do-next > li",
+     "max": 4,
+     "min": 1,
+     "per": 1
+    }
+   },
+   "default_width": "wide",
+   "fill": true,
+   "fit": true,
+   "light": {
+    "chars": 160,
+    "except": [
+     "tree",
+     "cursors",
+     "dive"
+    ],
+    "skip": "h3, details[data-src], .sg-mode",
+    "span": 1
+   },
+   "on": true,
+   "rings": {
+    "columns": {
+     "narrow": 2,
+     "phone": 1,
+     "wide": 5
+    },
+    "join": " · ",
+    "lead": "{idle}",
+    "quiet_span": 2,
+    "text": "{value} {label}"
+   },
+   "row_px": 4,
+   "spans": {
+    "span2": 2,
+    "span4": 4
+   }
+  },
+  "live.board.look": {
+   "bars": ".bar i",
+   "legend": [
+    {
+     "class": "",
+     "text": "ok or running"
+    },
+    {
+     "class": "warn",
+     "text": "waiting"
+    },
+    {
+     "class": "bad",
+     "text": "needs a look"
+    },
+    {
+     "class": "idle",
+     "text": "idle"
+    }
+   ],
+   "vars": {
+    "alert-edge": "48%",
+    "alert-fill": "4%",
+    "bar-h": "8px",
+    "btn-h": "32px",
+    "chev": "6px",
+    "chev-drop": "3px",
+    "chev-stroke": "1.5px",
+    "col-name": "88px",
+    "col-name-wide": "152px",
+    "col-proj": "220px",
+    "col-time": "56px",
+    "col-val": "112px",
+    "col-val-wide": "232px",
+    "corner": "squircle",
+    "corner-scale": "1.45",
+    "ctl-h": "36px",
+    "dot": "8px",
+    "dot-drop": ".42em",
+    "ease": "cubic-bezier(.22,1,.36,1)",
+    "ease-tick": "linear",
+    "focus-w": "2px",
+    "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",
+    "fs-big": "40px",
+    "fs-lg": "16px",
+    "fs-md": "14px",
+    "fs-sm": "13px",
+    "fs-title": "28px",
+    "fs-xl": "20px",
+    "fs-xs": "12px",
+    "fw": "400",
+    "fw-bold": "600",
+    "fw-mid": "500",
+    "hair": "1px",
+    "head-min": "360px",
+    "icon": "16px",
+    "lane-h": "152px",
+    "lh": "1.45",
+    "lh-tight": "1.15",
+    "lift": "0 1px 2px",
+    "lift-drawer": "-16px 0 48px",
+    "lift-float": "0 8px 24px",
+    "mono": "\"Cascadia Mono\", ui-monospace, \"SF Mono\", Consolas, monospace",
+    "nudge": "2px",
+    "press": ".98",
+    "prog-h": "4px",
+    "pulse-r": "6px",
+    "q-w": "208px",
+    "rad-card": "16px",
+    "rad-ctl": "10px",
+    "rad-key": "4px",
+    "rad-row": "8px",
+    "rad-tag": "6px",
+    "ring": "64px",
+    "rise": "6px",
+    "row-h": "36px",
+    "small-drop": ".08em",
+    "sp-1": "4px",
+    "sp-2": "8px",
+    "sp-3": "12px",
+    "sp-4": "16px",
+    "sp-5": "20px",
+    "sp-6": "24px",
+    "sp-8": "32px",
+    "t-fast": "160ms",
+    "t-fill": "600ms",
+    "t-pulse": "1800ms",
+    "t-tick": "1000ms",
+    "tile-h": "120px",
+    "tip-w": "280px",
+    "today-title-max": "50%",
+    "track-big": "-0.02em"
+   }
+  },
+  "live.board.loop": {
+   "action_chars": 110,
+   "action_pattern": "^\\s*>\\s+(?P<tool>\\S+)\\s*(?P<arg>.*)$",
+   "anchor": "loop-{key}",
+   "buttons": {
+    "check_s": 1.0,
+    "clear_stop_on_start": true,
+    "http_path": "/loop",
+    "lock_wait_s": 30,
+    "new_console": true,
+    "on": true,
+    "page_words": [
+     "failed",
+     "busy"
+    ],
+    "pending_s": 120,
+    "said_s": 90,
+    "stop_text": "Stop asked for from the Atrium hub at {time}\n",
+    "stop_time": "%Y-%m-%d %H:%M:%S"
+   },
+   "dir": ".claude-loop",
+   "events": [
+    {
+     "event": "started",
+     "pattern": "^loop started; waiting for nothing"
+    },
+    {
+     "event": "waiting",
+     "pattern": "^loop started"
+    },
+    {
+     "event": "ended",
+     "pattern": "^session (?P<n>\\d+) ended rc=(?P<rc>\\S+); item (?P<result>.+)$"
+    },
+    {
+     "event": "session",
+     "pattern": "^session (?P<n>\\d+)(?: \\((?P<model>[^)]*)\\))?: (?P<item>.*)$"
+    },
+    {
+     "event": "fallback",
+     "pattern": "^usage limit reached on (?P<model>\\S+) .*carrying on with (?P<next>\\S+)"
+    },
+    {
+     "event": "sleep",
+     "pattern": "^usage limit reached.*sleeping (?P<min>\\d+) min"
+    },
+    {
+     "event": "limit",
+     "pattern": "^usage limit reached"
+    },
+    {
+     "event": "stop_file",
+     "pattern": "^STOP file found"
+    },
+    {
+     "event": "done",
+     "pattern": "^roadmap done"
+    },
+    {
+     "event": "stuck",
+     "pattern": "^same item not done twice"
+    },
+    {
+     "event": "max",
+     "pattern": "^max_sessions reached"
+    }
+   ],
+   "exited_state": "exited",
+   "gone_after_s": {
+    "ended": 300,
+    "fallback": 300,
+    "started": 300
+   },
+   "item_chars": 90,
+   "lane": {
+    "lane": "claude",
+    "working_states": [
+     "starting",
+     "building",
+     "quiet"
+    ]
+   },
+   "line_pattern": "^(?P<stamp>\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}) (?P<rest>.*)$",
+   "live_states": [
+    "starting",
+    "waiting",
+    "building",
+    "sleeping"
+   ],
+   "log_file": "loop.log",
+   "log_lines": 400,
+   "max_actions": 5,
+   "never_state": "never",
+   "observe": {
+    "per_build": true
+   },
+   "on_item_states": [
+    "building",
+    "quiet"
+   ],
+   "process": {
+    "cache_s": 15,
+    "command": {
+     "argv": [
+      "powershell",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' } | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; name = $_.Name; cmdline = $_.CommandLine; created = $_.CreationDate.ToString('yyyy-MM-ddTHH:mm:ss') } } | ConvertTo-Json -Compress"
+     ],
+     "created_format": "%Y-%m-%dT%H:%M:%S",
+     "split_pattern": "\"([^\"]*)\"|(\\S+)",
+     "timeout_s": 20
+    },
+    "exit_grace_s": 30,
+    "name_pattern": "(?i)^python[\\w.]*$",
+    "newer_s": 5,
+    "repo_flag": "--repo",
+    "script_pattern": "(?i)(^|[\\\\/])fable_loop\\.py$",
+    "script_repo_parents": 1,
+    "sources": [
+     "psutil",
+     "command"
+    ],
+    "start_when_unknown": false
+   },
+   "projects": [
+    {
+     "key": "roblox",
+     "name": "Steal a Specimen",
+     "repo": "~/GitHub/steal-a-specimen",
+     "start": {
+      "argv": [
+       "python",
+       "-u",
+       "tools/fable_loop.py"
+      ],
+      "cwd": "~/GitHub/steal-a-specimen"
+     }
+    },
+    {
+     "key": "atrium",
+     "name": "Atrium hub",
+     "repo": ".",
+     "start": {
+      "argv": [
+       "python",
+       "-u",
+       "tools/fable_loop.py",
+       "--repo",
+       "{repo}"
+      ],
+      "cwd": "~/GitHub/steal-a-specimen"
+     }
+    }
+   ],
+   "quiet_min": 30,
+   "quiet_state": "quiet",
+   "session_event": "session",
+   "session_glob": "session-*.log",
+   "session_tail_lines": 300,
+   "sleep_event": "sleep",
+   "stamp_format": "%Y-%m-%d %H:%M:%S",
+   "starting_state": "starting",
+   "state_class": {
+    "building": "run",
+    "done": "idle",
+    "exited": "bad",
+    "limit": "bad",
+    "never": "idle",
+    "quiet": "warn",
+    "sleeping": "warn",
+    "starting": "run",
+    "stopped": "idle",
+    "stuck": "bad",
+    "unknown": "warn",
+    "waiting": "warn"
+   },
+   "states": {
+    "done": "done",
+    "ended": "building",
+    "fallback": "building",
+    "limit": "limit",
+    "max": "stopped",
+    "session": "building",
+    "sleep": "sleeping",
+    "started": "starting",
+    "stop_file": "stopped",
+    "stuck": "stuck",
+    "waiting": "waiting"
+   },
+   "stop_file": "STOP",
+   "stop_states": [
+    "starting",
+    "waiting",
+    "building",
+    "sleeping",
+    "quiet",
+    "unknown"
+   ],
+   "time_other": "%d %b %H:%M",
+   "time_today": "%H:%M",
+   "unknown_after_s": {
+    "waiting": 3600
+   },
+   "unknown_state": "unknown",
+   "wake_grace_min": 10,
+   "words": {
+    "actions": "Last actions · {file} · {time}",
+    "already_stop": "A STOP file was already in place for {name}",
+    "busy": "{action}: asked for, waiting for the hub",
+    "busy_server": "Not done: another Start or Stop for {name} is still being carried out",
+    "confirm_start": "Start the Claude Code loop for {name}?\n\nIt opens a console window and works through the roadmap until it is done or the usage limit is hit.",
+    "dur_h": "{h} h {m} min",
+    "dur_min": "{m} min",
+    "exited": "The loop for {name} exited at once (code {code}); nothing is running",
+    "exited_kept": "The loop for {name} exited at once (code {code}); nothing is running · the STOP file was put back",
+    "failed": "The loop button failed: {why}",
+    "item": "Building now",
+    "join": " · ",
+    "lane_more": "+{n} more",
+    "lane_since": "since {time} · {dur}",
+    "lane_task": "Loop: {name}",
+    "lane_where": "{folder} · {branch}",
+    "last_item": "Last item",
+    "last_line": "last line {time}",
+    "launching": "Not started: a Start for {name} at {time} is still waiting for its loop to show",
+    "no_actions": "No tool call in that log yet",
+    "no_item": "none yet",
+    "no_lines": "Nothing readable in {path}",
+    "no_log": "No loop log at {path}",
+    "none": "No loop listed (config: live.board.loop.projects)",
+    "not_verified": "Not started: cannot tell whether the loop for {name} is still running (its process could not be checked)",
+    "off": "The loop buttons are off (config: live.board.loop.buttons.on)",
+    "reason": {
+     "alive_line": "no line since {time}, but its process is still running (pid {pid})",
+     "alive_quiet": "no session output, but its process is still running (pid {pid})",
+     "alive_sleep": "it was due to wake at {time}; its process is still running (pid {pid})",
+     "ended": "between sessions · session {n} ended, item {result}",
+     "exited": "its process is not running and the log has no stop line · last line {time}",
+     "fallback": "the usage limit was hit on {model} · carrying on with {next}",
+     "launching": "started from the hub at {time} (pid {pid}) · waiting for its process to show",
+     "limit": "it does not carry on by itself: start it again after the reset",
+     "log_partial": "Only the last {kb} KB of {file} were read, holding fewer than {lines} whole lines · older lines are not shown",
+     "max": "the most sessions for one run was reached",
+     "newer": "a loop process is running (pid {pid}) and has not written a line yet",
+     "still_running": "A loop process for this repo is still running (pid {pid}) · Start is held back",
+     "stop_file": "the STOP file was found",
+     "stuck": "the same item was not done twice in a row",
+     "unknown_line": "no line since {time}, and its process could not be checked",
+     "unknown_quiet": "no session output for {min} min, and its process could not be checked",
+     "unknown_sleep": "it was due to wake at {time}, and its process could not be checked",
+     "unverified": "Its process could not be checked · this is what the log last said"
+    },
+    "running": "Not started: the loop for {name} is already running",
+    "sessions_many": "{n} sessions today",
+    "sessions_none": "no sessions today",
+    "sessions_one": "1 session today",
+    "since": "since {time} · {dur}",
+    "start": "Start",
+    "started": "Started the loop for {name} in a new console window",
+    "started_cleared": "Removed the old STOP file and started the loop for {name} in a new console window",
+    "state": {
+     "building": "Building",
+     "done": "Roadmap done",
+     "exited": "Exited unexpectedly",
+     "limit": "Stopped at the usage limit",
+     "never": "Never run",
+     "quiet": "Building? No output for {min} min",
+     "sleeping": "Sleeping until {time} for the usage reset",
+     "starting": "Starting",
+     "stopped": "Stopped",
+     "stuck": "Stopped",
+     "unknown": "Status unknown",
+     "waiting": "Waiting for another session to end"
+    },
+    "stop": "Stop",
+    "stop_in_place": "Not started: a STOP file is in place for {name} ({path})",
+    "stop_left": "A STOP file is in place · Start removes it",
+    "stop_pending": "Stop asked for · the loop stops after its current session",
+    "stopped": "STOP file written for {name}: the loop stops after its current session; no process was killed",
+    "where": "Where",
+    "where_copy": "worktree copy",
+    "where_line": "{folder} · {branch}",
+    "where_no_branch": "{folder} · no branch",
+    "why": "Why"
+   },
+   "worktrees": {
+    "argv": [
+     "git",
+     "-C",
+     "{repo}",
+     "worktree",
+     "list",
+     "--porcelain"
+    ],
+    "cache_s": 60,
+    "env": {
+     "GIT_OPTIONAL_LOCKS": "0",
+     "GIT_TERMINAL_PROMPT": "0"
+    },
+    "hide_after_h": 12,
+    "key": "{key}-{folder}",
+    "key_strip": "[^A-Za-z0-9_-]+",
+    "name": "{name} · {folder}",
+    "on": true,
+    "timeout_s": 10
+   }
+  },
+  "live.board.needs": {
+   "alert_kinds": [
+    "loop_exited",
+    "stuck_run",
+    "loop_limit",
+    "loop_stuck",
+    "parked"
+   ],
+   "class": {
+    "draft": "idle",
+    "loop_exited": "bad",
+    "loop_limit": "warn",
+    "loop_stuck": "warn",
+    "parked": "warn",
+    "stuck_run": "bad"
+   },
+   "loop_states": {
+    "exited": "loop_exited",
+    "limit": "loop_limit",
+    "stuck": "loop_stuck"
+   },
+   "max": 6,
+   "order": [
+    "loop_exited",
+    "stuck_run",
+    "loop_limit",
+    "loop_stuck",
+    "parked",
+    "draft"
+   ],
+   "reason_chars": 140,
+   "restart_kinds": [
+    "loop_exited",
+    "loop_limit",
+    "loop_stuck"
+   ],
+   "task_statuses": {
+    "draft": "draft",
+    "parked": "parked"
+   },
+   "title_chars": 70,
+   "words": {
+    "cant_loop": "{name}: its loop state could not be read ({why})",
+    "confirm_restart": "Restart the Claude Code loop for {name}?\n\nIt opens a console window and carries on through the roadmap.",
+    "count": {
+     "draft": "{n} draft(s) to approve",
+     "loop_exited": "{n} loop exited",
+     "loop_limit": "{n} at the usage limit",
+     "loop_stuck": "{n} loop stopped",
+     "parked": "{n} parked",
+     "stuck_run": "{n} stuck"
+    },
+    "count_join": " · ",
+    "draft_reason": "waiting for your approval",
+    "dur_h": "{h} h {m} min",
+    "dur_min": "{m} min",
+    "kind": {
+     "draft": "Draft",
+     "loop_exited": "Loop exited",
+     "loop_limit": "Usage limit",
+     "loop_stuck": "Loop stopped",
+     "parked": "Parked",
+     "stuck_run": "Stuck"
+    },
+    "more": "+ {n} more",
+    "no_reason": "its reason could not be read ({why})",
+    "restart": "Restart",
+    "stuck": "{lane} · running {dur}, over its {limit} timeout"
+   }
+  },
+  "live.board.roadmaps": {
+   "activity_class": {
+    "idle": "",
+    "unknown": "warn"
+   },
+   "colour": "accent",
+   "commit_chars": 100,
+   "git": {
+    "argv": [
+     "git",
+     "-C",
+     "{repo}",
+     "log",
+     "-1",
+     "--format=%ct%x09%s"
+    ],
+    "cache_s": 300,
+    "env": {
+     "GIT_OPTIONAL_LOCKS": "0",
+     "GIT_TERMINAL_PROMPT": "0"
+    },
+    "head_file": ".git/logs/HEAD",
+    "sep": "\t",
+    "timeout_s": 5
+   },
+   "item_chars": 90,
+   "lists": [
+    {
+     "label": "Up next",
+     "max": 8,
+     "status": "todo"
+    },
+    {
+     "label": "Blocked",
+     "max": 8,
+     "status": "blocked"
+    },
+    {
+     "label": "Done",
+     "max": 8,
+     "newest_first": true,
+     "status": "done"
+    }
+   ],
+   "min_match_chars": 12,
+   "parse": {
+    "encoding": "utf-8-sig",
+    "errors": "strict",
+    "item_pattern": "^- \\[(?P<mark>.)\\] (?P<text>.+)$",
+    "marks": {
+     " ": "todo",
+     "!": "blocked",
+     "x": "done"
+    },
+    "title_end": "\\s*(?:\\(|:| - |\\. )",
+    "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+"
+   },
+   "projects": [
+    {
+     "colour": "accent",
+     "key": "roblox",
+     "loop": "roblox",
+     "name": "Steal a Specimen",
+     "repo": "~/GitHub/steal-a-specimen",
+     "roadmap": "~/GitHub/steal-a-specimen/ROADMAP.md"
+    },
+    {
+     "colour": "ok",
+     "key": "atrium",
+     "loop": "atrium",
+     "name": "Atrium hub",
+     "repo": ".",
+     "roadmap": "atrium/ROADMAP.md",
+     "work_paths": [
+      "atrium"
+     ]
+    }
+   ],
+   "time_other": "%d %b %H:%M",
+   "time_today": "%H:%M",
+   "words": {
+    "act_between": "between sessions",
+    "act_finishing": "its session is finishing an item already ticked",
+    "act_unknown_item": "which item its session is on could not be told",
+    "act_unverified": "its process could not be checked, so no item is claimed",
+    "all_done": "Roadmap done",
+    "blocked": "{n} blocked",
+    "cant_work": "Could not show the working tree: {why}",
+    "commit": "Last commit",
+    "list_head": "{label} · {n}",
+    "loop": "Loop",
+    "more": "+ {n} more",
+    "next": "Up next",
+    "no_commit": "no commit read from {repo}",
+    "no_items": "No checklist items in {path}",
+    "no_roadmap": "No roadmap at {path}",
+    "none": "No projects listed (config: live.board.roadmaps.projects)",
+    "none_open": "Nothing open to build",
+    "now": "Building now",
+    "progress": "{done} of {total} done · {pct}%",
+    "unreadable": "Could not read {path}: {why}",
+    "why_bytes": "not {encoding} text at byte {at}",
+    "why_encoding": "no such encoding as {encoding} (roadmaps.parse)"
+   },
+   "work": {
+    "argv": [
+     "git",
+     "-C",
+     "{repo}",
+     "-c",
+     "core.quotepath=false",
+     "status",
+     "--porcelain=v2",
+     "--branch",
+     "--untracked-files=all",
+     "-z"
+    ],
+    "cache_s": 60,
+    "class": {
+     "ahead": "",
+     "behind": "warn",
+     "clean": "",
+     "dirty": "warn",
+     "diverged": "warn",
+     "even": "",
+     "no_upstream": "",
+     "unavailable": "bad",
+     "upstream_gone": "warn"
+    },
+    "codes": {
+     "A": "added",
+     "C": "copied",
+     "D": "deleted",
+     "M": "modified",
+     "R": "renamed",
+     "T": "type changed",
+     "U": "unmerged"
+    },
+    "env": {},
+    "max_files": 12,
+    "min_s": 5,
+    "oid_chars": 7,
+    "on": true,
+    "path_chars": 80,
+    "paths_sep": "--",
+    "said_chars": 120,
+    "timeout_s": 5,
+    "watch": [
+     ".git/index"
+    ],
+    "words": {
+     "ahead": "{n} ahead of {upstream}",
+     "behind": "{n} behind {upstream}",
+     "branch": "on {branch}",
+     "clean": "clean",
+     "conflicted": "{n} conflicted",
+     "detached": "detached at {oid}",
+     "diverged": "{ahead} ahead, {behind} behind {upstream}",
+     "even": "level with {upstream}",
+     "file_conflict": "conflicted",
+     "file_join": ", ",
+     "file_staged": "staged {what}",
+     "file_unstaged": "unstaged {what}",
+     "file_untracked": "untracked",
+     "initial": "{branch}, no commit yet",
+     "join": " · ",
+     "label": "Working tree",
+     "list_head": "Changed files · {n}",
+     "no_upstream": "no upstream set",
+     "no_upstream_detached": "no upstream: detached",
+     "scope": "in {paths}",
+     "scope_join": ", ",
+     "staged": "{n} staged",
+     "unavailable": "git status not read from {repo}",
+     "unstaged": "{n} unstaged",
+     "untracked": "{n} untracked",
+     "upstream_gone": "upstream {upstream} not found",
+     "why_git": "git said (rc {rc}): {said}",
+     "why_missing": "no such folder",
+     "why_no_git": "git could not run ({why})",
+     "why_timeout": "no answer in {s} s"
+    }
+   }
+  },
+  "live.board.today": {
+   "class": {
+    "done": "ok",
+    "due": "warn",
+    "failed": "bad",
+    "running": "",
+    "unknown": "warn"
+   },
+   "day_format": "%a",
+   "day_start_hour": 0,
+   "due_days": 0,
+   "due_format": "%d %b",
+   "loop": {
+    "cut": {
+     "fallback": "failed",
+     "limit": "failed",
+     "sleep": "failed"
+    },
+    "cut_default": "unknown",
+    "end_event": "ended",
+    "result_default": "unknown",
+    "results": {
+     "NOT done": "failed",
+     "done": "done"
+    },
+    "state_default": "unknown",
+    "state_status": {
+     "exited": "failed"
+    }
+   },
+   "max": 8,
+   "orchestra": {
+    "result_default": "failed",
+    "results": {
+     "PARTIAL": "done",
+     "PASS": "done"
+    }
+   },
+   "order": [
+    "running",
+    "failed",
+    "unknown",
+    "due",
+    "done"
+   ],
+   "sources": [
+    "orchestra",
+    "loop",
+    "do_next"
+   ],
+   "time": "{h:02d}:{m:02d}",
+   "time_format": "%H:%M",
+   "title_chars": 70,
+   "words": {
+    "cant_source": "{name} could not be read ({why})",
+    "count": {
+     "done": "{n} done",
+     "due": "{n} due",
+     "failed": "{n} not done",
+     "running": "{n} running",
+     "unknown": "{n} unknown"
+    },
+    "count_join": " · ",
+    "cut": {
+     "fallback": "usage limit on {model}",
+     "limit": "usage limit",
+     "session": "cut short",
+     "sleep": "usage limit",
+     "started": "loop restarted",
+     "waiting": "loop restarted"
+    },
+    "cut_other": "cut short ({event})",
+    "do_next": "Do next",
+    "due_in": "due {date} · {days} day(s) left",
+    "due_today": "due today",
+    "earlier": " · began {day}",
+    "loop": "Claude Code loops",
+    "loop_source": "{name} loop",
+    "more": "+ {n} more",
+    "no_item": "(no item)",
+    "no_result": "ended",
+    "orchestra": "Orchestra",
+    "result": {
+     "NOT done": "item not done",
+     "done": "item done"
+    },
+    "result_other": "ended · {result}",
+    "row": "{source} · {what}",
+    "running": "running",
+    "tries": " · {n} tries"
+   }
+  },
+  "live.denisse": {
+   "argv": [
+    "{python}",
+    "{script}"
+   ],
+   "breakaway_flags": [
+    "CREATE_BREAKAWAY_FROM_JOB"
+   ],
+   "colour_on": "#4fd1a5",
+   "colour_on_text": "#0b1a14",
+   "creationflags": [
+    "CREATE_NO_WINDOW",
+    "DETACHED_PROCESS"
+   ],
+   "http_path": "/denisse",
+   "kill_wait_s": 5,
+   "lock_wait_s": 0.5,
+   "on": true,
+   "pending_s": 20,
+   "process_names": [
+    "pythonw.exe",
+    "python.exe"
+   ],
+   "python": ".venv/Scripts/pythonw.exe",
+   "repo": ".",
+   "script": "tray.py",
+   "status_s": 2,
+   "stop_file": "memory/denisse_stop.json",
+   "stop_wait_s": 15,
+   "words": {
+    "already_off": "Denisse is not running",
+    "already_on": "Denisse is already running",
+    "busy": "Switching…",
+    "busy_other": "Another Denisse switch is still being handled",
+    "failed": "Denisse didn't switch: {why}",
+    "forced": "Denisse didn't close within {s} s, so she was stopped",
+    "label_off": "Denisse: off",
+    "label_on": "Denisse: on",
+    "label_unknown": "Denisse: ?",
+    "no_python": "No interpreter at {path}",
+    "off": "The Denisse switch is off (atrium/config.json live -> denisse)",
+    "started": "Denisse started",
+    "still_running": "Denisse is still running: {pids}",
+    "stopped": "Denisse closed",
+    "title_off": "Denisse is not running. Start her (tray and orb)",
+    "title_on": "Denisse is running (tray and orb). Close her",
+    "title_unknown": "Can't tell whether Denisse is running ({why})"
+   }
+  },
+  "live.fresh": {
+   "amber_after_s": 180,
+   "amber_in_game_mode": false,
+   "page": [
+    "retry_ms",
+    "retry_grow",
+    "retry_max_ms",
+    "silent_s",
+    "reload_on_new_page",
+    "amber_after_s",
+    "amber_in_game_mode",
+    "runs_kept",
+    "words"
+   ],
+   "reload_on_new_page": true,
+   "retry_grow": 1.5,
+   "retry_max_ms": 15000,
+   "retry_ms": 2000,
+   "runs_kept": 8,
+   "silent_s": 45,
+   "stamp_chars": 12,
+   "time_format": "%H:%M",
+   "unwatched_join": ", ",
+   "unwatched_max": 3,
+   "unwatched_more": "{what} and {n} more",
+   "words": {
+    "old": "last updated {time} · {min} min ago",
+    "unwatched": " · not watching {what}",
+    "updated": "last updated {time}"
+   }
+  },
+  "live.markets_job": {
+   "argv": [
+    "{python}",
+    "-m",
+    "markets",
+    "snapshot"
+   ],
+   "check_s": 60,
+   "first_delay_s": 20,
+   "interval_min": 60,
+   "on": true,
+   "retry_min": 15,
+   "sample_scopes": [
+    "offline fixture"
+   ],
+   "stale_run_grace_s": 120,
+   "state_file": "markets_job.json",
+   "time_other": "%d %b %H:%M",
+   "time_today": "%H:%M",
+   "timeout_s": 600,
+   "why_chars": 200,
+   "words": {
+    "ended": "Markets snapshot from {time} stopped without finishing · next {next}",
+    "failed": "Markets snapshot failed {time}: {why} · retry {next}",
+    "never": "Markets snapshot: not run yet · the hub runs it by itself while it is open",
+    "next_soon": "soon",
+    "none_missing": "No markets data yet · {file} is written by the first snapshot",
+    "ok": "Markets snapshot ran {time} · next {next}",
+    "running": "Markets snapshot running since {time}",
+    "sample": "Sample prices ({scope}), not live quotes: markets/ has no live price source yet",
+    "why_exit": "exit {code}: {said}",
+    "why_launch": "could not start ({why})",
+    "why_not_written": "finished but {file} was not written",
+    "why_silent": "no error message",
+    "why_timeout": "took longer than {s} s and was stopped"
+   }
+  },
+  "live.probe": {
+   "breakaway_flags": [
+    "CREATE_BREAKAWAY_FROM_JOB"
+   ],
+   "creationflags": [
+    "CREATE_NO_WINDOW",
+    "DETACHED_PROCESS"
+   ],
+   "path": "data",
+   "start_args": [
+    "-m",
+    "atrium",
+    "live",
+    "--port",
+    "{port}"
+   ],
+   "timeout_s": 2,
+   "windowless_exe": "pythonw.exe"
+  },
+  "live.server": {
+   "accept_poll_s": 0.5,
+   "close_poll_s": 0.05,
+   "close_s": 2,
+   "drain_s": 3,
+   "draining_status": 503,
+   "idle_poll_s": 0.2,
+   "idle_s": 30,
+   "max_body_bytes": 4096,
+   "too_big_status": 413,
+   "words": {
+    "bad_length": "The request's Content-Length is not a number.",
+    "draining": "The hub is restarting; this was not done. Try again once the page reconnects.",
+    "too_big": "That request is too large ({n} bytes; at most {cap})."
+   },
+   "write_s": 30
+  },
+  "live.upkeep": {
+   "log": {
+    "err_file": "hub/upkeep-snapshot.err",
+    "file": "hub/upkeep.jsonl",
+    "keep": 200
+   },
+   "on": true,
+   "relaunch": {
+    "check_argv": [
+     "-c",
+     "import atrium.live, atrium.upkeep"
+    ],
+    "check_timeout_s": 120,
+    "creationflags": [
+     "CREATE_NO_WINDOW"
+    ],
+    "max": 3,
+    "on": true,
+    "retry_after_s": 600,
+    "settle_s": 20,
+    "window_s": 1800
+   },
+   "show": {
+    "relaunch_s": 3600,
+    "snapshot_s": 7200
+   },
+   "snapshot": {
+    "argv": [
+     "-m",
+     "atrium",
+     "snapshot"
+    ],
+    "creationflags": [
+     "CREATE_NO_WINDOW"
+    ],
+    "every_s": 900,
+    "first_after_s": 60,
+    "kill_wait_s": 5,
+    "on": true,
+    "skip_in_game_mode": true,
+    "timeout_s": 600
+   },
+   "tick_s": 10,
+   "time_format": "%H:%M",
+   "why_chars": 160,
+   "words": {
+    "check_failed": "the new code does not load ({why})",
+    "exit": "exit code {code}",
+    "join": " · ",
+    "no_command": "it can't tell how it was started",
+    "paused": "restarting for new code is paused: {n} restarts in the last {min} min",
+    "relaunch_failed": "could not restart itself at {time} for new code: {why}",
+    "relaunched": "restarted itself at {time} for new code ({files})",
+    "snapshot_failed": "data refresh failed at {time}: {why}",
+    "snapshot_ok": "data refreshed {time}",
+    "timeout": "it ran past {s} s and was stopped"
+   }
+  },
+  "snapshot.limit_reset": {
+   "formats": [
+    "%I:%M %p",
+    "%I:%M%p",
+    "%H:%M"
+   ]
+  },
+  "snapshot.tail": {
+   "cache_files": 32,
+   "chunk_bytes": 65536,
+   "encoding": "utf-8-sig",
+   "errors": "replace",
+   "max_bytes": 1048576,
+   "retries": 2
+  },
+  "suggest": {
+   "ask_count": 6,
+   "behind_patterns": [
+    "(?i)\\bnot (?:finished|tried|started|done)\\b",
+    "(?i)\\b0 (?:card\\(s\\) )?reviewed\\b",
+    "(?i)\\bbehind\\b",
+    "(?i)\\boverdue\\b"
+   ],
+   "busy_retry_minutes": 5,
+   "count": 3,
+   "dates": {
+    "months": [
+     "jan",
+     "feb",
+     "mar",
+     "apr",
+     "may",
+     "jun",
+     "jul",
+     "aug",
+     "sep",
+     "oct",
+     "nov",
+     "dec"
+    ],
+    "past_grace_days": 120,
+    "patterns": [
+     "(?P<y>\\d{4})-(?P<m>\\d{2})-(?P<d>\\d{2})",
+     "\\b(?P<d>\\d{1,2})\\s+(?P<mon>[A-Za-z]{3})[a-z]*\\b"
+    ]
+   },
+   "days_off": [
+    "Saturday"
+   ],
+   "draft_template": "Draft it, you send it: {title}",
+   "fact_chars": 900,
+   "facts_chars": 7000,
+   "file_uri": "file:///{path}",
+   "finished": {
+    "aliases": {
+     "cw": "coursework"
+    },
+    "line": [
+     "(?i)(?<!not )(?<!n't )\\b(?:submitted|handed in|handed it in|turned in|completed)\\b",
+     "(?i)\\b(?:done|finished)\\s*(?:[(✓✅]|\\d{1,2}\\s+[A-Za-z]{3})",
+     "✅",
+     "^\\s*[-*]\\s*\\[[xX]\\]"
+    ],
+    "subject": "(?i)\\b(?P<name>coursework|cw|assignment|lab|quiz|problem sheet|worksheet|mock)\\s*-?\\s*(?P<n>\\d{1,2})(?!\\d)"
+   },
+   "guard": [
+    {
+     "action": "drop",
+     "pattern": "(?i)\\b(?:buy|sell|hold|short|invest in)\\b.*\\b(?:stock|stocks|share|shares|etf|etfs|crypto|bitcoin|position|ticker|fund)\\b"
+    },
+    {
+     "action": "drop",
+     "pattern": "(?i)\\b(?:stock|stocks|shares|etf|crypto|bitcoin|ticker)\\b.*\\b(?:buy|sell|hold)\\b"
+    },
+    {
+     "action": "draft",
+     "pattern": "(?i)\\b(?:send|post|reply to|email|message|submit)\\b",
+     "unless": "(?i)\\bdraft\\b"
+    }
+   ],
+   "http_path": "/suggest",
+   "keep_file": "hub/suggestions_ranked.json",
+   "kinds": [
+    "study",
+    "project",
+    "admin",
+    "reply"
+   ],
+   "minutes": {
+    "by_kind": {
+     "admin": 15,
+     "project": 60,
+     "reply": 15,
+     "study": 45
+    },
+    "max": 240,
+    "min": 5
+   },
+   "model": {
+    "enabled": true,
+    "entry": "chat",
+    "example": {
+     "items": [
+      {
+       "kind": "",
+       "minutes": 0,
+       "source": "",
+       "title": "",
+       "why": ""
+      }
+     ]
+    },
+    "job": "atrium_suggest",
+    "options": {
+     "num_predict": 700,
+     "temperature": 0.2
+    },
+    "path": "/api/chat",
+    "prompt": [
+     "You plan Chuen's next hour. It is {weekday} {now}. Day off today: {day_off}. In a study slot now: {in_slot} (his slots: {slots}).",
+     "From the facts below, pick the {n} things he should do now, most important first.",
+     "Rules: on a day off suggest no study, only urgent non-study items. Prefer study inside his study slots.",
+     "Never suggest buying, selling or holding any investment. Never suggest sending anything as him: at most 'draft a reply to X'.",
+     "Each item: title (short, an action), why (one line, blunt when he is behind), minutes (an integer), source (the id of the fact it came from, exactly as given), kind (one of {kinds}).",
+     "Answer with JSON only: {{\"items\": [...]}}.",
+     "Facts:",
+     "{facts}"
+    ],
+    "timeout_s": 180
+   },
+   "obsidian": {
+    "uri": "obsidian://open?vault={vault}&file={file}",
+    "vault_name": ""
+   },
+   "orchestra": {
+    "id": "orchestra",
+    "kind": "admin",
+    "label": "Orchestra",
+    "use": true
+   },
+   "overdue": {
+    "day_end": "23:59",
+    "done": "Done",
+    "due_words": "(?i)\\b(?:due|deadline|by|submit|submission|hand in|hand-in|closes)\\b",
+    "heading": "Overdue - still relevant?",
+    "keep_days": 7,
+    "max": 3,
+    "row": "{title} (was due {date})",
+    "time": "^\\D{0,6}(?P<h>[01]?\\d|2[0-3])[:.](?P<mi>[0-5]\\d)",
+    "window": 40
+   },
+   "snooze_minutes": 120,
+   "sources": [
+    {
+     "glob": "hot.md",
+     "id": "hot",
+     "kind": "admin",
+     "label": "hot.md",
+     "mode": "lines",
+     "root": "vault",
+     "section": "Waiting on Chuen",
+     "skip_between": [
+      "<!-- orchestra:waiting -->",
+      "<!-- /orchestra:waiting -->"
+     ],
+     "strike": true
+    },
+    {
+     "glob": "Atlas/Academic/**/* mock prep.md",
+     "id": "mock",
+     "kind": "study",
+     "label": "{stem}",
+     "mode": "note",
+     "name_strip": "^Don - ",
+     "root": "vault",
+     "sections": [
+      "Plan",
+      "Practice set results",
+      "Progress log",
+      "Log"
+     ],
+     "title": "Study: {name}"
+    },
+    {
+     "glob": "Atlas/Academic/Don/* progress.md",
+     "id": "study",
+     "kind": "study",
+     "label": "{stem}",
+     "mode": "note",
+     "name_strip": "^Don - | progress$",
+     "root": "vault",
+     "sections": [
+      "Anki reviews",
+      "Weak topics",
+      "Next"
+     ],
+     "title": "Study: {name}"
+    },
+    {
+     "glob": "Calendar/Handoff-{today}.md",
+     "id": "handoff",
+     "kind": "admin",
+     "label": "Handoff {today}",
+     "last_lines": 25,
+     "mode": "note",
+     "rank": false,
+     "root": "vault",
+     "sections": [],
+     "title": "Today's handoff"
+    },
+    {
+     "glob": "Calendar/Log/{today}.md",
+     "id": "day",
+     "kind": "admin",
+     "label": "Day note {today}",
+     "mode": "note",
+     "rank": false,
+     "root": "vault",
+     "sections": [],
+     "title": "Today's fixed events"
+    },
+    {
+     "glob": "GitHub/robotic-tail/docs/plan.md",
+     "id": "plan",
+     "kind": "project",
+     "label": "Robotic tail plan",
+     "mode": "sections",
+     "root": "home",
+     "title": "Robotic tail: {heading}"
+    }
+   ],
+   "stable": true,
+   "state_file": "hub/suggestions_state.json",
+   "strike": {
+    "date": "{d} {mon}",
+    "template": "{lead}~~{text}~~ (done {date})"
+   },
+   "struck": "^\\s*[-*]\\s*~~",
+   "study_kind": "study",
+   "study_slots": [
+    {
+     "from": "13:00",
+     "to": "15:00"
+    },
+    {
+     "from": "17:00",
+     "to": "19:00"
+    }
+   ],
+   "suggest_refresh_minutes": 30,
+   "txn": {
+    "aside_suffix": ".aside",
+    "conflict_status": 409,
+    "lock_dir": "hub/locks",
+    "lock_poll_ms": 25,
+    "lock_suffix": ".lock",
+    "lock_wait_s": 5,
+    "note_tries": 3,
+    "replace_tries": 5,
+    "replace_wait_ms": 40,
+    "state_lock": "suggestions_state",
+    "tmp_prefix": ".",
+    "tmp_suffix": ".tmp"
+   },
+   "urgent_days": 2,
+   "why": {
+    "behind": "you are behind on this",
+    "date": "%a %d %b",
+    "deadline": "due {date}, {days} day(s) left",
+    "overdue": "was due {date}: you are behind",
+    "waiting": "waiting on you in {source}"
+   },
+   "words": {
+    "already_done": "Already done today",
+    "busy": "Saving...",
+    "busy_state": "Another Done / Snooze is still being saved - not saved, try again",
+    "day_off": "Day off",
+    "done": "Done",
+    "minutes": "{n} min",
+    "mode_model": "local model",
+    "mode_rules": "rules, model busy",
+    "no_facts": "no facts read",
+    "none": "Nothing to suggest right now",
+    "note_changed": "{source} changed while saving - not struck or saved, try again",
+    "note_kept": "{source} changed twice while saving - not struck or saved; the other version is kept beside it as {copy}",
+    "save_failed": "Could not save ({why}) - not saved, try again",
+    "snooze": "Snooze 2h",
+    "struck_not_saved": "{source}: line struck, but the Done could not be recorded ({why}) and the note changed since, so the strike stays",
+    "why_toggle": "why these?"
+   }
+  }
+ },
+ "raw": {
+  "app": {
+   "browser_args": [
+    "--window-size=1280,860"
+   ],
+   "browsers": [
+    "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe",
+    "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe",
+    "msedge",
+    "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe",
+    "chrome"
+   ],
+   "probe_timeout_s": 2,
+   "start_wait_s": 20
+  },
+  "capture": {
+   "answer_chars": 400,
+   "answers_heading": "## Last answers",
+   "ask_chars": 300,
+   "asked_heading": "## Asked",
+   "bytes_per_token": 4,
+   "default_event": "Stop",
+   "default_project": "home",
+   "edit_tools": [
+    "Write",
+    "Edit",
+    "MultiEdit"
+   ],
+   "ellipsis": "…",
+   "empty": "- (nothing yet)",
+   "every_tokens": 40000,
+   "every_tokens_env": "ATRIUM_CAPTURE_EVERY_TOKENS",
+   "files_heading": "## Files touched",
+   "front_matter": [
+    "name: Session-{id}",
+    "description: Claude Code session in {project} on {day}, saved automatically.",
+    "updated: {today}",
+    "type: session",
+    "status: done",
+    "tags: [session, generated]",
+    "protection: append"
+   ],
+   "handoff_agent": "claude",
+   "handoff_ask_chars": 120,
+   "handoff_line": "session {id} in {project} saved ({reason}): last ask \"{ask}\" → [[{note}]]",
+   "handoff_no_ask": "—",
+   "id_chars": 8,
+   "intro": "_Saved automatically by `atrium.capture` ({reason}, ~{tokens:,} tokens). Facts worth keeping go to their home note; this is the record._",
+   "log_file": "Dev/capture.log",
+   "max_answers": 8,
+   "max_asks": 40,
+   "max_files": 30,
+   "note_name": "{month}/{day} {project} {id}.md",
+   "reasons": {
+    "PreCompact": "before compaction",
+    "SessionEnd": "session end",
+    "Stop": "every {every:,} tokens"
+   },
+   "sessions_dir": "Calendar/Sessions",
+   "state_file": "Dev/capture-state.json",
+   "threshold_event": "Stop",
+   "title": "# {project} session, {day}"
+  },
+  "chatlog": {
+   "git": [
+    "git"
+   ],
+   "git_timeout_s": 60,
+   "never_write": [
+    ".obsidian"
+   ],
+   "new_note": "---\nname: \"{date} claude hub\"\ndescription: \"Digest of the Claude hub chat (the one chat Chuen uses to run Denisse, Orchestra, Don and UROP) and of the laptop side on {date}, saved as it goes.\"\nupdated: {date}\ntype: chat\nsource: claude-hub\ndate: {date}\ntags: [chat, claude, hub]\n---\n\n# {date} Claude hub\n",
+   "note": "Calendar/Chats/{month}/{date} claude hub.md",
+   "time_format": "%H:%M",
+   "writers": {
+    "atrium": {
+     "agent": "atrium",
+     "commit": "Atrium: laptop digest {date} {time}",
+     "handoff": "laptop digest saved ({lines} line(s): {sections}) -> [[{stem}]]",
+     "heading": "## Laptop digest {time} (Atrium, since {since})"
+    },
+    "hub": {
+     "agent": "claude",
+     "commit": "Claude hub: chat digest {date} {time}",
+     "handoff": "hub chat digest saved -> [[{stem}]]",
+     "heading": "## Saved {time}"
+    },
+    "weekly": {
+     "agent": "atrium",
+     "commit": "Atrium: weekly digest {project} {week_id}",
+     "handoff": "weekly digest for {project} (week of {week}) saved -> [[{stem}]]",
+     "heading": "## Weekly digest {time}: {project}, week of {week}"
+    }
+   }
+  },
+  "context": {
+   "budget": {
+    "claude": 6000,
+    "codex": 4000,
+    "copilot": 2500,
+    "denisse": 2500,
+    "gemini": 8000
+   },
+   "default_budget": 4000,
+   "default_lane": "claude",
+   "done_patterns": [
+    "^\\s*(?:[-*]\\s*)?~~",
+    "^\\s*(?:[-*]\\s*)?\\[[xX]\\]"
+   ],
+   "header": "# Shared context for {lane} (from Chuen's vault, {now})",
+   "header_time": "%Y-%m-%d %H:%M",
+   "lanes": [
+    "claude",
+    "codex",
+    "gemini",
+    "copilot",
+    "denisse"
+   ],
+   "line_ellipsis": "...",
+   "min_section_chars": 140,
+   "notes": {
+    "block_cut": "(+{n} more lines in this block; see {source})",
+    "cut": "(cut: showing {shown} of {total} lines; full list in {source})",
+    "missing": "(source missing: {source}; treat as unknown)",
+    "missing_optional": "(none yet: {source})",
+    "omitted_footer": "Omitted for room, read in the vault: {list}.",
+    "stale": "(possibly stale: {source} last changed {age} ago, limit {limit} d)",
+    "too_small": "BUDGET TOO SMALL: {budget} chars cannot hold the header and the mandatory sections ({need} needed). Read these in full: {list}.",
+    "unreadable": "(source unreadable: {source}; treat as unknown)"
+   },
+   "parts": [
+    {
+     "body": true,
+     "bullets": true,
+     "cap": 0.45,
+     "line_chars": 400,
+     "mandatory": true,
+     "note": "Atlas/Standing-Asks.md",
+     "priority": 0,
+     "reserve": 0.2,
+     "title": "Standing asks (Chuen's rules)"
+    },
+    {
+     "cap": 0.16,
+     "known_only": true,
+     "line_chars": 220,
+     "note": "Atlas/Concepts/Learning/Learner-Model.md",
+     "priority": 5,
+     "reserve": 0.08,
+     "section": "Before planning anything about Chuen",
+     "title": "Before planning anything about Chuen"
+    },
+    {
+     "bullets": true,
+     "cap": 0.2,
+     "line_chars": 300,
+     "note": "hot.md",
+     "priority": 2,
+     "reserve": 0.1,
+     "section": "Active right now",
+     "stale_days": 4,
+     "title": "Active right now"
+    },
+    {
+     "bullets": true,
+     "cap": 0.14,
+     "line_chars": 220,
+     "note": "hot.md",
+     "priority": 4,
+     "reserve": 0.06,
+     "section": "Waiting on Chuen",
+     "stale_days": 4,
+     "title": "Waiting on Chuen"
+    },
+    {
+     "block_max_lines": 8,
+     "body": true,
+     "cap": 0.3,
+     "line_chars": 220,
+     "note": "Denisse/STATE NOW.md",
+     "priority": 1,
+     "reserve": 0.18,
+     "stale_days": 1,
+     "strip_heading": "STATE NOW",
+     "title": "STATE NOW"
+    },
+    {
+     "body": true,
+     "bullets": true,
+     "cap": 0.2,
+     "keep": "tail",
+     "last": 12,
+     "line_chars": 300,
+     "note": "Atlas/Settled.md",
+     "priority": 3,
+     "reserve": 0.1,
+     "title": "Settled (latest)"
+    },
+    {
+     "bullets": true,
+     "cap": 0.14,
+     "keep": "tail",
+     "last": 15,
+     "line_chars": 300,
+     "note": "Calendar/Handoff-{today}.md",
+     "optional": true,
+     "priority": 6,
+     "reserve": 0.06,
+     "title": "Today's handoff ({today})"
+    }
+   ],
+   "preamble": "Read-only. Facts here outrank your assumptions; anything missing is unknown.",
+   "unknown_marker": "- unknown"
+  },
+  "credits": {
+   "default_days": 7,
+   "line_chars": 120,
+   "notes": [
+    "Atlas/Settled.md",
+    "Atlas/Standing-Asks.md",
+    "Atlas/Decisions-Log.md"
+   ],
+   "recent_glob": "Handoff-*.md",
+   "recent_glob_dir": "Calendar",
+   "summary": "{n} decision line(s) without a credit",
+   "tags": [
+    "Chuen",
+    "Claude",
+    "Codex",
+    "Gemini",
+    "Copilot",
+    "Denisse",
+    "measured",
+    "claude",
+    "codex",
+    "gemini",
+    "copilot",
+    "denisse",
+    "Claude proposed, Chuen approved"
+   ]
+  },
+  "digest": {
+   "dry_header": "(dry run: nothing written, state unchanged)",
+   "ellipsis": "…",
+   "first_run_hours": 1,
+   "line_chars": 200,
+   "max_lines": 40,
+   "more": "- (+{n} more)",
+   "nothing": "nothing happened since {since}; nothing written",
+   "saved": "saved {note}",
+   "section_heading": "### {title}",
+   "section_max_lines": 10,
+   "sections": [
+    {
+     "counts_as_activity": true,
+     "events": {
+      "FAIL": "failed",
+      "LIMITED": "hit a limit",
+      "PARKED": "parked",
+      "PARTIAL": "partial",
+      "PASS": "passed",
+      "START": "started",
+      "merge": {
+       "merged": "merged",
+       "parked": "merge parked"
+      },
+      "push": {
+       "not pushed": "not pushed",
+       "push failed": "push failed",
+       "pushed": "pushed"
+      }
+     },
+     "kind": "runner",
+     "line": "- {label}: {items}",
+     "log": ".review/runner.log",
+     "spend": "- spend: ${total:.2f} over {runs} run(s) with a known cost",
+     "spend_events": [
+      "PASS",
+      "PARTIAL",
+      "FAIL"
+     ],
+     "spend_pattern": "\\$([0-9]+(?:\\.[0-9]+)?)\\)",
+     "task_strip": [
+      "review/",
+      ":"
+     ],
+     "title": "Orchestra"
+    },
+    {
+     "args": [
+      "log",
+      "--no-merges",
+      "--format=%cI%x09%h%x09%s"
+     ],
+     "counts_as_activity": true,
+     "kind": "git",
+     "line": "- `{hash}` {subject}",
+     "skip_prefixes": [],
+     "title": "Denisse repo",
+     "where": "repo"
+    },
+    {
+     "args": [
+      "log",
+      "--no-merges",
+      "--format=%cI%x09%h%x09%s"
+     ],
+     "counts_as_activity": true,
+     "kind": "git",
+     "line": "- `{hash}` {subject}",
+     "skip_prefixes": [
+      "Atrium: laptop digest",
+      "Atrium: weekly digest",
+      "Claude hub: chat digest"
+     ],
+     "title": "Vault",
+     "where": "vault"
+    },
+    {
+     "counts_as_activity": true,
+     "globs": [
+      "Atlas/Academic/Study Progress.md",
+      "Atlas/Academic/SEM 1 Modules/**/*.md"
+     ],
+     "kind": "pages",
+     "line": "- [[{stem}]]",
+     "title": "Don's pages changed"
+    },
+    {
+     "auto": "auto",
+     "counts_as_activity": false,
+     "draft": "- needs Chuen: approve draft {task} (Queue: draft -> auto)",
+     "kind": "queue",
+     "parked": "- needs Chuen: parked {task}",
+     "review": ".review",
+     "title": "Queue",
+     "title_chars": 90,
+     "titles_lead": ": ",
+     "titles_max": 5,
+     "titles_sep": ", ",
+     "waiting": "- waiting: {n} task(s){titles}"
+    }
+   ],
+   "since_format": "%Y-%m-%d %H:%M",
+   "state_file": "Dev/digest-state.json",
+   "weekly": {
+    "blocked_status": "blocked",
+    "catch_up_weeks": 1,
+    "commit_ref": "\\(commit (?P<hash>[0-9a-f]{7,40})\\)",
+    "commit_skip_prefixes": [],
+    "day_start_hour": 0,
+    "done_status": "done",
+    "git": {
+     "argv": [
+      "git"
+     ],
+     "env": {
+      "GIT_OPTIONAL_LOCKS": "0",
+      "GIT_TERMINAL_PROMPT": "0"
+     },
+     "max_versions": 60,
+     "roadmap_scan": 300,
+     "timeout_s": 20
+    },
+    "idle_sections": [
+     "blockers",
+     "next",
+     "unknown",
+     "evidence"
+    ],
+    "keep_weeks": 26,
+    "lock_attempts": 2,
+    "lock_stale_s": 900,
+    "lock_suffix": ".lock",
+    "loop": {
+     "end_event": "ended",
+     "events": {
+      "done": "roadmap done",
+      "fallback": "model fallbacks at the usage limit",
+      "limit": "stops at the usage limit",
+      "max": "stops at max sessions",
+      "sleep": "sleeps for the usage reset",
+      "stop_file": "stops by the STOP file",
+      "stuck": "stops on an item not done twice"
+     },
+     "results": {
+      "NOT done": "items not done",
+      "done": "items done"
+     }
+    },
+    "loop_lines": 5000,
+    "max_commits": 8,
+    "on": true,
+    "order": [
+     "completed",
+     "added",
+     "dropped",
+     "blockers",
+     "next",
+     "commits",
+     "loop",
+     "orchestra",
+     "idle",
+     "unknown",
+     "evidence"
+    ],
+    "projects": {
+     "atrium": {
+      "commit_paths": [
+       "atrium"
+      ],
+      "orchestra_tasks": "(?i)atrium"
+     },
+     "roblox": {
+      "orchestra_tasks": "(?i)specimen|roblox"
+     }
+    },
+    "retry_history": [
+     "git"
+    ],
+    "section_max_lines": 12,
+    "state_file": "Dev/weekly-digest-state.json",
+    "title_chars": 110,
+    "todo_status": "todo",
+    "week_format": "%d %b %Y",
+    "week_start_weekday": 0,
+    "words": {
+     "added_in": "added in {hash}",
+     "already": "weekly digest for {project} (week of {week}): already in the chat note of {date}",
+     "busy": "weekly digests: another run is writing them; nothing done",
+     "code": "`{name}`",
+     "commit": "`{hash}`",
+     "commit_line": "- {hash} {subject}",
+     "commit_link": "[`{hash}`]({url})",
+     "commits_count": "- {n} commit(s)",
+     "commits_failed": "- git could not read the repo's commits",
+     "dropped_in": "dropped in {hash}",
+     "dry_header": "(dry run: nothing written, state unchanged)",
+     "dry_join": "\n\n",
+     "ev_loop": "- loop log: {link}",
+     "ev_repo": "- repo: {link}",
+     "ev_roadmap": "- roadmap: {link}",
+     "ev_runner": "- Orchestra runner log: {link}",
+     "evidence_join": ", ",
+     "evidence_lead": " · ",
+     "failed": "weekly digest for {project} (week of {week}) failed: {why}",
+     "hash_chars": 7,
+     "heading_dry": "## {project}, week of {week}",
+     "history": {
+      "cut": "older than the commits looked at",
+      "git": "git could not read it",
+      "no_repo": "the project has no repo",
+      "outside": "the roadmap is not inside its repo",
+      "uncommitted": "the roadmap was never committed"
+     },
+     "history_none": "- roadmap history unavailable ({why}), so completed and added items are not told",
+     "idle": "- no roadmap change, commit, loop session or Orchestra run this week",
+     "idle_skip": "weekly digest for {project} (week of {week}): idle week, nothing written",
+     "item": "- {title}{evidence}",
+     "link": "[{name}]({uri})",
+     "loop_count": "- {label}: {n}",
+     "loop_missing": "- no loop log at {path}",
+     "loop_partial": "- (only the loop log's last {n} lines were read: earlier sessions this week are not counted)",
+     "loop_sessions": "- {n} session(s) on {items} item(s)",
+     "marker": "%% atrium-weekly {key} {week} %%",
+     "next_none": "- nothing open: the roadmap is done",
+     "no_items": "- no checklist items in the roadmap",
+     "none_due": "weekly digests: nothing due (week of {weeks} done)",
+     "not_committed": " (not committed: {error})",
+     "off": "weekly digests: off (digest.weekly.on)",
+     "ref": "work {hash}",
+     "saved": "weekly digest for {project} (week of {week}): saved {note}",
+     "section_heading": "### {title}",
+     "ticked": "ticked in {hash}",
+     "titles": {
+      "added": "Added scope",
+      "blockers": "Unresolved blockers",
+      "commits": "Commits",
+      "completed": "Completed",
+      "dropped": "Dropped from the roadmap",
+      "evidence": "Evidence",
+      "idle": "Idle week",
+      "loop": "Claude Code loop",
+      "next": "Next unchecked item",
+      "orchestra": "Orchestra",
+      "unknown": "Not known"
+     },
+     "unavailable": "weekly digest for {project} (week of {week}): git could not be read, so the week is not known to be idle; nothing written, tried again next run"
+    },
+    "write_idle": false
+   }
+  },
+  "gamemode": {
+   "busy": "Switching…",
+   "colour_on": "#4fd1a5",
+   "colour_on_text": "#0b1a14",
+   "confirm_many": "{n} tasks are running; they'll be paused and resume later. Turn game mode on?",
+   "confirm_one": "1 task is running; it'll be paused and resume later. Turn game mode on?",
+   "failed": "Game mode didn't switch: {why}",
+   "http_path": "/gamemode",
+   "key": "g",
+   "label_off": "Game mode: off",
+   "label_on": "Game mode: on",
+   "line": "Game mode since {time} · {paused} · {ollama}",
+   "ollama_kept": "Ollama left as it was",
+   "ollama_stopped": "Ollama stopped",
+   "ollama_unloaded": "Ollama unloaded",
+   "paused_many": "{n} tasks paused",
+   "paused_none": "no tasks paused",
+   "paused_one": "1 task paused",
+   "time_format": "%H:%M",
+   "title_off": "Pause Orchestra, park running tasks and unload Ollama, so a game gets the whole laptop (key g)",
+   "title_on": "Turn everything back on: resume Orchestra and requeue the paused tasks (key g)"
+  },
+  "handoff": {
+   "line": "- {time} [{agent}] {text}",
+   "line_chars": 400,
+   "new_note": "---\nname: Handoff-{date}\ndescription: What every agent did on {date}, one line each, tagged with who.\nupdated: {date}\ntype: dated\nstatus: active\ntags: [handoff]\nprotection: append\n---\n\n# Handoff {date}\n\nOne line per decision, correction, hand-off or thing waiting on Chuen, tagged with who wrote it.\n\n## Log\n",
+   "note": "Calendar/Handoff-{date}.md",
+   "time_format": "%H:%M"
+  },
+  "hook": {
+   "backup_suffix": ".bak-%Y%m%d-%H%M%S",
+   "command": "\"{repo}/.venv/Scripts/python.exe\" \"{repo}/atrium/hook.py\"",
+   "events": {
+    "PreCompact": "*",
+    "SessionEnd": "*",
+    "Stop": ""
+   },
+   "legacy_marker": "atrium capture",
+   "marker": "atrium/hook.py",
+   "settings_file": ".claude/settings.json",
+   "timeout": 20
+  },
+  "import_chats": {
+   "chat_protection": "append",
+   "chat_type": "chat",
+   "chats_folder": "Calendar/Chats",
+   "day_line": "- {link}",
+   "day_note": "Calendar/Log/{date}.md",
+   "day_section": "## Chats",
+   "dry_header": "(dry run: nothing written)",
+   "dry_run_sample": 5,
+   "failed": "Linking failed: check the vault path and permissions; lines already added were kept.",
+   "link": "[[{path}|{name}]]",
+   "link_unsafe_chars": "#^|[]",
+   "match": {
+    "aliases_field": "aliases",
+    "candidate_globs": [
+     "Atlas/Projects/**/*.md",
+     "Atlas/Academic/SEM 1 Modules/**/*.md",
+     "Denisse/*.md",
+     "Efforts/**/*.md"
+    ],
+    "drop_suffixes": [
+     " notes"
+    ],
+    "exclude_names": [
+     "*-Index",
+     "Ideas",
+     "Reading list",
+     "Coursework",
+     "Tasks",
+     "roadmap"
+    ],
+    "extra_aliases": {},
+    "match_sections": [
+     "## What was asked"
+    ],
+    "match_title": true,
+    "min_score": 1,
+    "min_term_chars": 4,
+    "prefer_shallow": true
+   },
+   "max_related_links": 5,
+   "protection": {
+    "field": "protection",
+    "missing": {
+     "chat": "append",
+     "day": "locked"
+    },
+    "writable": [
+     "open",
+     "append"
+    ]
+   },
+   "related_join": " · ",
+   "related_line": "Related: {links}",
+   "related_prefix": "Related:",
+   "report": "{chats} chat note(s) {verb} a Related line ({already} already had one, {empty} with nothing to link, {locked_chats} skipped by protection); {days} day note(s) {verb} {lines} Chats line(s) ({locked_days} skipped by protection).",
+   "sample_line": "  {chat} -> {links}",
+   "state_file": "Dev/chat-import-state.json",
+   "title": {
+    "max_chars": 60,
+    "skip": [
+     "#?\\s*AGENTS\\.md instructions",
+     "<INSTRUCTIONS>",
+     "INSTRUCTIONS\\s+#",
+     "<environment_context>",
+     "<user_instructions>",
+     "<external_codex_apps",
+     "#\\s*Files mentioned by the user",
+     "#\\s*Shared context for"
+    ],
+    "task_from_preamble": "denisse-wt[\\\\/]\\d{4}-\\d{2}-\\d{2}T\\d{4}-([^\\s\\\\/<>]+)",
+    "untitled": "Untitled chat",
+    "words": 10
+   },
+   "verb_apply": "got",
+   "verb_dry": "would get"
+  },
+  "install_digest": {
+   "create": [
+    "schtasks",
+    "/Create",
+    "/F",
+    "/SC",
+    "HOURLY",
+    "/MO",
+    "1",
+    "/TN",
+    "{name}",
+    "/TR",
+    "\"{python}\" \"{script}\""
+   ],
+   "log_file": "Dev/digest.log",
+   "log_join": " | ",
+   "python": ".venv/Scripts/pythonw.exe",
+   "script": "atrium/digest_task.py",
+   "task_name": "Denisse Atrium Digest"
+  },
+  "install_live": {
+   "browser": "%LOCALAPPDATA%\\Programs\\Opera GX\\opera.exe",
+   "log_file": "Dev/atrium-live.log",
+   "powershell": [
+    "powershell",
+    "-NoProfile",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-Command"
+   ],
+   "python": ".venv/Scripts/pythonw.exe",
+   "script": "atrium/live_task.py",
+   "shortcuts": [
+    {
+     "folder": "Startup",
+     "name": "Atrium Live (background).lnk",
+     "run": true
+    },
+    {
+     "folder": "Desktop",
+     "name": "Atrium.url"
+    },
+    {
+     "folder": "Programs",
+     "name": "Atrium.url"
+    }
+   ]
+  },
+  "live": {
+   "agents": [
+    {
+     "colour": "#e8875b",
+     "label": "Claude",
+     "lane": "claude"
+    },
+    {
+     "colour": "#a78bfa",
+     "label": "Copilot",
+     "lane": "copilot"
+    },
+    {
+     "colour": "#5fb3f2",
+     "label": "Codex",
+     "lane": "codex"
+    },
+    {
+     "colour": "#4fd1a5",
+     "label": "Don",
+     "lane": "local"
+    }
+   ],
+   "board": {
+    "activity": {
+     "events": [
+      {
+       "pattern": "^START (?P<task>\\S+) lane=(?P<lane>\\w+)",
+       "text": "{label} started: {title}"
+      },
+      {
+       "pattern": "^(?P<word>PASS|PARTIAL|FAIL) (?P<task>\\S+) after (?P<seconds>\\d+)s",
+       "text": "{word}: {title}"
+      },
+      {
+       "pattern": "^PARKED (?P<task>[^:]+):",
+       "text": "Parked: {title}"
+      },
+      {
+       "pattern": "^merge review/(?P<task>[^:]+): merged",
+       "text": "Merged: {title}"
+      },
+      {
+       "pattern": "^LIMITED (?P<task>\\S+) lane=(?P<lane>\\w+) until (?P<until>.+)$",
+       "text": "{label} limited until {until}"
+      },
+      {
+       "pattern": "^CONSULT (?P<task>[^:]+):.*-> (?P<confidence>\\w+) confidence",
+       "text": "Don gave an opinion ({confidence} confidence): {title}"
+      },
+      {
+       "pattern": "^REQUEUED (?P<task>[^:]+):",
+       "text": "Requeued: {title}"
+      }
+     ],
+     "max": 8,
+     "text_chars": 110,
+     "time_other": "%d %b",
+     "time_today": "%H:%M"
+    },
+    "cards": [
+     {
+      "class": "",
+      "id": "lanes"
+     },
+     {
+      "class": "span4 first",
+      "id": "do_next"
+     },
+     {
+      "class": "span2 tall",
+      "id": "cursors"
+     },
+     {
+      "class": "",
+      "id": "merged"
+     },
+     {
+      "class": "",
+      "id": "needs_look"
+     },
+     {
+      "class": "span2",
+      "id": "up_next"
+     },
+     {
+      "class": "span2",
+      "id": "sponsors"
+     },
+     {
+      "class": "span4",
+      "id": "tree"
+     },
+     {
+      "class": "span4",
+      "id": "roadmaps"
+     },
+     {
+      "class": "span4",
+      "id": "loop"
+     },
+     {
+      "class": "span2",
+      "id": "today"
+     },
+     {
+      "class": "span2",
+      "id": "dive"
+     },
+     {
+      "class": "span2",
+      "id": "activity"
+     },
+     {
+      "class": "span2",
+      "id": "limits"
+     },
+     {
+      "class": "span2",
+      "id": "progress"
+     },
+     {
+      "class": "span4",
+      "id": "local"
+     },
+     {
+      "class": "span4",
+      "id": "tokens"
+     },
+     {
+      "class": "span4",
+      "id": "credits"
+     },
+     {
+      "class": "span2",
+      "id": "projects"
+     },
+     {
+      "class": "span2",
+      "id": "markets"
+     },
+     {
+      "class": "span4",
+      "id": "funds"
+     }
+    ],
+    "clock": {
+     "date": {
+      "day": "numeric",
+      "month": "long",
+      "weekday": "long"
+     },
+     "join": " · ",
+     "locale": "en-GB",
+     "tick_ms": 1000,
+     "time": {
+      "hour": "2-digit",
+      "minute": "2-digit"
+     }
+    },
+    "counts": {
+     "done_results": [
+      "PASS"
+     ],
+     "labels": {
+      "merged_of": "tasks merged · of {tasks_done} task(s) passed today ({runs} runs)",
+      "ring_pass": "run pass rate today · {v} of {m} runs"
+     }
+    },
+    "credits": {
+     "max": 8,
+     "row": "{label} · {tokens} tokens · {spent}",
+     "row_no_tokens": "{label} · tokens n/a · {spent}",
+     "spent_unknown": "cost unknown"
+    },
+    "favicon": {
+     "bg_bottom": "#0b0b0d",
+     "bg_top": "#2c2c2e",
+     "corner": 15,
+     "dot": 6,
+     "radius": 19,
+     "scheme": "light",
+     "size": 64,
+     "stroke": 6
+    },
+    "funds": {
+     "fund_head": "{name} · {quarter} · filed {filed}",
+     "fund_none": "{name}: no 13F filing fetched yet",
+     "max_funds": 10,
+     "max_watch": 6,
+     "no_moves": "No moves over the threshold.",
+     "path": "hub/funds.json",
+     "small_print": "13F filings come up to 45 days after the quarter they cover: old news by design. Information only.",
+     "watch_heading": "On your watchlist",
+     "watch_row": "{fund} · {text} · {quarter}, filed {filed}"
+    },
+    "headings": {
+     "activity": "Live activity",
+     "credits": "Credits per task · today",
+     "cursors": "Live · who's editing what",
+     "dive": "Don's dive",
+     "do_next": "Do next",
+     "funds": "Who's trading what",
+     "limits": "Limits & resets",
+     "local": "Local agents · on this laptop",
+     "loop": "Claude Code loop",
+     "markets": "Markets",
+     "merged": "Merged today",
+     "needs_look": "Needs a look",
+     "progress": "Progress",
+     "projects": "Active right now",
+     "roadmaps": "Projects",
+     "sponsors": "KCLMSoc sponsors",
+     "today": "Today",
+     "tokens": "Tokens spent",
+     "tree": "What to work on",
+     "up_next": "Up next"
+    },
+    "idle": {
+     "battery_key": "dispatch_on_battery",
+     "control_file": "control.json",
+     "tick_stale_min": 30,
+     "time_other": "%d %b %H:%M",
+     "time_today": "%H:%M",
+     "uptime_file": "uptime.json",
+     "words": {
+      "battery": "On battery · Orchestra starts no new runs · {last}",
+      "gamemode": "Orchestra is paused · game mode on since {time} · no runs today",
+      "lane_limited": "No runs today · {label} is limited ({status})",
+      "last_run": "last run {time}",
+      "never": "no runs recorded yet",
+      "no_runs": "No runs today · {last}",
+      "not_ticking": "Orchestra has not ticked since {time} (its scheduled task is off, or the laptop slept) · {last}",
+      "paused": "Orchestra is paused since {time} · no runs today",
+      "paused_unknown": "Orchestra is paused · no runs today"
+     }
+    },
+    "interactive": {
+     "count": {
+      "ms": 500,
+      "selector": ".rg .v, .big"
+     },
+     "drawer": {
+      "body_chars": 700,
+      "field_chars": 600,
+      "files": {
+       "not_task": [
+        ".report.md",
+        ".review.md"
+       ],
+       "report": [
+        "archive/*/{id}.report.md",
+        "parked/{id}.report.md",
+        "reports/{id}.report.md"
+       ],
+       "task": [
+        {
+         "glob": "queue/{id}.md",
+         "status": "In the queue"
+        },
+        {
+         "glob": "parked/{id}.md",
+         "status": "Parked"
+        },
+        {
+         "glob": "archive/*/{id}.md",
+         "status": "Finished"
+        }
+       ],
+       "why": [
+        "parked/{id}.why.txt"
+       ]
+      },
+      "headers": [
+       "Priority",
+       "Lane",
+       "Model"
+      ],
+      "id_chars": 200,
+      "id_refuse": [
+       "/",
+       "\\",
+       ".."
+      ],
+      "page_words": [
+       "close",
+       "loading",
+       "failed"
+      ],
+      "path": "/task",
+      "report": {
+       "fields": [
+        {
+         "hide": true,
+         "label": "Result",
+         "name": "RESULT"
+        },
+        {
+         "label": "Needs you",
+         "name": "HUMAN"
+        },
+        {
+         "label": "Done",
+         "name": "DONE"
+        },
+        {
+         "label": "Not done",
+         "name": "NOT DONE"
+        },
+        {
+         "label": "Gate",
+         "name": "GATE"
+        },
+        {
+         "hide": true,
+         "label": "Premise",
+         "name": "PREMISE"
+        },
+        {
+         "label": "Odd",
+         "name": "ODD"
+        },
+        {
+         "label": "Commits",
+         "name": "COMMITS"
+        }
+       ],
+       "max_items": 10,
+       "skip_values": [
+        "none",
+        "none."
+       ]
+      },
+      "rows": "[data-task]",
+      "run_rows": [
+       {
+        "fields": [
+         "agent",
+         "model"
+        ],
+        "label": "Agent"
+       },
+       {
+        "fields": [
+         "finished",
+         "took",
+         "spent"
+        ],
+        "label": "Finished"
+       },
+       {
+        "fields": [
+         "gate"
+        ],
+        "label": "Runner's gate"
+       },
+       {
+        "fields": [
+         "reviewer",
+         "reviewer_by",
+         "reviewer_why"
+        ],
+        "label": "Reviewer"
+       },
+       {
+        "fields": [
+         "premise"
+        ],
+        "label": "Premise"
+       }
+      ],
+      "time_other": "%d %b %H:%M",
+      "time_today": "%H:%M",
+      "words": {
+       "close": "Close · Esc",
+       "cut": " …",
+       "failed": "Could not read this task",
+       "header": "{name} {value}",
+       "join": " · ",
+       "loading": "Reading…",
+       "more": "+{n} more",
+       "no_report": "no report file",
+       "no_run": "has not run yet",
+       "not_found": "No such task in .review",
+       "parked": "Why it is parked",
+       "report": "Report",
+       "run": "Last run",
+       "run_n": "Last run · of {n}",
+       "task": "The task",
+       "took": "{m} min"
+      }
+     },
+     "expand": {
+      "cards": "[data-section=\"lane\"]",
+      "log_chars": 140,
+      "log_time": "%H:%M",
+      "max_files": 6,
+      "max_log": 5,
+      "max_queued": 4,
+      "max_runs": 4,
+      "rows": "[data-open]",
+      "words": {
+       "earlier": "Finished today",
+       "files": "Files touched",
+       "log": "Latest from the runner",
+       "queued": "Queued for this lane"
+      }
+     },
+     "filter": {
+      "default": "all",
+      "quick": {
+       "label": "Filter tasks, projects and loops by text",
+       "placeholder": "Filter"
+      },
+      "rows": ".tree li:not(:has(li)), [data-key=\"up_next\"] li, [data-key=\"credits\"] li, [data-key=\"today\"] li, [data-key=\"activity\"] li, [data-key=\"roadmaps\"] .proj, [data-key=\"loop\"] .proj",
+      "segments": [
+       {
+        "groups": [],
+        "key": "all",
+        "label": "All"
+       },
+       {
+        "groups": [
+         "you"
+        ],
+        "key": "you",
+        "label": "Waiting on you"
+       },
+       {
+        "groups": [
+         "orchestra"
+        ],
+        "key": "orchestra",
+        "label": "Orchestra"
+       },
+       {
+        "groups": [
+         "reels"
+        ],
+        "key": "reels",
+        "label": "Reels"
+       },
+       {
+        "groups": [
+         "roblox"
+        ],
+        "key": "roblox",
+        "label": "Roblox"
+       }
+      ],
+      "skip": "button, .lsaid, .more, details.fold",
+      "storage_key": "atrium-filter",
+      "words": {
+       "count": "{n} of {total} match",
+       "none": "Nothing matches \"{q}\""
+      }
+     },
+     "keyboard": {
+      "activate": [
+       "Enter",
+       " "
+      ],
+      "button": {
+       "label": "Keys",
+       "title": "Keyboard shortcuts"
+      },
+      "cycle": "Tab",
+      "editable": "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])",
+      "focusable": "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex=\"-1\"])",
+      "help": [
+       {
+        "keys": [
+         "Tab",
+         "Shift+Tab"
+        ],
+        "text": "Move to the next or previous row, card or button"
+       },
+       {
+        "key": "activate",
+        "text": "Open the focused task row or card; a bullet asks before it runs"
+       },
+       {
+        "key": "close",
+        "text": "Close the drawer; in the filter, clear it"
+       },
+       {
+        "key": "filter",
+        "text": "Jump to the filter"
+       },
+       {
+        "key": "theme",
+        "text": "Switch the theme"
+       },
+       {
+        "key": "focus",
+        "text": "Turn the study focus view on or off"
+       },
+       {
+        "key": "gamemode",
+        "text": "Turn game mode on or off"
+       },
+       {
+        "key": "help",
+        "text": "Show these keys"
+       }
+      ],
+      "ids": [
+       "id",
+       "data-task",
+       "data-open",
+       "data-seg",
+       "data-loop-act",
+       "data-loop-key",
+       "data-suggest",
+       "data-id",
+       "data-run-task",
+       "data-text",
+       "data-fold",
+       "data-today",
+       "data-key"
+      ],
+      "key_names": {
+       " ": "Space",
+       "Enter": "Enter",
+       "Escape": "Esc",
+       "Shift+Tab": "Shift+Tab",
+       "Tab": "Tab"
+      },
+      "native": "a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable=\"false\"])",
+      "rows": "[data-task], li[data-run]",
+      "scopes": "#grid > [data-key], #top, #legend",
+      "words": {
+       "drawer": "Task details",
+       "or": " / ",
+       "title": "Keyboard shortcuts"
+      }
+     },
+     "keys": {
+      "close": "Escape",
+      "filter": "/",
+      "focus": "f",
+      "help": "?",
+      "theme": "t"
+     },
+     "tips": [
+      {
+       "selector": "[data-ring=\"pass\"]",
+       "text": "Runs that ended PASS today, out of every run that finished today."
+      },
+      {
+       "selector": "[data-ring=\"slots\"]",
+       "text": "Lane slots running a task right now, out of the slots Orchestra may use."
+      },
+      {
+       "selector": "[data-ring=\"ready\"]",
+       "text": "Agents that are neither limited nor down, out of the agents configured."
+      },
+      {
+       "selector": "[data-ring=\"spend\"]",
+       "text": "Today's notional cost of Orchestra's runs, against the daily cap."
+      },
+      {
+       "selector": "[data-key=\"tokens\"] .cells > div:nth-child(1)",
+       "text": "Every token counted today: input, output, cache reads and cache writes. Fresh = input + output only."
+      },
+      {
+       "selector": "[data-key=\"tokens\"] .cells > div:nth-child(2)",
+       "text": "The same count over the last week, today included."
+      },
+      {
+       "selector": "[data-key=\"tokens\"] .cells > div:nth-child(3)",
+       "text": "The same count since the first of this month."
+      },
+      {
+       "selector": "[data-key=\"tokens\"] .cells > div:nth-child(4)",
+       "text": "The same count since the all-time start date; the records may begin later."
+      }
+     ],
+     "vars": {
+      "drawer": "260ms",
+      "drawer-w": "460px",
+      "expand": "240ms",
+      "feed": "500ms",
+      "hover": "160ms",
+      "page-max": "1560px",
+      "pill": "280ms",
+      "ring": "700ms",
+      "tip": "120ms",
+      "tip-wait": "350ms",
+      "title-lines": "3",
+      "tree-col": "340px"
+     }
+    },
+    "lane_card": {
+     "bar_full_pct": 100,
+     "max_tasks": 2
+    },
+    "limits": {
+     "far_days": 7,
+     "passed_days": 7,
+     "time_far": "%d %b %H:%M",
+     "time_other": "%a %H:%M",
+     "time_today": "%H:%M"
+    },
+    "local": {
+     "bytes_per_gb": 1073741824,
+     "cache_s": 30,
+     "evals_file": "exams/last_run.json",
+     "evals_prefix": "local:",
+     "gpu_command": [
+      "nvidia-smi",
+      "--query-gpu=utilization.gpu,memory.used,memory.total",
+      "--format=csv,noheader,nounits"
+     ],
+     "gpu_timeout_s": 3,
+     "mib_per_gb": 1024,
+     "tiles": [
+      {
+       "kind": "ollama",
+       "name": "Ollama"
+      },
+      {
+       "kind": "gpu",
+       "name": "GPU"
+      },
+      {
+       "kind": "don",
+       "name": "Don"
+      },
+      {
+       "kind": "evals",
+       "name": "Local evals"
+      },
+      {
+       "kind": "digest",
+       "name": "Atrium digest"
+      }
+     ],
+     "time_other": "%d %b %H:%M",
+     "time_today": "%H:%M",
+     "words": {
+      "consults": "{n} consult(s) today",
+      "digest_last": "last saved {time}",
+      "eval_join": " · ",
+      "eval_row": "{name} {result}",
+      "evals": "{v} of {m} passed",
+      "evals_last": "last run {time}",
+      "gpu_busy": "{pct}% busy",
+      "gpu_mem": "{used:.1f} / {total:.1f} GB VRAM",
+      "last_consult": "last {time} · {confidence} confidence",
+      "no_consults": "no consults today",
+      "no_model": "no model loaded",
+      "ollama_down": "not running",
+      "ollama_up": "healthy",
+      "vram": "{used:.1f} GB in VRAM"
+     }
+    },
+    "markets": {
+     "down": "",
+     "insiders": {
+      "empty": "No officer or director open-market purchases over the threshold.",
+      "heading": "Insiders buying",
+      "price_fmt": "{:,.2f}",
+      "row": "{who} ({role}) · {date} · {shares} sh at {price} = ${value}",
+      "shares_fmt": "{:,.0f}",
+      "value_fmt": "{:,.0f}"
+     },
+     "none_empty": "No tickers in {file} · written {time}",
+     "none_missing": "No markets data · {file} has never been written (nothing runs `python -m markets snapshot`)",
+     "price_keys": [
+      "price",
+      "last_price"
+     ],
+     "row_change": "{sign}{pct:.1f}%",
+     "stale": "markets job last ran {time}",
+     "stale_hours": 36,
+     "time_other": "%d %b",
+     "time_today": "%H:%M",
+     "up": "+"
+    },
+    "projects": {
+     "date_format": "%d %b",
+     "item_chars": 110,
+     "lead_pattern": "^(?:(?P<date>\\d{4}-\\d{2}-\\d{2})\\s*)?(?:\\[(?P<who>[^\\]]+)\\]\\s*)?(?P<text>.*)$",
+     "max": 5,
+     "newest_first": true,
+     "note": "hot.md",
+     "section": "Active right now",
+     "skip": [
+      "TODO"
+     ]
+    },
+    "quota": {
+     "pattern": "(?i)\\bquota\\b",
+     "results": [
+      "LIMITED",
+      "NO_REPORT"
+     ],
+     "unknown": "quota, reset date unknown",
+     "until": "quota, resets {time}"
+    },
+    "ring": {
+     "box": 36,
+     "radius": 15,
+     "stroke": 4
+    },
+    "rings": [
+     {
+      "colour": "ok",
+      "empty": "no runs finished today",
+      "key": "pass",
+      "label": "pass rate today · {v} of {m}",
+      "quiet": [
+       "empty"
+      ],
+      "value": "{pct}%"
+     },
+     {
+      "cant": "loops could not be read",
+      "colour": "lane:claude",
+      "empty": "no loops configured",
+      "key": "loops",
+      "label": "Claude Code loops running",
+      "quiet": [
+       "empty"
+      ],
+      "value": "{v} of {m}"
+     },
+     {
+      "colour": "accent-text",
+      "empty": "no slots configured",
+      "key": "slots",
+      "label": "slots in use",
+      "quiet": [
+       "empty",
+       "paused_zero"
+      ],
+      "value": "{v} of {m}"
+     },
+     {
+      "colour": "accent-text",
+      "empty": "no agents configured",
+      "key": "ready",
+      "label": "agents ready",
+      "quiet": [
+       "empty"
+      ],
+      "value": "{v} of {m}"
+     },
+     {
+      "colour": "accent-text",
+      "empty": "no spend cap set",
+      "key": "spend",
+      "label": "of ${m:.0f} today · notional",
+      "quiet": [
+       "empty",
+       "paused_zero"
+      ],
+      "value": "${v:.0f}"
+     }
+    ],
+    "run": {
+     "argv": [
+      "{claude}",
+      "{prompt}"
+     ],
+     "claude": "claude",
+     "claude_fallbacks": [
+      "~/.local/bin/claude.exe"
+     ],
+     "cwd": "",
+     "field_chars": 600,
+     "fields": {
+      "hot": [
+       "group",
+       "text"
+      ],
+      "task": [
+       "id",
+       "status"
+      ]
+     },
+     "http_path": "/run",
+     "id_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$",
+     "max_chars": 2000,
+     "new_console": true,
+     "on": true,
+     "prompts": {
+      "hot": "From my Atrium hub, under \"{group}\": {text} -- Do this for me now, or the next step of it if it needs me, following my vault rules and CLAUDE.md; tell me what you did and what is left.",
+      "task": "From my Atrium hub: Orchestra task {id} ({status}). Read its task file and report under .review, tell me where it stands, and move it forward."
+     },
+     "required": {
+      "hot": "text",
+      "task": "id"
+     },
+     "words": {
+      "button": "Run in Claude",
+      "confirm": "Run this in Claude?\n\n{text}",
+      "failed": "Could not start Claude: {why}",
+      "started": "Opened in Claude"
+     }
+    },
+    "runner_log": {
+     "cards": [
+      "lanes",
+      "merged",
+      "local",
+      "activity",
+      "today"
+     ],
+     "consult_line": "^CONSULT (?P<task>[^:]+):.*-> (?P<confidence>\\w+) confidence by (?P<by>\\w+)",
+     "file": "runner.log",
+     "lines": 400,
+     "merged_line": "^merge review/(?P<task>[^:]+): merged",
+     "start_line": "^START (?P<task>\\S+) lane=(?P<lane>\\w+) .*?timeout=(?P<timeout>\\d+)s"
+    },
+    "source_why": {
+     "bad_json": "not valid JSON",
+     "missing": "file missing",
+     "not_object": "not a JSON object",
+     "unreadable": "file locked or unreadable"
+    },
+    "sources": [
+     {
+      "cards": [
+       "lanes",
+       "merged",
+       "credits",
+       "limits",
+       "today",
+       "tokens"
+      ],
+      "kind": "json",
+      "name": "state.json",
+      "path": "state.json",
+      "root": "review"
+     },
+     {
+      "cards": [
+       "tokens"
+      ],
+      "kind": "json",
+      "name": "the token ledger",
+      "path": "{ledger}",
+      "root": "review"
+     },
+     {
+      "cards": [
+       "tree",
+       "projects"
+      ],
+      "kind": "text",
+      "name": "hot.md",
+      "path": "hot.md",
+      "root": "vault"
+     }
+    ],
+    "sponsors": {
+     "bar_order": [
+      "Signed",
+      "Waiting on them",
+      "Draft ready",
+      "Check",
+      "Our reply overdue"
+     ],
+     "columns": {
+      "ask": "Ask / tier",
+      "group": "Group",
+      "last": "Last contact",
+      "next": "Next action",
+      "org": "Organisation",
+      "owner": "Owner",
+      "status": "Status"
+     },
+     "hide": [
+      "Not pursuing"
+     ],
+     "link": "https://claude.ai/artifact/1nm1xbi7DgAbYRePSxGy8p",
+     "lists": [
+      {
+       "collapse": {
+        "Draft ready": "{n} outreach drafts in the corporate Gmail: review and send"
+       },
+       "collapse_min": 3,
+       "heading": "Your move · {n}",
+       "max": 6,
+       "statuses": [
+        "Our reply overdue",
+        "Check",
+        "Draft ready"
+       ]
+      },
+      {
+       "heading": "Waiting on them · {n}",
+       "max": 6,
+       "statuses": [
+        "Waiting on them"
+       ]
+      }
+     ],
+     "next_chars": 90,
+     "path": "Atlas/Clubs/KCLMSoc/Sponsor tracker.csv",
+     "status_class": {
+      "Check": "warn",
+      "Draft ready": "acc",
+      "Not pursuing": "idle",
+      "Our reply overdue": "bad",
+      "Signed": "ok",
+      "Waiting on them": "warn"
+     },
+     "tiles": [
+      {
+       "class": "ok",
+       "label": "Signed",
+       "statuses": [
+        "Signed"
+       ]
+      },
+      {
+       "class": "bad",
+       "label": "Your move",
+       "statuses": [
+        "Our reply overdue",
+        "Check"
+       ]
+      },
+      {
+       "class": "acc",
+       "label": "Drafts to send",
+       "statuses": [
+        "Draft ready"
+       ]
+      },
+      {
+       "class": "warn",
+       "label": "Waiting on them",
+       "statuses": [
+        "Waiting on them"
+       ]
+      }
+     ],
+     "words": {
+      "ago": "{n} d ago",
+      "ago_today": "today",
+      "bar_label": "{n} live sponsors and prospects by status",
+      "bar_part": "{status}: {n}",
+      "cant_read": "Can't read the sponsor tracker export ({path}).",
+      "join": ", ",
+      "link": "Open the shared tracker",
+      "meta": "{owner} · {ago}",
+      "no_owner": "no owner"
+     }
+    },
+    "table_cards": {
+     "running": [
+      "lanes",
+      "cursors"
+     ],
+     "spend": [
+      "progress"
+     ],
+     "tasks": [
+      "tree",
+      "up_next",
+      "needs_look"
+     ],
+     "usage": [
+      "lanes",
+      "limits"
+     ],
+     "waiting": [
+      "do_next"
+     ]
+    },
+    "theme": {
+     "clear": {
+      "accent": "#4c5fe8",
+      "accent-text": "#9db0ff",
+      "bad": "#f87171",
+      "bad-text": "#fca5a5",
+      "bg": "#05070f",
+      "bg-image": "radial-gradient(1100px 640px at 12% -10%, rgba(64,88,200,.28), transparent 62%), linear-gradient(180deg, #0a0f24, #05070f)",
+      "blur": "22px",
+      "card": "rgba(255,255,255,.035)",
+      "card-border": "rgba(255,255,255,.10)",
+      "edge": "rgba(255,255,255,.24)",
+      "hover": "rgba(255,255,255,.06)",
+      "later": "#4a5280",
+      "line": "rgba(255,255,255,.08)",
+      "ok": "#34d399",
+      "on-accent": "#ffffff",
+      "on-lane": "#14141a",
+      "panel": "#0c1128",
+      "scrim": "rgba(2,4,12,.6)",
+      "shadow": "rgba(0,0,0,0)",
+      "shadow-float": "rgba(0,0,0,.45)",
+      "sub": "#b3bbdb",
+      "text": "#e8ecff",
+      "warn": "#fbbf24"
+     },
+     "dark": {
+      "accent": "#1f6feb",
+      "accent-text": "#6ea8ff",
+      "bad": "#e5484d",
+      "bad-text": "#f2555a",
+      "bg": "#141415",
+      "card": "#19191b",
+      "card-border": "rgba(237,237,237,.08)",
+      "edge": "rgba(237,237,237,.24)",
+      "hover": "rgba(255,255,255,.05)",
+      "later": "#5a5a5f",
+      "line": "rgba(237,237,237,.08)",
+      "ok": "#4cc38a",
+      "on-accent": "#ffffff",
+      "on-lane": "#14141a",
+      "panel": "#232325",
+      "scrim": "rgba(0,0,0,.55)",
+      "shadow": "rgba(0,0,0,0)",
+      "shadow-float": "rgba(0,0,0,.45)",
+      "sub": "#a1a1a6",
+      "text": "#ededed",
+      "warn": "#f5a524"
+     },
+     "light": {
+      "accent": "#0066d6",
+      "accent-text": "#0066d6",
+      "bad": "#dc2626",
+      "bad-text": "#b91c1c",
+      "bg": "#f4f4f5",
+      "card": "#ffffff",
+      "card-border": "rgba(23,23,23,.08)",
+      "edge": "rgba(23,23,23,.24)",
+      "hover": "rgba(0,0,0,.04)",
+      "later": "#b4b4b9",
+      "line": "rgba(23,23,23,.08)",
+      "ok": "#16a34a",
+      "ok-text": "#15803d",
+      "on-accent": "#ffffff",
+      "on-lane": "#14141a",
+      "panel": "#ffffff",
+      "scrim": "rgba(0,0,0,.28)",
+      "shadow": "rgba(0,0,0,.05)",
+      "shadow-float": "rgba(0,0,0,.10)",
+      "sub": "#525252",
+      "text": "#171717",
+      "warn": "#d97706",
+      "warn-text": "#b45309"
+     },
+     "midnight": {
+      "accent": "#4458e6",
+      "accent-text": "#9db0ff",
+      "bad": "#f87171",
+      "bad-text": "#fca5a5",
+      "bg": "#070b1a",
+      "bg-image": "radial-gradient(1100px 620px at 12% -12%, rgba(70,96,255,.26), transparent 62%), linear-gradient(180deg, #0b1230 0%, #070b1a 65%)",
+      "blur": "14px",
+      "card": "rgba(20,28,62,.55)",
+      "card-border": "rgba(130,150,255,.16)",
+      "edge": "rgba(140,160,255,.42)",
+      "hover": "rgba(130,150,255,.1)",
+      "later": "#4a5280",
+      "line": "rgba(120,140,255,.16)",
+      "ok": "#34d399",
+      "on-accent": "#ffffff",
+      "on-lane": "#14141a",
+      "panel": "#0e1533",
+      "scrim": "rgba(3,6,18,.6)",
+      "shadow": "rgba(0,0,0,0)",
+      "shadow-float": "rgba(0,0,0,.45)",
+      "sub": "#a3abcf",
+      "text": "#e8ecff",
+      "warn": "#fbbf24"
+     },
+     "violet": {
+      "accent": "#6d28d9",
+      "accent-text": "#6d28d9",
+      "bad": "#dc2626",
+      "bad-text": "#b91c1c",
+      "bg": "#f6f3ff",
+      "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.34), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.30), transparent 62%), linear-gradient(180deg, #f8f5ff, #efe9ff)",
+      "blur": "18px",
+      "card": "rgba(255,255,255,.68)",
+      "card-border": "rgba(124,58,237,.14)",
+      "edge": "rgba(109,40,217,.38)",
+      "hover": "rgba(124,58,237,.06)",
+      "later": "#bdb3d6",
+      "line": "rgba(91,33,182,.10)",
+      "ok": "#16a34a",
+      "ok-text": "#15803d",
+      "on-accent": "#ffffff",
+      "on-lane": "#14141a",
+      "panel": "#ffffff",
+      "scrim": "rgba(30,22,51,.30)",
+      "shadow": "rgba(76,29,149,.06)",
+      "shadow-float": "rgba(76,29,149,.16)",
+      "sub": "#574a73",
+      "text": "#1e1633",
+      "warn": "#d97706",
+      "warn-text": "#b45309"
+     }
+    },
+    "theme_cycle": [
+     "violet",
+     "clear",
+     "midnight",
+     "light",
+     "dark"
+    ],
+    "theme_default": "violet",
+    "theme_storage_key": "atrium-theme-3",
+    "title": "Atrium hub",
+    "tokens": {
+     "all_from": "2026-09-01",
+     "all_keys": [
+      "in",
+      "out",
+      "cache_read",
+      "cache_write"
+     ],
+     "fresh_keys": [
+      "in",
+      "out"
+     ],
+     "lane": "{label} {tokens}",
+     "lane_join": " · ",
+     "lane_unknown": "{label} n/a",
+     "ledger": "tokens-ledger.json",
+     "note": "most is cached re-reads; \"fresh\" = new tokens",
+     "periods": [
+      {
+       "key": "today",
+       "label": "today · {fresh} fresh"
+      },
+      {
+       "key": "week",
+       "label": "last {days} days"
+      },
+      {
+       "key": "month",
+       "label": "this month"
+      },
+      {
+       "key": "all",
+       "label": "all time · since {since} (data from {first})"
+      }
+     ],
+     "scan_s": 300,
+     "seen_keep_days": 60,
+     "since_format": "%d %b",
+     "sources": [
+      {
+       "agent_field": "lane",
+       "agent_unknown": "unknown",
+       "kind": "orchestra",
+       "session_field": "session_id",
+       "time_field": "end",
+       "tokens_field": "tokens"
+      },
+      {
+       "agent": "claude",
+       "fields": {
+        "id": "message.id",
+        "session": "sessionId",
+        "time": "timestamp",
+        "usage": "message.usage"
+       },
+       "glob": "**/*.jsonl",
+       "keys": {
+        "cache_read": "cache_read_input_tokens",
+        "cache_write": "cache_creation_input_tokens",
+        "in": "input_tokens",
+        "out": "output_tokens"
+       },
+       "kind": "claude_code",
+       "marker": "\"usage\"",
+       "prefer_logs": true,
+       "root": "%USERPROFILE%/.claude/projects",
+       "skip_dirs": [
+        "*-denisse-wt-*"
+       ]
+      },
+      {
+       "agent": "codex",
+       "compressed": [
+        ".zst"
+       ],
+       "fields": {
+        "time": "timestamp",
+        "type": "payload.type",
+        "usage": "payload.info.total_token_usage"
+       },
+       "glob": "**/*.jsonl",
+       "keys": {
+        "cache_read": "cached_input_tokens",
+        "cache_write": "cache_write_input_tokens",
+        "in": "input_tokens",
+        "out": "output_tokens"
+       },
+       "kind": "codex",
+       "marker": "\"token_count\"",
+       "minus": {
+        "in": [
+         "cache_read"
+        ]
+       },
+       "quota": {
+        "id": "limit_id",
+        "id_default": "codex",
+        "keep": 200,
+        "keep_h": 192,
+        "minutes": "window_minutes",
+        "path": "payload.rate_limits",
+        "reset_jitter_s": 120,
+        "resets": "resets_at",
+        "used": "used_percent",
+        "windows": [
+         "primary",
+         "secondary"
+        ]
+       },
+       "read_chunk_bytes": 1048576,
+       "root": "~/.codex/sessions",
+       "type_is": "token_count",
+       "unread": "{n} compressed Codex logs not read (install {module})"
+      }
+     ],
+     "unit_format": "{n:.1f}{unit}",
+     "units": [
+      [
+       1000000000,
+       " Bil"
+      ],
+      [
+       1000000,
+       " Mil"
+      ],
+      [
+       1000,
+       "k"
+      ]
+     ],
+     "week_days": 7
+    },
+    "tree": {
+     "done_class": "d",
+     "done_pattern": "^~~(?P<text>.+?)~~",
+     "groups": [
+      {
+       "key": "you",
+       "section": "Waiting on Chuen",
+       "source": "hot",
+       "title": "Waiting on you"
+      },
+      {
+       "key": "reels",
+       "section": "From your reels",
+       "source": "hot",
+       "title": "From your reels"
+      },
+      {
+       "key": "orchestra",
+       "max_per_status": 4,
+       "source": "queue",
+       "statuses": [
+        {
+         "class": "s",
+         "label": "Queued",
+         "status": "queued"
+        },
+        {
+         "class": "u",
+         "label": "Parked",
+         "status": "parked"
+        },
+        {
+         "class": "l",
+         "label": "Drafts to approve",
+         "status": "draft"
+        }
+       ],
+       "title": "Orchestra",
+       "urgent_class": "u",
+       "urgent_priorities": [
+        "urgent"
+       ]
+      },
+      {
+       "error_class": "u",
+       "item_pattern": "^- \\[(?P<mark>.)\\] (?P<text>.+)$",
+       "key": "roblox",
+       "loop": "roblox",
+       "loop_class": {
+        "idle": "l",
+        "unknown": "u"
+       },
+       "loop_line": "Loop: {state}",
+       "marks": {
+        " ": "todo",
+        "!": "blocked",
+        "x": "done"
+       },
+       "max_per_status": 6,
+       "more": "+ {n} more",
+       "path": "~/GitHub/steal-a-specimen/ROADMAP.md",
+       "progress": "{done} of {total} done ({pct}%)",
+       "progress_class": "d keep",
+       "source": "roadmap",
+       "statuses": [
+        {
+         "class": "s",
+         "label": "Building now",
+         "status": "now"
+        },
+        {
+         "class": "u",
+         "label": "Blocked",
+         "status": "blocked"
+        },
+        {
+         "class": "l",
+         "label": "Up next",
+         "max": 6,
+         "status": "todo"
+        },
+        {
+         "class": "d",
+         "label": "Done",
+         "max": 4,
+         "newest_first": true,
+         "status": "done"
+        }
+       ],
+       "title": "Steal a Specimen (Roblox)",
+       "title_end": "\\s*(?:\\(|:| - |\\. )",
+       "title_lead": "^[A-Z]{2,}(?: [A-Z]{2,})*\\s*[-:]\\s+"
+      }
+     ],
+     "item_chars": 70,
+     "legend": [
+      {
+       "class": "u",
+       "text": "urgent / parked"
+      },
+      {
+       "class": "s",
+       "text": "open"
+      },
+      {
+       "class": "l",
+       "text": "later"
+      },
+      {
+       "class": "d",
+       "text": "done"
+      }
+     ],
+     "max_done": 2,
+     "max_open": 6,
+     "note": "hot.md",
+     "open_class": "s",
+     "skip": [
+      "TODO"
+     ],
+     "skip_block": [
+      "<!-- orchestra:waiting -->",
+      "<!-- /orchestra:waiting -->"
+     ]
+    },
+    "up_next": {
+     "max": 4,
+     "priority_order": [
+      "urgent",
+      "high",
+      "normal",
+      "low"
+     ]
+    },
+    "words": {
+     "cant_build": "can’t build this card: {why}",
+     "cant_needs": "can’t read what waits on you: {why}",
+     "cant_read": "can’t read {name}: {why}",
+     "cant_table": "can’t read the {table} table: {why}",
+     "cant_tail": "only the last {kb} KB of {name} were read, holding fewer than {lines} whole lines: older runs are not counted",
+     "dash": "–",
+     "empty": "no data yet",
+     "join": " · ",
+     "limit_far": "until {time} · {days} days away",
+     "limit_none": "not limited",
+     "limit_passed": "reset passed {time} · not run since",
+     "limit_until": "until {time}",
+     "merged_of": "of {n} finished today",
+     "needs_none": "nothing needs you",
+     "no_task": "no task running",
+     "pill": "{working} working · {stuck} stuck",
+     "pill_power": " · {icon} {pct}%",
+     "pill_power_unknown": "",
+     "queued": "{n} queued",
+     "resets": "resets {time}",
+     "result_running": "running",
+     "slots": "{busy} of {slots}",
+     "state_down": "Unavailable",
+     "state_free": "Free",
+     "state_held": "Held",
+     "state_limited": "Limited",
+     "state_working": "Working",
+     "timer": "{elapsed} elapsed",
+     "timer_limit": "{elapsed} elapsed · of {limit} min limit",
+     "up_next_drafts": "nothing queued ({n} draft(s) waiting for you)",
+     "verdict_all_limited": "All agents limited · first reset {time}",
+     "verdict_all_limited_unknown": "All agents limited · reset unknown",
+     "verdict_names_join": ", ",
+     "verdict_ok": "Agents OK",
+     "verdict_some_limited": "{free} of {total} agents available · limited: {names}",
+     "verdict_stuck": "{n} agent(s) stuck"
+    }
+   },
+   "cursors": {
+    "arrow_px": 13,
+    "base_ref": "master",
+    "git_env": {
+     "GIT_OPTIONAL_LOCKS": "0",
+     "GIT_TERMINAL_PROMPT": "0"
+    },
+    "git_timeout_s": 5,
+    "glide_ms": 350,
+    "ignore": [
+     ".review/*",
+     "__pycache__/*",
+     "*/__pycache__/*",
+     "*.pyc",
+     ".pytest_cache/*",
+     "*/.pytest_cache/*",
+     ".mypy_cache/*",
+     ".ruff_cache/*",
+     "graphify-out/*",
+     "*.log",
+     "*.tmp"
+    ],
+    "max_files": 8,
+    "page": [
+     "arrow_px",
+     "tag_px",
+     "row_px",
+     "glide_ms"
+    ],
+    "row_px": 26,
+    "runner_ignore_key": "conflict_ignore_prefixes",
+    "tag_px": 10.5,
+    "use_runner_ignores": true,
+    "worktrees": "{repo_parent}/{repo_name}-wt"
+   },
+   "headings": {
+    "agents": "Agents",
+    "cursors": "Where they are",
+    "files": "Files in play",
+    "markets": "Markets",
+    "needs": "Needs you",
+    "progress": "Progress",
+    "timeline": "Today"
+   },
+   "host": "127.0.0.1",
+   "keepalive_s": 15,
+   "loopback": [
+    "127.0.0.1",
+    "::1",
+    "localhost"
+   ],
+   "markets_file": "markets.json",
+   "needs_icons": {
+    "draft": "✎",
+    "note": "⌘",
+    "overlap": "⚠",
+    "parked": "⏸"
+   },
+   "needs_max": 3,
+   "page_dir": "live_page",
+   "panels": [
+    "agents",
+    "needs",
+    "cursors",
+    "timeline",
+    "progress",
+    "markets"
+   ],
+   "poll_s": 2,
+   "port": 8777,
+   "progress": {
+    "bars": [
+     {
+      "colour": "ok",
+      "key": "tasks",
+      "label": "Tasks today",
+      "text": "{v} of {m} done"
+     },
+     {
+      "colour": "#5fb3f2",
+      "key": "study",
+      "label": "Study notes written",
+      "text": "{v} of {m} weeks"
+     },
+     {
+      "colour": "#e8875b",
+      "key": "spend",
+      "label": "Spend today",
+      "text": "${v:.0f} of ${m:.0f}"
+     }
+    ],
+    "done_results": [
+     "PASS"
+    ]
+   },
+   "refresh_s": 60,
+   "study": {
+    "note_glob": "*Week*.md",
+    "root": "Atlas/Academic/SEM 1 Modules",
+    "week_glob": "Week *",
+    "written_min_chars": 800
+   },
+   "subtitle": "What's happening in the background",
+   "tables": [
+    "tasks",
+    "waiting",
+    "spend",
+    "running",
+    "usage"
+   ],
+   "timeline": {
+    "classes": {
+     "PARTIAL": "warn",
+     "PASS": "ok"
+    },
+    "default_class": "bad",
+    "end_hour": 19,
+    "pad_hours": 1,
+    "start_hour": 10,
+    "tick_hours": 3
+   },
+   "title": "Atrium Live",
+   "watch": {
+    "review": [
+     "state.json",
+     "runner.log",
+     "campaign.json",
+     "control.json",
+     "config.json",
+     "runner.*.lock",
+     "queue",
+     "parked",
+     "archive",
+     "exams/scores.json",
+     "hub/suggestions_state.json",
+     "hub/markets.json",
+     "hub/markets_job.json"
+    ],
+    "vault": [
+     "hot.md"
+    ]
+   },
+   "words": {
+    "ac": "plugged in",
+    "battery": "on battery",
+    "both_in": "{who} both in {path}",
+    "both_join": " + ",
+    "cursor_slot": "{label} {slot}",
+    "elapsed": "{m} min",
+    "foot": "Updates itself · read-only",
+    "free": "free",
+    "held": "held",
+    "live": "Live",
+    "more_files": "+{n} more",
+    "no_files": "No files touched yet",
+    "nobody_working": "Nobody working right now",
+    "nothing_needed": "Nothing waiting on you",
+    "now": "now",
+    "power_unknown": "",
+    "queued": "{n} queued",
+    "stale": "Reconnecting…",
+    "theme": "Theme",
+    "until": "until {time}",
+    "until_format": "%H:%M",
+    "why_battery": "on battery",
+    "why_full": "slot full",
+    "why_limited": "lane limited",
+    "why_none": "",
+    "working": "working"
+   }
+  },
+  "months": {
+   "dated_name": "^(\\d{4}-\\d{2}-\\d{2})\\b",
+   "folder": "%Y-%m"
+  },
+  "snapshot": {
+   "activity_days": 7,
+   "activity_lanes": [
+    "claude",
+    "codex"
+   ],
+   "agents": [
+    {
+     "agent": "Claude",
+     "role": "Main chat: plans, routes, reviews",
+     "status": "ready"
+    },
+    {
+     "agent": "Codex",
+     "login_file": ".codex/auth.json",
+     "missing": "sign-in needed",
+     "role": "Code changes, debugging, review",
+     "status": "ready"
+    },
+    {
+     "agent": "Gemini",
+     "login_file": ".gemini/oauth_creds.json",
+     "missing": "sign-in needed",
+     "role": "Free tier no longer serves Gemini CLI (2 Nov 2026); its jobs go to Codex",
+     "status": "blocked by Google"
+    },
+    {
+     "agent": "Copilot",
+     "login_file": ".copilot/config.json",
+     "missing": "sign-in needed",
+     "role": "GitHub, shell commands, quick code",
+     "status": "ready"
+    },
+    {
+     "agent": "Denisse",
+     "role": "Local voice assistant ({models}, Kokoro)",
+     "status": "{tray}"
+    },
+    {
+     "agent": "Orchestra",
+     "role": "Runs queued tasks in their own worktrees",
+     "status": "{schedule}"
+    }
+   ],
+   "archive_days": 7,
+   "bad_status_prefixes": [
+    "limited",
+    "blocked",
+    "Ollama not"
+   ],
+   "default_slots": {
+    "claude": 1,
+    "codex": 1
+   },
+   "lane_log_chars": 4000,
+   "lane_log_tail_chars": 800,
+   "lane_logs": 15,
+   "learner_questions": 4,
+   "limit_fresh_hours": 6,
+   "limit_pattern": "(usage limit|rate limit|try again at ([0-9: ]+[AP]M)|IneligibleTierError|quota)",
+   "limit_results": [
+    "NO_REPORT",
+    "LIMITED"
+   ],
+   "log_chars": 220,
+   "models": "{chat}, Whisper {whisper}",
+   "models_unreadable": "model config unreadable: {error}",
+   "ollama": {
+    "down": "Ollama not running",
+    "empty": "ready, no model loaded",
+    "loaded": "ready, loaded: {models}",
+    "timeout_s": 2,
+    "url": "http://127.0.0.1:11434/api/ps"
+   },
+   "outputs_days": 3,
+   "outputs_max": 40,
+   "paths": {
+    "hub": "hub",
+    "orchestra_config": "orchestra/config.json",
+    "review": ".review"
+   },
+   "probe_timeout_s": 10,
+   "runner_log_lines": 300,
+   "schedule": {
+    "command": [
+     "schtasks",
+     "/Query",
+     "/TN",
+     "Denisse Orchestra",
+     "/FO",
+     "CSV",
+     "/NH"
+    ],
+    "no": "not scheduled",
+    "yes": "scheduled every 2 min (runs on mains power)"
+   },
+   "skip_results": [
+    "NO_REPORT"
+   ],
+   "summary_chars": 220,
+   "task_defaults": {
+    "lane": "claude",
+    "priority": "normal"
+   },
+   "task_side_suffixes": [
+    ".report.md",
+    ".review.md"
+   ],
+   "title_chars": 90,
+   "tray": {
+    "command": [
+     "tasklist",
+     "/FI",
+     "IMAGENAME eq pythonw.exe",
+     "/NH"
+    ],
+    "image": "pythonw.exe",
+    "no": "not running",
+    "yes": "running"
+   },
+   "unknown": "unknown",
+   "until_day_format": "%a %H:%M",
+   "until_format": "%H:%M",
+   "usage": [
+    {
+     "label": "Claude",
+     "lane": "claude",
+     "plan": "Max plan (allowance not exposed to the CLI)",
+     "slots": true
+    },
+    {
+     "label": "Codex",
+     "lane": "codex",
+     "plan": "ChatGPT plan",
+     "slots": true
+    },
+    {
+     "label": "Gemini",
+     "lane": "gemini",
+     "plan": "free tier blocked",
+     "slots": true,
+     "status": "blocked by Google"
+    },
+    {
+     "label": "Copilot",
+     "lane": "copilot",
+     "plan": "GitHub Copilot"
+    },
+    {
+     "label": "Local (Ollama)",
+     "lane": "local",
+     "plan": "on this laptop",
+     "source": "ollama"
+    }
+   ],
+   "usage_status": {
+    "available": "available",
+    "limited": "limited {limit}",
+    "until": "until {time}",
+    "working": "working ({busy} of {slots})"
+   },
+   "waiting": {
+    "done_markers": [
+     "^\\s*(?:✅|✔|☑)",
+     "(?:✅|✔️?|☑️?)\\s*$",
+     "^\\s*\\(?done\\b\\s*[:)\\-–—]",
+     "[(\\[]\\s*done\\b[^)\\]]*[)\\]]\\s*$"
+    ],
+    "draft": "Approve draft task: {task} (change Queue: draft to auto)",
+    "from": "hot.md",
+    "item_chars": 160,
+    "limit_line": "^Lane \\w+ limited until (\\d{4}-\\d{2}-\\d{2}[ T]\\d{1,2}:\\d{2})",
+    "orchestra": "Orchestra",
+    "parked": "Parked: {task} - {reason}",
+    "parked_default": "parked",
+    "reason_chars": 120,
+    "reason_encoding": "utf-8-sig",
+    "reason_errors": "strict",
+    "reason_stamp": "^[^ \\r\\n]* ",
+    "reason_unavailable": {
+     "empty": "reason file is empty",
+     "gone": "reason file went away",
+     "undecodable": "reason file is not {encoding} text",
+     "unreadable": "reason file can't be read ({why})"
+    },
+    "section": "Waiting on Chuen",
+    "skip": [
+     "TODO"
+    ],
+    "struck_open": [
+     "~~",
+     "<s>",
+     "<del>",
+     "<strike>"
+    ],
+    "why_file": "parked/{id}.why.txt"
+   }
+  },
+  "vault": {
+   "fallback": "OneDrive - King's College London/Denisse"
+  }
+ }
+}
