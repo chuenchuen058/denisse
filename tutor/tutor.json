@@ -125,7 +125,7 @@
     "_route_jobs": "Which model_routing.json job each local call belongs to, by operation. A job left null there keeps config_entry's model.",
     "route_jobs": {"extract": "don_extract", "cards": "don_cards", "check": "don_card_check",
                    "teach": "don_teach", "consult": "don_consult", "dive": "don_consult", "session": "don_teach",
-                   "classroom": "don_classroom"},
+                   "classroom": "don_classroom", "study": "don_teach"},
     "temperature": 0.2,
     "keep_alive": "10m",
     "chars_per_token": 2.5,
@@ -1096,7 +1096,7 @@
     "sync_after_cards": {
       "enabled": true,
       "file": "unsynced.json",
-      "not_before": ["consult", "topics", "anki-sync", "dive", "session", "classroom"],
+      "not_before": ["consult", "topics", "anki-sync", "dive", "session", "classroom", "study"],
       "say_pending": "  anki         {n} module(s) left unsynced last time: syncing them first",
       "say_still": "  anki         {n} module(s) still unsynced (AnkiConnect not answering); tried again next run"
     },
