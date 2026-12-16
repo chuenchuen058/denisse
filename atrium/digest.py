@@ -702,3 +702,77 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
                 pass
     return (w["dry_join"] if dry else "\n").join(msgs) if msgs else w["none_due"].format(
         weeks=", ".join(s.strftime(c["week_format"]) for s in weeks))
+
+
+# -- the autopilot's night, in the morning (task 2026-12-16T1300) ----------
+def _task_file(review: Path, slug: str) -> tuple[Path | None, Path | None]:
+    """(the task file, its report) wherever the runner moved it: queue, parked or an archive day folder."""
+    for d in [review / "queue", review / "parked"] + sorted((review / "archive").glob("*"), reverse=True):
+        p = d / f"{slug}.md"
+        if p.is_file():
+            r = d / f"{slug}.report.md"
+            return p, r if r.is_file() else None
+    return None, None
+
+
+def morning_lines(entries: list, review: Path, m: dict) -> list[str]:
+    """One line per task the planner wrote: title, source, where, why, and the result so far."""
+    out = []
+    for e in entries:
+        slug = str(e.get("slug") or "")
+        task, report = _task_file(review, slug) if slug else (None, None)
+        title = slug
+        if task is not None:
+            title = next((l[2:].strip() for l in task.read_text(encoding="utf-8", errors="replace").splitlines()
+                          if l.startswith("# ")), slug)
+        r = m["results"]
+        if report is not None:
+            first = (report.read_text(encoding="utf-8", errors="replace").strip().splitlines() or [""])[0]
+            result = r["report"].format(result=first.strip())
+        elif e.get("spec") == "waiting":
+            result = r["waiting"]
+        elif task is not None and task.parent.name == "queue":
+            result = r["queued"] if e.get("auto") else r["draft"]
+        else:
+            result = r["running"]
+        line = m["line"].format(title=title, source=e.get("source", "?"), where=e.get("origin", "?"),
+                                why=e.get("why", "?"), result=result)
+        n = int(m["line_chars"])
+        out.append(line if len(line) <= n else line[: n - 1] + "…")
+    return out[: int(m["max_lines"])]
+
+
+def morning(dry: bool = False, repo: Path | None = None, vault: Path | None = None,
+            now: dt.datetime | None = None, commit: bool = True) -> str:
+    """After a night with idle refills, one short section in today's chat note (digest.morning):
+    what Orchestra's autopilot picked, from where, why, and the result. Written once a day."""
+    m = _c().get("morning") or {}
+    w = m.get("words") or {}
+    if not m.get("on"):
+        return w.get("off", "autopilot overnight: off")
+    repo = Path(repo) if repo else repo_root()
+    vault = Path(vault) if vault else handoff.VAULT
+    now = now or dt.datetime.now().replace(microsecond=0)
+    end_h = int(m["night_end_hour"])
+    if now.hour < end_h:
+        return w["early"].format(hour=end_h)
+    today = now.date().isoformat()
+    marker = m["marker"].format(date=today)
+    if not dry and _in_note(vault, [today], marker, {}):
+        return w["already"].format(date=today)
+    start = dt.datetime.combine(now.date() - dt.timedelta(days=1), dt.time(int(m["night_start_hour"])))
+    end = dt.datetime.combine(now.date(), dt.time(end_h))
+    review = repo / m["review"]
+    try:
+        ledger = json.loads((review / m["ledger"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ledger = {}
+    entries = [e for e in (ledger.get("entries") or []) if isinstance(e, dict) and e.get("status") == "created"
+               and start.isoformat() <= str(e.get("at", "")) < end.isoformat()]
+    if not entries:
+        return w["none"]
+    body = marker + "\n\n" + "\n".join(morning_lines(entries, review, m))
+    if dry:
+        return w["dry_header"] + "\n\n" + body
+    out = chatlog.save("autopilot_morning", body, vault=vault, now=now, commit=commit, n=len(entries))
+    return w["saved"].format(note=out["note"]) + (w["not_committed"].format(error=out["error"]) if out["error"] else "")

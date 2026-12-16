@@ -2622,6 +2622,12 @@
      "handoff": "laptop digest saved ({lines} line(s): {sections}) -> [[{stem}]]",
      "heading": "## Laptop digest {time} (Atrium, since {since})"
     },
+    "autopilot_morning": {
+     "agent": "atrium",
+     "commit": "Atrium: autopilot overnight {date}",
+     "handoff": "autopilot overnight summary saved ({n} task(s)) -> [[{stem}]]",
+     "heading": "## Autopilot overnight {time}: {n} task(s) from idle refills"
+    },
     "hub": {
      "agent": "claude",
      "commit": "Claude hub: chat digest {date} {time}",
@@ -2789,6 +2795,33 @@
    "line_chars": 200,
    "max_lines": 40,
    "more": "- (+{n} more)",
+   "morning": {
+    "ledger": "autopilot.json",
+    "line": "- {title}: from {source} ({where}); why: {why}; result: {result}",
+    "line_chars": 240,
+    "marker": "<!-- autopilot-morning {date} -->",
+    "max_lines": 10,
+    "night_end_hour": 7,
+    "night_start_hour": 20,
+    "on": true,
+    "results": {
+     "draft": "a draft, waiting on Chuen's yes",
+     "queued": "queued, not run yet",
+     "report": "{result}",
+     "running": "running or gone (no report yet)",
+     "waiting": "a question for Chuen (hot.md Waiting on Chuen)"
+    },
+    "review": ".review",
+    "words": {
+     "already": "autopilot overnight: already written in {date}'s note",
+     "dry_header": "(dry run: nothing written)",
+     "early": "autopilot overnight: not before {hour}:00",
+     "none": "autopilot overnight: no idle refills last night; nothing written",
+     "not_committed": " (not committed: {error})",
+     "off": "autopilot overnight: off (digest.morning.on)",
+     "saved": "autopilot overnight saved {note}"
+    }
+   },
    "nothing": "nothing happened since {since}; nothing written",
    "saved": "saved {note}",
    "section_heading": "### {title}",
@@ -2854,6 +2887,7 @@
      "skip_prefixes": [
       "Atrium: laptop digest",
       "Atrium: weekly digest",
+      "Atrium: autopilot overnight",
       "Claude hub: chat digest"
      ],
      "title": "Vault",
