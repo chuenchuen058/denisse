@@ -465,14 +465,14 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
-    from . import denisse_switch, dive, keats_pull, run_claude, study
+    from . import denisse_switch, dive, keats_pull, refresh, run_claude, study
     f = _fresh()
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
     return wire(dict(data, version=version, run=_safe(run_claude.page_cfg, None),
                      loop=_safe(loop.page_cfg, None), backend=_safe(backend.page_cfg, None),
                      keats=_safe(keats_pull.page_cfg, None), dive=_safe(dive.page_cfg, None),
-                     study=_safe(study.page_cfg, None),
+                     study=_safe(study.page_cfg, None), refresh=_safe(refresh.page_cfg, None),
                      denisse=_safe(denisse_switch.page_cfg, None),  # the header's Denisse switch, state now
                      fresh=fresh, **_clock()))
 
@@ -609,6 +609,17 @@ class Hub:
                 "unwatched": _safe(unwatched_text, "", list(self.unwatched)),
                 "upkeep": up.get("text", ""), "upkeep_warn": bool(up.get("warn")),
                 "code": code}
+
+    def refresh(self) -> int:
+        """Rebuild now (the Refresh button, atrium/refresh.py) and bump the version even when the
+        board is unchanged, so every open tab takes the answer and its new stamp. While game mode
+        is on nothing is rebuilt (see get), but the bump still goes out."""
+        with self.lock:
+            self.fp = None
+        self.get()
+        with self.lock:
+            self.version += 1
+            return self.version
 
     def get(self) -> tuple[int, dict]:
         """(version, data). A build that fails keeps the last good copy (tried again next poll);
@@ -773,7 +784,7 @@ class Handler(BaseHTTPRequestHandler):
         all three also need the page's token). Only from this
         page: a loopback Host, a same-origin Origin when one is sent, a JSON body (which a
         cross-site form cannot send without a preflight this server never answers)."""
-        from . import denisse_switch, dive, keats_pull, run_claude, study, suggest
+        from . import denisse_switch, dive, keats_pull, refresh, run_claude, study, suggest
         path = self.path.split("?", 1)[0]
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
@@ -782,9 +793,12 @@ class Handler(BaseHTTPRequestHandler):
         db = _safe(dive.page_cfg, None)
         sb = _safe(study.page_cfg, None)
         dn = _safe(denisse_switch.cfg, {})
+        rf = _safe(refresh.page_cfg, None)
         hb = (_safe(backend.cfg, {}).get("restart") or {})
         if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
             act = lambda body: backend.request(body, self.server)  # noqa: E731
+        elif rf and path == rf["http_path"]:
+            act = lambda body: refresh.act(body, self.hub)  # noqa: E731 -- the token too; snapshot, rebuild, bump
         elif rc and path == rc["http_path"]:
             act = run_claude.launch  # also checks the page's per-run token
         elif lb and path == lb["http_path"]:

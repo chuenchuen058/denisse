@@ -384,9 +384,18 @@ def _header(x: dict, runs: list[dict]) -> tuple[dict, str]:
             f'<h1 data-section="title">{e(b["title"])}</h1></div>'
             f'<div class="right"><div class="pill" data-section="pill"><span class="dot {level}" id="dot"></span>'
             f'<span>{e(pill)}</span><span id="state"></span></div>'
-            f'{focus_button()}<button class="theme" id="theme" type="button">{e(lw["theme"])}</button>'
+            f'{_refresh_button()}{focus_button()}<button class="theme" id="theme" type="button">{e(lw["theme"])}</button>'
             f'{interact.help_button()}</div>')
     return {"level": level, "text": text, "pill": pill}, head
+
+
+def _refresh_button() -> str:
+    """The header's Refresh button (atrium/refresh.py); '' while it is off or cannot be set up."""
+    try:
+        from . import refresh
+        return refresh.button()
+    except Exception:  # noqa: BLE001 -- costs its button, not the header
+        return ""
 
 
 # -- game mode: the header's switch and its line (orchestra/gamemode.py; atrium/config.json "gamemode")

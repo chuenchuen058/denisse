@@ -247,7 +247,7 @@ function draw() {
   guard(cards);
   guard(dress, typing);
   guard(refocus, was);  // after dress: a redrawn row is focusable again only once dress has said so
-  for (const step of [favicon, clock, timers, place, stamp, outdated, denisseSwitch]) guard(step);
+  for (const step of [favicon, clock, timers, place, stamp, outdated, denisseSwitch, refreshButton]) guard(step);
   guard(live, online);
 }
 
@@ -836,6 +836,48 @@ function denissePress() {
     .finally(() => { denisseBusy = false; guard(denisseSwitch); fetchData(); });
 }
 
+// Refresh (atrium/refresh.py): one POST with the page's token makes the server write its tables and
+// rebuild now. While it runs the button is disabled with a spinner; a second press (or key) joins
+// nothing here: the server joins it too. After it, a short line says how long it took or names what failed.
+let refreshBusy = false, toastTimer = 0;
+function refreshButton() {
+  const b = $("refresh");
+  if (!b) return;
+  if (!D || !D.refresh) { b.remove(); return; }
+  b.disabled = refreshBusy;
+  b.classList.toggle("busy", refreshBusy);
+  b.setAttribute("aria-busy", refreshBusy ? "true" : "false");
+}
+function toast(text) {
+  let t = $("toast");
+  if (!t) {
+    t = document.createElement("div");
+    t.id = "toast"; t.className = "toast"; t.setAttribute("role", "status");
+    document.body.append(t);
+  }
+  t.textContent = text; t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("on"), (D && D.refresh && D.refresh.toast_ms) || 5000);
+}
+function refreshPress() {
+  const r = D && D.refresh;
+  if (!r || refreshBusy) return;
+  refreshBusy = true;
+  guard(refreshButton);
+  fetch(r.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: r.token})})
+    .then(res => res.ok ? res.json() : res.text().then(t => { throw new Error(t || res.status); }))
+    .then(j => {
+      const names = Object.keys(j.failed || {});
+      toast(j.said && !names.length && !j.ok ? j.said
+            : j.throttled ? fill(r.words.toast_throttled, {s: j.took_s})
+            : names.length ? fill(r.words.toast_failed, {s: j.took_s, names: names.join(r.words.names_join)})
+            : fill(r.words.toast_ok, {s: j.took_s}));
+    })
+    .catch(err => toast(fill(r.words.toast_error, {why: err.message})))
+    .finally(() => { refreshBusy = false; guard(refreshButton); fetchData(); });
+}
+
 function live(on) {
   online = on;
   const dot = $("dot"), state = $("state");
@@ -877,7 +919,7 @@ function take(d, n) {
   if (f && !ONCE && f.reload_on_new_page && f.page !== loaded) return location.reload();
   if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.study = d.study; D.backend = d.backend; D.denisse = d.denisse; got = Date.now(); guard(stamp); guard(outdated); guard(denisseSwitch); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.study = d.study; D.backend = d.backend; D.denisse = d.denisse; D.refresh = d.refresh; got = Date.now(); guard(stamp); guard(outdated); guard(denisseSwitch); }
   still = false;
   live(true);
   if (first) tick();
@@ -963,6 +1005,7 @@ function act(t, e) {
   if (t.closest("#theme")) return nextTheme();
   if (t.closest("#keyhelp")) return help();
   if (t.closest("#focus")) return focusPress();
+  if (t.closest("#refresh")) return refreshPress();
   if (t.closest("#gamemode")) return gameMode();
   if (t.closest("#denisse")) return denissePress();
   if (t.closest("[data-close]") || t.id === "scrim") return shut();
@@ -1024,6 +1067,7 @@ document.addEventListener("keydown", e => {
   if ((kb.activate || []).includes(e.key) && pressable(t)) { e.preventDefault(); return act(t, null); }
   if (e.key === k.theme) nextTheme();
   else if (k.focus && e.key === k.focus) focusPress();
+  else if (k.refresh && e.key === k.refresh) refreshPress();
   else if (D.gamemode && e.key === D.gamemode.key) gameMode();
   else if (k.help && e.key === k.help) { e.preventDefault(); if (shown === HELP) shut(); else help(); }
   else if (e.key === k.filter && $("q") && shown === null) { e.preventDefault(); $("q").focus(); $("q").select(); }
