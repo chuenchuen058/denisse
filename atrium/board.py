@@ -1916,6 +1916,20 @@ def _dive(x: dict) -> str:
     return dive.card(x)
 
 
+def _study(x: dict) -> str:
+    from . import study  # the Study card: atrium/study.py (it imports this module)
+    return study.card(x)
+
+
+def _study_on() -> bool:
+    """Whether the Study card is drawn at all: only while config turns it on (atrium/study.py)."""
+    try:
+        from . import study
+        return study.on()
+    except Exception:  # noqa: BLE001 -- a broken study block: no card, never no page
+        return False
+
+
 def _dive_on() -> bool:
     """Whether the Dive card is drawn at all: only while config turns it on (atrium/dive.py)."""
     try:
@@ -2171,6 +2185,8 @@ def build(x: dict) -> dict:
              "sponsors": _sponsors}
     if _dive_on():  # off: a "dive" entry in cards draws nothing
         plain["dive"] = _dive
+    if _study_on():  # off: a "study" entry in cards draws nothing
+        plain["study"] = _study
     if any(card["id"] == "do_next" for card in b["cards"]):
         # the Do next card's inputs, each guarded: a bad parked reason or a dead model check
         # costs the card those inputs (and says so), never the build (Codex review, 20 Nov 2026)

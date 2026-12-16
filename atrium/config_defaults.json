@@ -1071,6 +1071,34 @@
           }
         }
       },
+      "_study": "The Study card (atrium/study.py; Chuen, 16 Dec 2026): the page Don is explaining now (tutor/study.py, python -m tutor study, its follow mode), with a Next page press and an Explain this step again press on every step, each a guarded POST to http_path with the page's token. Off unless atrium/config.json live.board.study says on: true (and its cards list has {\"id\": \"study\"}). It is an ordinary card to the study focus view: hidden while focus is on unless live.board.focus.cards lists it. The study's own words, counts, engines and prompts are tutor/study.json.",
+      "study": {
+        "on": false,
+        "http_path": "/study",
+        "lock_wait_s": 120,
+        "said_s": 60,
+        "line_chars": 360,
+        "words": {
+          "none": "No page explained yet: run python -m tutor study (or --follow) on the lecture you are reading.",
+          "head": "{file}, page {page} of {pages} · {module} · {who}",
+          "next": "Next page",
+          "again": "Again",
+          "again_title": "Explain this step again",
+          "method": "{n}. {name}",
+          "redo": "Step {step} of {name}, again: {text}",
+          "example": "Worked example: {problem}",
+          "answer": "Answer: {answer}",
+          "q_n": "Q{n}",
+          "mark": "part {n}: {state}",
+          "unanswered": "answer it in python -m tutor study",
+          "busy": "Don is still on the last press; try again in a moment.",
+          "off": "The Study card is off (live.board.study.on in atrium/config.json)."
+        },
+        "page_words": {
+          "busy": "{action}: Don is on it",
+          "failed": "That did not get through: {why}"
+        }
+      },
       "_freshness": "Each card's own sources (Codex review, 20 Nov 2026: the header's 'last updated' is when the board was built, while a card can show a state.json written days before). atrium/freshness.py adds to the foot of every card listed in cards a small line (a <details>, shut until clicked; app.js keeps it open across updates): the oldest of its sources' ages, or the worst of them in order (failed = could not be read this build, with when this hub last read it; stale = older than its stale_after_s; ok; unknown = read but has no time of its own, no_time says why; live = asked afresh at every build). Opened: one row per source (when it was written, how long ago, when it was last read) and the card's build time, kept apart. While game mode is on (nothing is rebuilt) live.dress makes every line say so (sum_frozen) with a row why. sources: name = what the row calls it (only names and times are shown, never contents); kind file (default; root review / vault / a folder, path a string, a list or a glob: the newest mtime of them, a folder's newest of its entries unless entries is false; read json / text / stat / any = at least one of them there), projects (the Projects card's roadmaps and repo heads), loops (the Loop card's logs and STOP files), live, unknown; tables = snapshot tables whose failure this build is this source's failed read. classes: the status dot of each state (style.css .sd). ages: [seconds, word] largest first, else words.age_now. Overrides: atrium/config.json at the same path, only what differs.",
       "freshness": {
         "class": "src",

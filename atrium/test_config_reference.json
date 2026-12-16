@@ -1919,6 +1919,33 @@
     }
    }
   },
+  "live.board.study": {
+   "http_path": "/study",
+   "line_chars": 360,
+   "lock_wait_s": 120,
+   "on": false,
+   "page_words": {
+    "busy": "{action}: Don is on it",
+    "failed": "That did not get through: {why}"
+   },
+   "said_s": 60,
+   "words": {
+    "again": "Again",
+    "again_title": "Explain this step again",
+    "answer": "Answer: {answer}",
+    "busy": "Don is still on the last press; try again in a moment.",
+    "example": "Worked example: {problem}",
+    "head": "{file}, page {page} of {pages} · {module} · {who}",
+    "mark": "part {n}: {state}",
+    "method": "{n}. {name}",
+    "next": "Next page",
+    "none": "No page explained yet: run python -m tutor study (or --follow) on the lecture you are reading.",
+    "off": "The Study card is off (live.board.study.on in atrium/config.json).",
+    "q_n": "Q{n}",
+    "redo": "Step {step} of {name}, again: {text}",
+    "unanswered": "answer it in python -m tutor study"
+   }
+  },
   "live.board.today": {
    "class": {
     "done": "ok",
@@ -3386,6 +3413,7 @@
      "projects": "Active right now",
      "roadmaps": "Projects",
      "sponsors": "KCLMSoc sponsors",
+     "study": "Don's study",
      "today": "Today",
      "tokens": "Tokens spent",
      "tree": "What to work on",
