@@ -114,12 +114,12 @@
   "_auth_fix_hints": "Per lane: what to do when its CLI isn't signed in, shown instead of auth_fix_hint in the LIMITED reason (STATE NOW, hot.md, the dashboard). A lane not listed gets auth_fix_hint. No key or password is ever stored here.",
   "_auth_patterns": "A run that dies because the lane's CLI isn't signed in (3 Nov 2026, 18:06: Claude's OAuth sign-in expired and 9 tasks were parked as NO_REPORT in an hour) is treated like a usage limit: the attempt isn't counted and the lane waits auth_retry_min before the next try. Patterns are case-insensitive regexes against the tail of the lane log. A reviewer that can't sign in parks the PASS for a --merge-only re-run instead of blocking it.",
 
-  "daily_spend_cap_usd": 5.0,
+  "daily_spend_cap_usd": 50,
   "_daily_spend_cap_usd_note": "The normal cap. The sprint's $400 (2 Nov 2026: spare Claude allowance before it resets; claude -p's total_cost_usd is notional on his plan) was a campaign override; the sprint ended Wed 4 Nov 18:00 London, so $5 applies again.",
   "_daily_spend_cap_usd": "Summed from claude -p total_cost_usd. Runs killed before reporting are charged an estimate from minutes x today's cost per minute. Thomas's ledger saw under half of a 20-hour spend.",
   "standing_campaigns": [
     {"name": "nightly", "days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "from": "20:00", "until": "09:00",
-     "timezone": "Europe/London", "overrides": {"daily_spend_cap_usd": 60, "lane_slots": {"claude": 2}}}
+     "timezone": "Europe/London", "overrides": {"daily_spend_cap_usd": 600, "lane_slots": {"claude": 6}}}
   ],
   "_standing_campaigns": "Campaign overrides on a weekly clock, so nobody hand-writes .review/campaign.json for an ordinary night (Chuen, 15 Nov 2026: 'use Claude tonight' made automatic). Each rule: name; days = the weekday(s) a window STARTS on; from / until = local HH:MM in timezone (until not after from = it ends the next day; DST moves the UTC length, not the wall-clock ends); overrides = only the keys campaign.OVERRIDE_KEYS allows, same limits as campaign.json. The first rule whose window contains now applies, and only while no .review/campaign.json is in force (a hand-written campaign wins). Pause / stop / schedule-off still block dispatch; `campaign.py stop` also ends the current window (the rule is back next window). A bad rule is ignored whole and logged. Real repo only: a test's temp repo never applies it. `campaign.py status` shows which is in force and why.",
   "unknown_cost_per_min_usd": 0.10,
@@ -541,13 +541,13 @@
   "autopilot_sources": ["inbox", "projects", "plans", "followups", "repo_plans", "next_steps", "hot_active", "not_done", "odd", "parked", "waiting", "sessions", "vault_ideas"],
   "autopilot_sources_off": ["hot_active", "not_done", "odd", "parked"],
   "_autopilot_sources_off": "Sources in autopilot_sources the planner does not read, without editing that list. not_done / odd / parked (task 2026-11-12T0104 'Orchestra back to Thomas's base rules', docs/orchestra_vs_thomas.md): one blind task per report line; 12 Nov 2026 00:44 two such Follow-up tasks were written from a three-day-old report's NOT DONE list, one pushed 3 commits nobody asked for, the other came back NO_REPORT twice. They are replaced by followups (task 2026-12-16T0001): one task per PARTIAL / TIMEOUT report that carries its facts and says what to do differently (autopilot_followups). hot_active (task 2026-12-16T0001; Chuen, 16 Dec 2026): hot.md \"Active right now\" lines are status, not tasks; they made duplicates of finished work (\"prep doc for Zhenting\", \"update CV link\"). The ideas home (autopilot_ideas_home collect) only collects the sources not off here. [] = every source in autopilot_sources is read again.",
-  "autopilot_max_per_hour": 2,
-  "autopilot_max_per_day": 8,
+  "autopilot_max_per_hour": 20,
+  "autopilot_max_per_day": 80,
   "autopilot_cap_counts_drafts": false,
-  "autopilot_max_drafts_per_day": 8,
+  "autopilot_max_drafts_per_day": 80,
   "autopilot_model_down_minutes": 30,
   "_autopilot_caps": "12 Dec 2026: autopilot_max_per_hour/_per_day count auto tasks only (drafts cost nothing until Chuen approves them); drafts have their own autopilot_max_drafts_per_day.",
-  "autopilot_max_per_refill": 3,
+  "autopilot_max_per_refill": 10,
   "autopilot_dedupe_days": 14,
   "autopilot_report_days": 3,
   "autopilot_balance_hours": 24,

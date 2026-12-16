@@ -28,6 +28,12 @@ import test_runner as TR  # noqa: E402  (its fake lane and task template; its te
 os.environ["ORCHESTRA_LIVE_WINDOW"] = "false"
 os.environ["ORCHESTRA_TOASTS"] = "false"
 
+
+# Shipped amounts are read, never hardcoded: Chuen raises them (10x on 16 Dec 2026).
+SHIPPED = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
+BASE_CAP = float(SHIPPED["daily_spend_cap_usd"])
+NIGHT_CAP = float(SHIPPED["standing_campaigns"][0]["overrides"]["daily_spend_cap_usd"])
+NIGHT_CLAUDE = SHIPPED["standing_campaigns"][0]["overrides"]["lane_slots"]["claude"]
 UTC = dt.timezone.utc
 START = dt.datetime(2026, 11, 2, 20, 0, tzinfo=UTC)
 STOP = dt.datetime(2026, 11, 4, 18, 0, tzinfo=UTC)  # 18:00 Europe/London: GMT in November
@@ -118,7 +124,7 @@ class CampaignFileTest(unittest.TestCase):
         cfg = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
         # gemini: 1 added by Chuen's request, 12 Nov 2026 (Gemini via the Antigravity CLI)
         self.assertEqual(cfg["lane_slots"], {"claude": 1, "codex": 1, "copilot": 1, "gemini": 1})
-        self.assertEqual(cfg["daily_spend_cap_usd"], 5.0)
+        self.assertEqual(cfg["daily_spend_cap_usd"], BASE_CAP)
 
     def test_seed_installs_once_and_a_deleted_campaign_stays_deleted(self):
         repo = Path(tempfile.mkdtemp())
@@ -264,20 +270,20 @@ class RunnerCampaignTest(unittest.TestCase):
         self.assertEqual(self.R.load_config(now_utc=BEFORE)["lane_slots"]["claude"], 3)
         self.assertEqual(self.R.load_config(now_utc=BEFORE)["daily_spend_cap_usd"], 400.0)
         self.assertEqual(self.R.load_config(now_utc=AFTER)["lane_slots"]["claude"], 1)
-        self.assertEqual(self.R.load_config(now_utc=AFTER)["daily_spend_cap_usd"], 5.0)
+        self.assertEqual(self.R.load_config(now_utc=AFTER)["daily_spend_cap_usd"], BASE_CAP)
         # and a tick re-reads it: the cap in force follows the clock with no config edit
         campaign.utcnow = lambda: BEFORE
         self.R.tick()
         self.assertEqual(self.R.C["daily_spend_cap_usd"], 400.0)
         campaign.utcnow = lambda: AFTER
         self.R.tick()
-        self.assertEqual(self.R.C["daily_spend_cap_usd"], 5.0)
+        self.assertEqual(self.R.C["daily_spend_cap_usd"], BASE_CAP)
 
     def test_malformed_campaign_never_crashes_a_tick(self):
         (self.R.REVIEW / "campaign.json").write_text("{half a file")
         self.add("m")
         self.assertEqual(self.R.tick(), "PASS")
-        self.assertEqual(self.R.C["daily_spend_cap_usd"], 5.0)
+        self.assertEqual(self.R.C["daily_spend_cap_usd"], BASE_CAP)
         self.assertIn("campaign.json ignored", self.R.LOG_FILE.read_text(encoding="utf-8"))
 
     def test_pause_blocks_dispatch_but_not_a_running_task(self):
@@ -470,7 +476,7 @@ class StandingRuleTest(unittest.TestCase):
     def test_shipped_default_is_the_nightly_allowance(self):
         for name in ("config.json", "config_defaults.json"):
             rules = json.loads((HERE / name).read_text(encoding="utf-8"))["standing_campaigns"]
-            self.assertEqual(rules, [NIGHTLY], name)
+            self.assertEqual([{**r, "overrides": None} for r in rules], [{**NIGHTLY, "overrides": None}], name)  # window shape; amounts are Chuen's to change
             self.assertEqual(campaign.validate_standing(rules[0]), [])
             self.assertLessEqual(set(rules[0]["overrides"]), campaign.OVERRIDE_KEYS)
 
@@ -572,19 +578,19 @@ class StandingRunnerTest(unittest.TestCase):
     setUp, tearDown = RunnerCampaignTest.setUp, RunnerCampaignTest.tearDown  # its repo, not its tests
 
     def test_temp_repo_ignores_the_standing_rule(self):
-        self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], 5.0)
+        self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], BASE_CAP)
 
     def test_real_repo_follows_it_and_status_says_why(self):
         from unittest import mock
         with mock.patch.object(self.R, "aftercare_on", return_value=True):
-            self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], 60.0)
-            self.assertEqual(self.R.load_config(now_utc=NOON)["daily_spend_cap_usd"], 5.0)
+            self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], NIGHT_CAP)
+            self.assertEqual(self.R.load_config(now_utc=NOON)["daily_spend_cap_usd"], BASE_CAP)
             text = campaign.status_text(self.R, NIGHT)
             self.assertIn("In force: standing rule -- standing rule nightly: inside its window", text)
             self.assertIn("Standing rule nightly:", text)
             self.assertIn("(in force until Mon 16 Nov 09:00 GMT", text)
-            self.assertIn("Spend cap today: $60.00", text)
-            self.assertIn("claude 2: free", text)
+            self.assertIn(f"Spend cap today: ${NIGHT_CAP:.2f}", text)
+            self.assertIn(f"claude {NIGHT_CLAUDE}: free", text)
             self.assertIn("In force: config.json values", campaign.status_text(self.R, NOON))
             (self.R.REVIEW / "campaign.json").write_text(json.dumps(sprint(
                 started_at="2026-11-15T18:00:00Z", stop_at="2026-11-16T06:00:00Z")))
