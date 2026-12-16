@@ -310,8 +310,15 @@ class CrashRecoveryTest(unittest.TestCase):
         copy of state.json. The dispatch must see that: keep the entry, and not run the task."""
         self.add("s1")
         R = self.R
+        saved = []
 
         def other_tick_saved_meanwhile():
+            # The other tick saves once, while this one waits at the dispatch lock. running_tasks() is
+            # also called outside that lock (watchdog_step's queue_idle, before the dispatch); a save
+            # on every call wrote the entry twice and failed this test wherever it ran (16 Dec 2026).
+            if saved or not (R.REVIEW / "dispatch.lock").exists():
+                return set()
+            saved.append(True)
             st = json.loads(R.STATE_FILE.read_text(encoding="utf-8")) if R.STATE_FILE.exists() else R.load_state()
             for k in ("tasks", "days", "done", "lanes"):
                 st.setdefault(k, {})

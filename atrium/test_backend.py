@@ -140,6 +140,25 @@ class IdentityTest(Base):
         with mock.patch.object(sys, "orig_argv", [], create=True):
             self.assertIsNone(self.backend.command())
 
+    @unittest.skipUnless(os.name == "nt", "8.3 short names are a Windows filesystem feature")
+    def test_a_root_and_module_under_a_short_name_still_count(self):
+        """GitHub's runner has TEMP under C:\\Users\\RUNNER~1: the roots and the imported modules
+        were spelt short, resolve() made the roots long, and nothing matched (CI, 16 Dec 2026)."""
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        n = ctypes.windll.kernel32.GetShortPathNameW(str(self.code), buf, len(buf))
+        if not n or buf.value.lower() == str(self.code).lower():
+            self.skipTest("this volume gives no 8.3 short name")  # the CI runner's does
+        self.code = Path(buf.value)
+        cfg = json.loads((self.tmp / "atrium.json").read_text(encoding="utf-8"))
+        cfg["live"]["backend"]["roots"] = [str(self.code)]
+        (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")
+        p = self.module()
+        ident = self.backend.Identity()
+        self.assertEqual(len(ident.files), 1)
+        self.change(p)
+        self.assertEqual([Path(f).name for f in ident.check(force=True)], [p.name])
+
 
 class OpenTabTest(Base):
     """A tab that is open while the hub's code changes under it."""
