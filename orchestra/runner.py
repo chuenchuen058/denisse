@@ -251,6 +251,19 @@ C = load_config()
 TARGET: "repos.Target | None" = None
 
 
+
+def lane_write_env() -> dict:
+    """Extra places a lane may write (config lane_extra_write_roots; "{vault_dir}" means
+    vault_dir), plus path parts it may never write inside them (lane_extra_write_deny)."""
+    roots = []
+    for raw in C.get("lane_extra_write_roots") or []:
+        raw = str(raw).replace("{vault_dir}", C.get("vault_dir", "") or "")
+        p = Path(os.path.expandvars(os.path.expanduser(raw))) if raw.strip() else None
+        if p and p.is_dir():
+            roots.append(str(p))
+    return {"ORCHESTRA_WRITABLE": os.pathsep.join(roots),
+            "ORCHESTRA_WRITABLE_DENY": os.pathsep.join(str(x) for x in C.get("lane_extra_write_deny") or [])}
+
 def target() -> "repos.Target":
     return TARGET or repos.home(REPO, C)
 
@@ -2461,6 +2474,7 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
            and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
     env.update(ORCHESTRA_TASK=str(local / "task.md"), ORCHESTRA_REPORT=str(local_report),
                ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(target().path))
+    env.update(lane_write_env())  # extra write roots for the worker only (guard.py)
     prompt = build_prompt(".review/task.md", ".review/report.md") + repo_note(task)
     kept = RERUN_KEPT.pop(task.slug, None)  # fresh_worktree saved the old branch: say where
     if kept:
