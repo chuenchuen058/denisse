@@ -31,6 +31,16 @@ docs/orchestra_vs_thomas.md):
   waiting   hot.md "Waiting on Chuen" items (not Orchestra's own block, which is generated); off
             unless config autopilot_waiting_source is true: those lines are Chuen's own errands
             (15 Nov 2026), and the struck-through ones were already done
+  sessions  what Chuen asked for again and again in his own past agent sessions (the vault's
+            session and chat notes), ranked by recurrence and recency, each with links to the
+            notes it came from (atrium/autopilot_sessions.py, config autopilot_sessions)
+
+Spec grilling (atrium/autopilot_spec.py, config autopilot_spec; 16 Dec 2026): before a picked idea
+from any source is queued, the planner writes its spec (goal, done-when check, files, gate, risks,
+decisions), which becomes the task body; a decision no note or repo file backs is marked GUESS, and
+an idea whose decisions are mostly GUESS becomes one question for Chuen (a draft titled with it,
+listed in hot.md "Waiting on Chuen") instead of a task to build. The planner is the local model when
+the classifier is (refill's `grill` injects one); with no planner answer the task is a draft.
 
 From every source, a line struck through (it starts with one of config autopilot_struck_open:
 ~~...~~ and the like) or marked done (a regex in autopilot_done_markers) is done, not work.
@@ -55,8 +65,8 @@ the same source line already decided). A live-list line the model could not read
 spread over the lanes with allowance left: the one with the fewest recent runs gets it. A bug
 fix goes to bugfix_lane whatever that says, unless that lane has no allowance.
 
-The ledger of decisions is <review>/autopilot.json. Nothing here reads or writes the vault
-except the two notes it reads; tests pass a temp vault and inject `classify` and `create`.
+The ledger of decisions is <review>/autopilot.json. Nothing here writes the vault; it only reads
+the notes its sources name; tests pass a temp vault and inject `classify`, `grill` and `create`.
 """
 from __future__ import annotations
 
@@ -85,6 +95,7 @@ class Candidate:
     bugfix: bool = False   # known from the source alone (a PARTIAL/FAIL follow-up, a failed park)
     line: int = 0          # 1-based line in the note it came from; 0 = not from a note
     repo: str = ""         # the repo the work is done in (config repos); "" = this repo
+    ident: str = ""        # what makes it the same idea, when not its source, origin and text (sessions)
 
     @property
     def where(self) -> str:
@@ -93,6 +104,8 @@ class Candidate:
 
     @property
     def key(self) -> str:
+        if self.ident:
+            return hashlib.sha1(self.ident.encode("utf-8")).hexdigest()[:16]
         norm = " ".join(self.text.lower().split())
         return hashlib.sha1(f"{self.source}|{self.origin}|{norm}".encode("utf-8")).hexdigest()[:16]
 
@@ -369,6 +382,9 @@ def candidates(*, cfg, review, vault, state, at) -> list[Candidate]:
             out += from_plans(vault, cfg)
         elif src == "waiting":
             out += from_waiting(vault, cfg)
+        elif src == "sessions":
+            from atrium import autopilot_sessions
+            out += autopilot_sessions.from_sessions(vault, review, cfg, at)
         elif src in (cfg.get("autopilot_vault_lists") or {}):
             out += from_vault_list(vault, cfg, src)
     return [c for c in out if c.source in want]
@@ -606,12 +622,37 @@ def plainly_repo_code(files: set, repo: Path) -> bool:
     return False
 
 
-def make_body(c: Candidate, cfg: dict, why: str) -> str:
-    """The task body: the Source: line (the note and line it came from), then autopilot_body."""
+def make_body(c: Candidate, cfg: dict, why: str, spec: str = "") -> str:
+    """The task body: the Source: line (the note and line it came from), the grilled spec when
+    there is one (atrium/autopilot_spec.py render), then autopilot_body."""
     body = cfg["autopilot_body"].format(text=c.text, source=cfg["autopilot_source_names"].get(c.source, c.source),
                                         origin=c.origin, context=c.context or "-", why=why)
+    if spec:
+        body = f"{spec}\n\n{body}"
     src = cfg.get("autopilot_source_line")
     return f"{src.format(source=cfg['autopilot_source'], where=c.where)}\n\n{body}" if src else body
+
+
+def grill_one(c: Candidate, cls: dict, cfg: dict, grill, classify, gate: list[str], vault: Path | None,
+              repo: Path, log) -> tuple[dict | None, str]:
+    """(spec, "") from the planner, or (None, why there is none). The planner runs only when config
+    autopilot_spec "on" and either `grill` is given (the planner's ask, tests) or the classifier is
+    the local model that answered this candidate; (None, "") when it does not run at all."""
+    sc = cfg.get("autopilot_spec") or {}
+    if not sc.get("on"):
+        return None, ""
+    if grill is None:
+        if classify is not None or cfg["autopilot_classifier"] != "model":
+            return None, ""
+        if cls.get("fallback"):  # the model did not answer the classifier (busy, down): no planner either
+            return None, sc["words"]["no_planner"].format(why=cls.get("why", "?"))
+    from atrium import autopilot_spec
+    try:
+        return autopilot_spec.grill(c, cls, cfg, vault=vault, repo=repo, gate=gate, ask=grill), ""
+    except Exception as e:  # noqa: BLE001 -- no spec: the task is a draft, logged
+        why = f"{type(e).__name__}: {str(e)[:120]}"
+        log(f"AUTOPILOT planner could not write a spec for {c.key} ({why}); a draft")
+        return None, sc["words"]["no_planner"].format(why=why)
 
 
 def task_headers(c: Candidate, cfg: dict) -> dict:
@@ -691,8 +732,9 @@ def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str, aut
 
 def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: dict, available: dict, power: dict,
            busy: dict, files_of, log, classify=None, create=None, at: dt.datetime | None = None,
-           prefer: dict | None = None) -> list[Path]:
-    """Write up to the caps' worth of new tasks into <review>/queue. Returns their paths."""
+           prefer: dict | None = None, grill=None) -> list[Path]:
+    """Write up to the caps' worth of new tasks into <review>/queue. Returns their paths.
+    `grill(prompt, cfg) -> dict`: the spec planner's answer (grill_one); None = the local model."""
     at = at or dt.datetime.now().replace(microsecond=0)
     review, repo = Path(review), Path(repo)
     if not cfg["autopilot"]:
@@ -830,6 +872,23 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             elif safe != lane:
                 lane_why += f"; guarded lane {safe}, not {lane} (not guarded)"
                 lane = safe
+        spec, no_spec = grill_one(c, cls, cfg, grill, classify, gate, vault, c_repo, log)
+        spec_text, spec_state = "", ""
+        if no_spec:  # the planner should have run and did not: never unattended without a spec
+            auto, why_queue, spec_state = False, f"draft: {no_spec}" if auto else f"{why_queue}; {no_spec}", "none"
+        elif spec is not None:
+            from atrium import autopilot_spec
+            spec_text, spec_state = autopilot_spec.render(spec, cfg), "grilled"
+            if spec["waiting"]:  # mostly guessed: one question for Chuen, not a task to build
+                title = autopilot_spec.waiting_title(spec, cfg)
+                twin = same_slug(title, review, cfg, at, running=list(busy) + made_slugs)
+                if twin:
+                    note(c, "exists", f"question already asked ({twin})")
+                    log(f"AUTOPILOT not re-asked {title!r}: {twin}")
+                    continue
+                auto, spec_state = False, "waiting"
+                why_queue = cfg["autopilot_spec"]["words"]["waiting_why"].format(
+                    guesses=spec["guesses"], decisions=len(spec["decisions"]))
         if (auto and made_auto >= room) or (not auto and made_draft >= draft_room):
             why = "held: " + ("auto-task cap reached" if auto else "draft cap reached") + "; next refill"
             if held_before.get(c.key) != why:
@@ -838,7 +897,7 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             continue
         kind = cfg["bugfix_kinds"][0] if bug and cfg["bugfix_kinds"] else "work"
         extra = task_headers(c, cfg)  # Repo: / Plan-Item: (a plan item); none for any other source
-        path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}"), gate=gate, kind=kind, lane=lane,
+        path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}", spec_text), gate=gate, kind=kind, lane=lane,
                       auto=auto, source=cfg["autopilot_source"], review=review, weight=cfg["autopilot_weight"],
                       **({"headers": extra} if extra else {}))
         made.append(Path(path))
@@ -847,7 +906,8 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             made_from.append(c.origin)
         load[lane] = load.get(lane, 0) + 1
         taken[Path(path).stem] = files
-        note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto)
+        note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto,
+             **({"spec": spec_state} if spec_state else {}))
         if auto:
             made_auto += 1
         else:
