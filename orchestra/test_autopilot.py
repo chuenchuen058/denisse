@@ -367,7 +367,13 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(self.refill(), [])  # same line already decided
         self.review.joinpath("autopilot.json").unlink()
         self.inbox("Fix the tray")  # written again (the picked line moved to "Turned into tasks")
-        self.assertEqual(self.refill(), [])  # ledger gone: the open task's title still stops it
+        self.assertEqual(self.refill(), [])  # ledger gone: the open task's Source-Key: still stops it
+        # ...and with no Source-Key: line either (a task written before 16 Dec), its title does.
+        self.review.joinpath("autopilot.json").unlink()
+        task = next((self.review / "queue").glob("*.md"))
+        task.write_text("".join(l for l in task.read_text(encoding="utf-8").splitlines(True)
+                                if not l.startswith("Source-Key:")), encoding="utf-8")
+        self.assertEqual(self.refill(), [])
         self.assertTrue(any("not re-created" in l for l in self.logs))
 
     def test_battery_and_no_allowance_skip(self):
@@ -459,11 +465,13 @@ class PlannerTest(unittest.TestCase):
         only = AP.candidates(cfg={**cfg, "autopilot_sources_off": ["odd"]}, review=self.review, vault=None,
                              state={}, at=AT)
         self.assertEqual({c.source for c in only}, {"not_done"})
-        # Shipped: no task is written from Orchestra's own reports or park reasons (.review/README.md:
-        # "tasks generated from log errors" were not copied); Chuen's own notes are still read.
-        ship = shipped()
+        # Shipped: no blind task per report line or park reason (.review/README.md: "tasks generated from
+        # log errors" were not copied); a PARTIAL / TIMEOUT report gets one follow-up with its facts instead
+        # (followups, task 2026-12-16T0001), and hot.md "Active right now" is status, not tasks.
+        ship = {**shipped(), "autopilot_repo_docs": {}}
         self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
-                         {"hot_active", "projects", "inbox", "plans", "waiting", "sessions", "vault_ideas"})
+                         {"projects", "inbox", "plans", "followups", "repo_plans", "next_steps", "waiting",
+                          "sessions", "vault_ideas"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
         self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
@@ -505,10 +513,14 @@ class PlannerTest(unittest.TestCase):
         (self.vault / "hot.md").write_text("# hot\n\n## Waiting on Chuen\n" + "".join(f"- {l}\n" for l in lines)
                                            + "\n## Active right now\n- other\n", encoding="utf-8")
 
-    def test_the_13_nov_waiting_items_are_drafts_whatever_the_model_says(self):
+    # What the model names as the outside action for each, under the rule in the classify prompt.
+    ACTIONS_13_NOV = ["send the Bergeles email", "turn on a scheduled task in the Claude app",
+                      "unregister a Windows scheduled task"]
+
+    def test_the_13_nov_waiting_items_are_drafts_when_the_model_names_the_action(self):
         self.waiting(*self.WAITING_13_NOV)
-        for text, title in self.WAITING_13_NOV.items():  # the third names a real repo file
-            self.answers[text] = {"repo_only": True, "title": title,
+        for (text, title), action in zip(self.WAITING_13_NOV.items(), self.ACTIONS_13_NOV):  # the third names a repo file
+            self.answers[text] = {"repo_only": True, "title": title, "outside_action": action,
                                   "files": ["atrium/install_digest.py"] if "install_digest" in text else []}
         (self.repo / "atrium").mkdir(parents=True)
         (self.repo / "atrium" / "install_digest.py").write_text("", encoding="utf-8")
@@ -516,9 +528,8 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(len(made), 3)
         self.assertEqual([self.header(p, "Queue") for p in made], ["draft"] * 3)
         bodies = [p.read_text(encoding="utf-8") for p in made]
-        self.assertIn("draft: would send as Chuen", bodies[0])
-        self.assertIn("draft: would change a scheduled task or system setting as Chuen", bodies[1])
-        self.assertIn("draft: would delete or uninstall as Chuen ('Unregister')", bodies[2])
+        for body, action in zip(bodies, self.ACTIONS_13_NOV):
+            self.assertIn(f"draft: would {action} (outside the repo, as Chuen", body)
         self.assertFalse(any("auto: repo-only" in l for l in self.logs))
 
     def test_a_plain_code_item_is_still_auto(self):
@@ -542,21 +553,32 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertIn("Chuen's own action", made[0].read_text(encoding="utf-8"))
 
-    def test_the_cues_are_read_from_config(self):
-        self.assertIsNone(AP.acts_as_chuen(self.PLAIN, self.cfg))
-        cues = {"poke the flaky": [r"\bflaky\b"]}
-        self.assertIn("would poke the flaky as Chuen", AP.acts_as_chuen(self.PLAIN, {**self.cfg, "autopilot_acts_as_chuen": cues}))
-        self.inbox(self.PLAIN)
-        made = self.refill(autopilot_acts_as_chuen=cues)
-        self.assertEqual(self.header(made[0], "Queue"), "draft")
-        # ...and with no cues in config, the Bergeles line (from the inbox) is the model's call again.
-        self.assertIsNone(AP.acts_as_chuen(next(iter(self.WAITING_13_NOV)), {**self.cfg, "autopilot_acts_as_chuen": {}}))
+    # Repo work whose words the old cue list ('message', 'cv', 'vault', 'settings', 'post') made a draft.
+    KEYWORD_ONLY = ["Fix the message parser in brain.py", "Make the CV link check in orchestra/test_power.py pass",
+                    "Add a vault_dir setting to the post-merge summary"]
 
-    def test_a_bad_cue_pattern_counts_as_a_match(self):
-        logs = []
-        why = AP.acts_as_chuen("anything", {**self.cfg, "autopilot_acts_as_chuen": {"x": ["("]}}, logs.append)
-        self.assertTrue(why.startswith("draft: would x as Chuen"))
-        self.assertTrue(any("does not compile" in l for l in logs))
+    def test_keyword_only_text_no_longer_forces_a_draft(self):
+        """Task 2026-12-16T0001: the keyword list is gone; the model judges the actions."""
+        self.assertNotIn("autopilot_acts_as_chuen", shipped())
+        self.assertNotIn("autopilot_acts_as_chuen", shipped("config_defaults.json"))
+        self.inbox(*self.KEYWORD_ONLY)
+        made = self.refill(autopilot_gate=self.known_gate(), autopilot_max_per_hour=5)
+        self.assertEqual([self.header(p, "Queue") for p in made], ["auto"] * 3)
+        for empty in ("", "none", "  ", "n/a"):
+            self.assertIsNone(AP.acts_as_chuen({"outside_action": empty}, self.cfg))
+
+    def test_a_real_outbound_action_is_still_a_draft(self):
+        self.inbox("Send the Bergeles email", "Post the demo video to LinkedIn")
+        self.answers["Send the Bergeles email"] = {"repo_only": True, "outside_action": "send the Bergeles email"}
+        self.answers["Post the demo video to LinkedIn"] = {"repo_only": True, "outside_action": "post a video on LinkedIn"}
+        made = self.refill(autopilot_gate=self.known_gate(), autopilot_max_per_hour=5)
+        self.assertEqual([self.header(p, "Queue") for p in made], ["draft", "draft"])
+        self.assertIn("draft: would send the Bergeles email (outside the repo", made[0].read_text(encoding="utf-8"))
+        self.assertTrue(any("would post a video on LinkedIn" in l for l in self.logs))
+        # The rule the model judges by is config, in both classify prompts.
+        for prompt in (self.cfg["autopilot_classify_prompt"], self.cfg["autopilot_classify_prompt_by_source"]["plans"]):
+            self.assertIn("outside_action:", prompt)
+            self.assertIn("words alone do not count", prompt)
 
     # Lines of hot.md "Waiting on Chuen" on 15 Nov 2026 that became tasks on 14-15 Nov though done.
     STRUCK = ["~~Send the UROP emails (Ang, Ning Xi, Burdet): drafts in the Claude doc~~ sent (Chuen, 10 Nov)",
@@ -615,7 +637,8 @@ class PlannerTest(unittest.TestCase):
 
     def test_live_lists_are_read_in_order_with_their_note_and_line(self):
         self.live_lists()
-        cfg = {**self.cfg, "autopilot_sources": list(shipped()["autopilot_sources"])}
+        # hot_active is off as shipped since 16 Dec (status lines); switched on here to test the reading.
+        cfg = {**self.cfg, "autopilot_sources": ["inbox", "hot_active", "projects"], "autopilot_sources_off": []}
         got = [(c.source, c.where, c.text) for c in AP.candidates(cfg=cfg, review=self.review, vault=self.vault,
                                                                    state={}, at=AT)]
         ov = "Atlas/Projects/Projects overview.md"
@@ -644,7 +667,8 @@ class PlannerTest(unittest.TestCase):
                      ("Send the follow-up email to the lab", "orchestra/mail.py")):
             (self.repo / f).write_text("", encoding="utf-8")
             self.answers[t] = {"files": [f]}
-        made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_gate=gate,
+        self.answers["Send the follow-up email to the lab"]["outside_action"] = "send an email to the lab"
+        made = self.refill(autopilot_sources=["hot_active", "projects", "inbox"], autopilot_sources_off=[], autopilot_gate=gate,
                            autopilot_max_per_hour=9, autopilot_max_per_day=9, autopilot_max_per_refill=9,
                            files_of=lambda text: set())
         texts = [c.text for c in self.calls]
@@ -657,25 +681,29 @@ class PlannerTest(unittest.TestCase):
                                  "# Add a stale-worktree report to orchestra status": "auto"})
         self.assertTrue(any("not re-created 'Fix the game mode resume in orchestra'" in l for l in self.logs))
         self.assertTrue(any("not re-created 'Rename the tray menu'" in l for l in self.logs))
-        self.assertTrue(any("would send as Chuen" in l for l in self.logs))
+        self.assertTrue(any("would send an email to the lab" in l for l in self.logs))
         for p in made:
             self.assertIn("\nSource: autopilot (", p.read_text(encoding="utf-8"))
         self.assertEqual(sum(l.startswith("REFILL ") for l in self.logs), 1)
         self.assertIn("REFILL 3 task(s) from hot.md, Atlas/Projects/Projects overview.md", self.logs)
 
-    def test_a_vault_write_cue_keeps_a_task_a_draft(self):
+    def test_a_vault_only_edit_is_not_an_action_as_chuen(self):
+        """No outside action, so no 'as Chuen' draft; it is still not repo-only (a lane cannot write
+        outside its worktree), so it waits as a draft for that reason alone."""
         self.inbox("Update hot.md with the new lesson time")
+        self.answers["Update hot.md with the new lesson time"] = {"repo_only": False, "outside_action": ""}
         made = self.refill(autopilot_gate=self.known_gate())
         self.assertEqual(self.header(made[0], "Queue"), "draft")
-        self.assertTrue(any("would write to the vault as Chuen" in l for l in self.logs))
+        self.assertFalse(any("as Chuen" in l for l in self.logs), self.logs)
+        self.assertTrue(any("not shown to be repo-only" in l for l in self.logs))
 
     def test_no_model_answer_holds_a_live_list_line_and_asks_again(self):
         (self.vault / "hot.md").write_text("## Active right now\n- Fix the tray\n", encoding="utf-8")
         self.answers["Fix the tray"] = {"raise": OSError("connection refused")}
-        self.assertEqual(self.refill(autopilot_sources=["hot_active"]), [])
+        self.assertEqual(self.refill(autopilot_sources=["hot_active"], autopilot_sources_off=[]), [])
         self.assertTrue(any("held hot_active hot.md line 2" in l for l in self.logs))
         self.answers.clear()
-        made = self.refill(autopilot_sources=["hot_active"], autopilot_gate=self.known_gate())
+        made = self.refill(autopilot_sources=["hot_active"], autopilot_sources_off=[], autopilot_gate=self.known_gate())
         self.assertEqual(len(made), 1)
         self.assertEqual(len(self.calls), 2)
 
@@ -687,7 +715,8 @@ class PlannerTest(unittest.TestCase):
             self.assertIn(k, cfg)
             self.assertEqual(cfg[k], defaults[k], k)
         # The Inbox first (task 2026-12-16T1340: every idea found lands there; Chuen's own lines lead).
-        self.assertEqual(cfg["autopilot_sources"][:3], ["inbox", "hot_active", "projects"])
+        self.assertEqual(cfg["autopilot_sources"][:3], ["inbox", "projects", "plans"])
+        self.assertIn("hot_active", cfg["autopilot_sources_off"])  # status lines, not tasks (16 Dec 2026)
         self.assertEqual(cfg["autopilot_vault_lists"]["projects"]["sections"], ["Needs you this week", "Orchestra tidy"])
         self.assertGreaterEqual(int(cfg["autopilot_empty_ticks"]), 1)
 
@@ -709,14 +738,16 @@ class PlannerTest(unittest.TestCase):
         self.waiting("Check the new engineering lesson time", "In Claude's account settings, check paid extra usage is off",
                      self.PLAIN)
         self.inbox("Fix the tray")
-        made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_max_per_hour=5)
-        # hot.md "Active right now" is a live list since 11 Dec (its "- other"); Waiting on Chuen is not.
-        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray", "# other"])  # the Inbox first
-        self.assertEqual({c.source for c in self.calls}, {"hot_active", "inbox"})
-        self.assertNotIn("waiting", {c.source for c in AP.candidates(cfg=shipped(), review=self.review,
+        made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_max_per_hour=5,
+                           autopilot_repo_docs={})
+        # Neither hot.md "Active right now" (status, off since 16 Dec: its "- other") nor Waiting on Chuen.
+        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray"])
+        self.assertEqual({c.source for c in self.calls}, {"inbox"})
+        ship = {**shipped(), "autopilot_repo_docs": {}}
+        self.assertNotIn("waiting", {c.source for c in AP.candidates(cfg=ship, review=self.review,
                                                                     vault=self.vault, state={}, at=AT)})
         # Switched on, hot.md is read again.
-        on = AP.candidates(cfg={**shipped(), "autopilot_waiting_source": True}, review=self.review,
+        on = AP.candidates(cfg={**ship, "autopilot_waiting_source": True}, review=self.review,
                            vault=self.vault, state={}, at=AT)
         self.assertEqual([c.text for c in on if c.source == "waiting"][0], "Check the new engineering lesson time")
 
@@ -790,19 +821,94 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(self.header(made[0], "Lane"), "codex")
         self.assertEqual(self.header(made[0], "Queue"), "draft")
 
-    def test_gpu_busy_is_the_fallback_rule_and_a_draft(self):
-        self.inbox("Fix the tray")
+    SPEC = {"goal": "The tray is fixed.", "done_when": "the gate passes", "files": ["tray.py"], "gate": [],
+            "risks": [], "decisions": [], "question": ""}
+
+    def gpu_busy_refill(self, claude, spec=None):
+        """A refill with the GPU busy: the local model must not be asked; `claude` is the Claude
+        planner's classify answer and `spec(prompt, cfg)` its spec answer (default SPEC). Never a
+        real `claude -p`."""
+        from atrium import autopilot_review
 
         def no_model(c, cfg):
             raise AssertionError("the model must not be called while the GPU is busy")
         busy = mock.patch.object(AP, "gpu_busy", lambda repo, cfg: "the GPU is 80% busy (limit 60%)")
-        with busy, mock.patch.object(AP, "model_classify", no_model):
-            made = AP.refill(cfg={**self.cfg, "autopilot_classifier": "model", "autopilot_gate": self.known_gate()},
+        self.spec_prompts = []
+
+        def spec_ask(prompt, cfg):
+            self.spec_prompts.append(prompt)
+            return spec(prompt, cfg) if spec else dict(self.SPEC)
+
+        def no_claude(*a, **k):
+            raise AssertionError("no real claude -p in a test")
+        with busy, mock.patch.object(AP, "model_classify", no_model), \
+                mock.patch.object(autopilot_review, "claude_classify", claude), \
+                mock.patch.object(autopilot_review, "claude_spec_ask", spec_ask), \
+                mock.patch.object(autopilot_review, "run_claude", no_claude):
+            return AP.refill(cfg={**self.cfg, "autopilot_classifier": "model", "autopilot_gate": self.known_gate()},
                              review=self.review, repo=self.repo, vault=self.vault, state=self.state,
                              available=self.available, power={"ac": True}, busy={}, files_of=lambda text: set(),
                              log=self.logs.append, classify=None, at=AT)
+
+    def test_gpu_busy_asks_the_claude_planner_instead(self):
+        """Task 2026-12-16T0001: a busy GPU held every candidate while Claude had 95% left."""
+        self.inbox("Fix the tray")
+        asked = []
+
+        def claude(c, cfg):
+            asked.append(c.text)
+            return {"actionable": True, "repo_only": True, "bugfix": False, "title": "", "files": [],
+                    "outside_action": ""}
+        made = self.gpu_busy_refill(claude)
+        self.assertEqual(asked, ["Fix the tray"])
+        self.assertEqual(self.header(made[0], "Queue"), "auto")
+        self.assertTrue(any("GPU busy" in l and "Claude planner" in l for l in self.logs), self.logs)
+        # The same planner wrote its spec (task 2026-12-16T1300's grilling): not a draft for "no planner".
+        self.assertEqual(len(self.spec_prompts), 1)
+        self.assertIn("Fix the tray", self.spec_prompts[0])
+        self.assertIn("The tray is fixed.", made[0].read_text(encoding="utf-8"))
+
+    def test_gpu_busy_and_no_spec_from_the_claude_planner_is_a_draft(self):
+        self.inbox("Fix the tray")
+
+        def claude(c, cfg):
+            return {"actionable": True, "repo_only": True, "bugfix": False, "title": "", "files": [],
+                    "outside_action": ""}
+
+        def no_spec(prompt, cfg):
+            raise RuntimeError("Claude planner calls used up for this refill")
+        made = self.gpu_busy_refill(claude, spec=no_spec)
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+        self.assertIn("no spec (planner: RuntimeError", made[0].read_text(encoding="utf-8"))
+
+    def test_the_claude_spec_ask_shares_the_refill_budget(self):
+        from atrium import autopilot_review
+        calls = []
+        with mock.patch.object(autopilot_review, "run_claude", lambda prompt, cfg, **k: calls.append(k) or {}):
+            AP._CLAUDE_CALLS["left"] = 1
+            autopilot_review.claude_spec_ask("p", self.cfg)
+            with self.assertRaises(RuntimeError):
+                autopilot_review.claude_spec_ask("p", self.cfg)
+        self.assertEqual([k["model"] for k in calls], [self.cfg["autopilot_claude_spec_model"]])
+
+    def test_gpu_busy_without_claude_allowance_is_the_fallback_rule_and_a_draft(self):
+        self.inbox("Fix the tray")
+        self.available["claude"] = "limited until 15:00"
+
+        def claude(c, cfg):
+            raise AssertionError("no Claude call without allowance")
+        made = self.gpu_busy_refill(claude)
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertTrue(any("GPU busy" in l and "80% busy" in l for l in self.logs), self.logs)
+
+    def test_a_failing_claude_planner_is_the_fallback_rule(self):
+        self.inbox("Fix the tray")
+
+        def claude(c, cfg):
+            raise RuntimeError("claude exited 1")
+        made = self.gpu_busy_refill(claude)
+        self.assertEqual(self.header(made[0], "Queue"), "draft")
+        self.assertTrue(any("Claude planner could not classify" in l for l in self.logs), self.logs)
 
     def test_gpu_busy_is_the_consults_own_test(self):
         sys.path.insert(0, str(HERE))
@@ -821,7 +927,7 @@ class PlannerTest(unittest.TestCase):
 
     def test_model_classify_reads_the_local_models_json(self):
         reply = {"message": {"content": json.dumps({"actionable": True, "repo_only": True, "bugfix": True,
-                                                    "title": "Fix it", "files": ["tray.py"]})}}
+                                                    "title": "Fix it", "files": ["tray.py"], "outside_action": ""})}}
 
         class Resp:
             def __enter__(self): return self
@@ -846,6 +952,170 @@ class PlannerTest(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", urlopen):
             with self.assertRaises(ValueError):
                 AP.model_classify(AP.Candidate("inbox", "n", "x"), self.cfg)
+
+    # --- task 2026-12-16T0001: never idle while allowance is left
+
+    def parked_report(self, slug, result, todo, why="PARTIAL: see report", title=None):
+        parked = self.review / "parked"
+        parked.mkdir(exist_ok=True)
+        (parked / f"{slug}.md").write_text(f"# {title or 'Task ' + slug}\nQueue: auto\n", encoding="utf-8")
+        (parked / f"{slug}.why.txt").write_text(f"2026-11-09T10:00:00 {why}\n", encoding="utf-8")
+        (parked / f"{slug}.report.md").write_text(
+            f"RESULT: {result}\nGATE: run_checks --fast -> 2 failed\nHUMAN: none\nPREMISE: right\nDONE:\n- the parser\n"
+            "NOT DONE:\n" + "".join(f"- {t}\n" for t in todo) + "ODD:\n- the gate took 40 min\nCOMMITS: abc123\n",
+            encoding="utf-8")
+
+    def test_idle_with_parked_not_done_makes_one_follow_up_once(self):
+        self.parked_report("2026-11-08T0900-speed-up-eval", "PARTIAL", ["cache the embeddings", "time the second run"],
+                           title="Speed up the eval")
+        self.parked_report("2026-11-08T1000-slow", "TIMEOUT", ["the last two modules"], why="TIMEOUT after 3600s")
+        self.parked_report("2026-11-08T1100-mine", "PARTIAL", ["sign in to KEATS"], why="waiting on Chuen: sign in")
+        self.parked_report("2026-11-08T1200-done", "PASS", ["nothing really"])
+        # (the report files are written now, after AT: inside autopilot_followups.days)
+        made = self.refill(autopilot_sources=["followups"], autopilot_gate=self.known_gate(), autopilot_max_per_hour=5)
+        heads = {p.read_text(encoding="utf-8").splitlines()[0]: p for p in made}
+        self.assertEqual(set(heads), {"# Follow-up: Speed up the eval", "# Follow-up: Task 2026-11-08T1000-slow"})
+        body = heads["# Follow-up: Speed up the eval"].read_text(encoding="utf-8")
+        for fact in ("- cache the embeddings", "- time the second run", "GATE: run_checks --fast -> 2 failed",
+                     "COMMITS: abc123", "Do NOT repeat it as it was"):
+            self.assertIn(fact, body)  # the report's facts and what to do differently: never a blind re-run
+        self.assertEqual(self.header(heads["# Follow-up: Task 2026-11-08T1000-slow"], "Weight"), "heavy")  # a longer cap
+        self.assertEqual(self.header(heads["# Follow-up: Speed up the eval"], "Kind"), "bugfix")
+        # Once: not again from the ledger, nor (ledger gone) from the Source-Key: of the queued task...
+        again = lambda: self.refill(autopilot_sources=["followups"], autopilot_gate=self.known_gate())
+        self.assertEqual(again(), [])
+        self.review.joinpath("autopilot.json").unlink()
+        self.assertEqual(again(), [])
+
+    def test_dedup_across_queue_parked_and_archive(self):
+        """A written idea is never written again, wherever its task went and however old (Source-Key:)."""
+        self.inbox("Fix the tray")
+        made = self.refill()
+        key = self.header(made[0], "Source-Key")
+        self.assertTrue(key)
+        for folder in ("parked", "archive/2025-01-01", "archive/closed-2025-02-01"):
+            for q in list((self.review / "queue").glob("*.md")) + list(self.review.glob("parked/*.md")) + \
+                    list(self.review.glob("archive/*/*.md")):
+                dest = self.review / folder
+                dest.mkdir(parents=True, exist_ok=True)
+                q.replace(dest / ("renamed-" + q.name))  # another name: only the key can match
+                break
+            self.review.joinpath("autopilot.json").unlink()
+            self.assertEqual(self.refill(autopilot_dedupe_days=0), [], folder)
+        from atrium import autopilot_review
+        self.assertEqual(autopilot_review.known_keys(self.review, self.cfg), {key})
+        self.assertEqual(autopilot_review.known_keys(self.review, {**self.cfg, "autopilot_key_header": ""}), set())
+
+    def test_hot_md_status_lines_are_not_turned_into_tasks(self):
+        (self.vault / "hot.md").write_text("# Hot\n\n## Active right now\n- Prep doc for Zhenting\n- Update CV link\n",
+                                           encoding="utf-8")
+        ship = {**shipped(), "autopilot_repo_docs": {}, "autopilot_gate": self.known_gate()}
+        self.assertNotIn("hot_active", {c.source for c in AP.candidates(cfg=ship, review=self.review, vault=self.vault,
+                                                                        state={}, at=AT)})
+        made = AP.refill(cfg=ship, review=self.review, repo=self.repo, vault=self.vault, state=self.state,
+                         available=self.available, power={"ac": True}, busy={}, files_of=lambda t: set(),
+                         log=self.logs.append, classify=self.classify, at=AT)
+        self.assertEqual(made, [])
+        self.assertEqual(self.calls, [])
+        skip = next(l for l in self.logs if l.startswith("AUTOPILOT skip: nothing new"))
+        self.assertIn("hot_active: off in config", skip)  # one reason per source, not just "nothing new"
+
+    def test_repo_plans_and_next_steps_are_sources(self):
+        (self.repo / "docs").mkdir(parents=True)
+        (self.repo / "ROADMAP.md").write_text("# Roadmap\n- [ ] Cache tool results\n- [x] Done thing\n"
+                                              "- [ ] ~~dropped~~\n", encoding="utf-8")
+        (self.repo / "docs" / "eval.md").write_text("# Eval\n\n## Next steps\n- Add a latency budget test\n"
+                                                    "- none\n\n## Notes\n- not this\n", encoding="utf-8")
+        cfg = {**self.cfg, "autopilot_sources": ["repo_plans", "next_steps"], "autopilot_repo_docs": {
+            "repo_plans": {"mode": "checkboxes", "docs": [{"repo": "", "globs": ["ROADMAP.md"]}]},
+            "next_steps": {"mode": "sections", "sections": ["Next steps"], "docs": [{"repo": "", "globs": ["docs/*.md"]}]}}}
+        got = [(c.source, c.where, c.text) for c in AP.candidates(cfg=cfg, review=self.review, vault=None, state={},
+                                                                   at=AT, repo=self.repo)]
+        self.assertEqual(got, [("repo_plans", "denisse:ROADMAP.md line 2", "Cache tool results"),
+                               ("next_steps", "denisse:docs/eval.md line 4", "Add a latency budget test")])
+        self.assertEqual(AP.candidates(cfg=cfg, review=self.review, vault=None, state={}, at=AT), [])  # no repo: not read
+
+    def review_repo(self):
+        """A temp repo with one long function and one module no test names."""
+        body = "\n".join(f"    x{i} = {i}" for i in range(90))
+        (self.repo / "big.py").write_text(f"def huge():\n{body}\n    return 1\n", encoding="utf-8")
+        (self.repo / "lonely.py").write_text("\n".join(f"V{i} = {i}" for i in range(70)) + "\n", encoding="utf-8")
+        (self.repo / "test_big.py").write_text("import big\n", encoding="utf-8")
+        skip = self.repo / ".venv" / "lib"
+        skip.mkdir(parents=True, exist_ok=True)
+        (skip / "vendored.py").write_text(f"def huge2():\n{body}\n", encoding="utf-8")
+        return {"autopilot_sources": ["inbox"], "autopilot_gate": self.known_gate(), "autopilot_max_per_hour": 9,
+                "autopilot_max_per_refill": 9, "autopilot_review_projects": [{"repo": "", "weight": 1}],
+                "autopilot_review_gap_minutes": 0}
+
+    def test_nothing_new_while_idle_runs_the_improvement_review(self):
+        cfg = self.review_repo()
+        prompts = []
+
+        def ask(prompt, cwd):
+            prompts.append((prompt, cwd))
+            return {"tasks": [{"title": "Cut huge() in big.py to under 80 lines", "files": ["big.py"],
+                               "before": "huge() is 92 lines", "after": "no function over 80 lines", "why": "largest"}]}
+        made = AP.refill(cfg={**self.cfg, **cfg}, review=self.review, repo=self.repo, vault=self.vault, state=self.state,
+                         available=self.available, power={"ac": True}, busy={}, files_of=lambda t: set(),
+                         log=self.logs.append, classify=self.classify, at=AT, must=True, ask=ask)
+        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Cut huge() in big.py to under 80 lines"])
+        self.assertEqual(self.header(made[0], "Queue"), "auto")
+        text = made[0].read_text(encoding="utf-8")
+        for part in ("Files: big.py", "Before (measure it first): huge() is 92 lines", "After (show it): no function over 80 lines"):
+            self.assertIn(part, text)
+        prompt, cwd = prompts[0]
+        self.assertEqual(cwd, self.repo)
+        self.assertIn("function huge in big.py: 92 lines", prompt)
+        self.assertIn("lonely.py: no test file names it", prompt)
+        self.assertNotIn("vendored", prompt)  # .venv is not read
+        self.assertFalse(any("nothing new" in l for l in self.logs))
+        # Not while the queue merely waits: without must, "nothing new" with its reasons, and no review.
+        prompts.clear()
+        self.assertEqual(AP.refill(cfg={**self.cfg, **cfg}, review=self.review, repo=self.repo, vault=self.vault,
+                                   state=self.state, available=self.available, power={"ac": True}, busy={},
+                                   files_of=lambda t: set(), log=self.logs.append, classify=self.classify, at=AT, ask=ask), [])
+        self.assertEqual(prompts, [])
+
+    def test_no_claude_answer_the_review_writes_tasks_from_the_facts(self):
+        cfg = self.review_repo()
+
+        def ask(prompt, cwd):
+            raise RuntimeError("claude exited 1")
+        run = lambda: AP.refill(cfg={**self.cfg, **cfg}, review=self.review, repo=self.repo, vault=self.vault,
+                                state=self.state, available=self.available, power={"ac": True}, busy={},
+                                files_of=lambda t: set(), log=self.logs.append, classify=self.classify, at=AT,
+                                must=True, ask=ask)
+        made = run()
+        heads = [p.read_text(encoding="utf-8").splitlines()[0] for p in made]
+        self.assertEqual(heads, ["# Split huge in big.py into smaller tested functions", "# Add unit tests for lonely.py"])
+        self.assertTrue(any("Claude planner gave no answer" in l for l in self.logs))
+        # Used up: the next review says so, per source and per project, once - never a bare "nothing new".
+        self.logs.clear()
+        self.assertEqual(run(), [])
+        self.assertTrue(any(l.startswith("AUTOPILOT source inbox: ") for l in self.logs), self.logs)
+        self.assertTrue(any("review this repo: every idea from it is already queued, parked or done" in l
+                            or "review denisse: every idea" in l for l in self.logs), self.logs)
+        self.assertFalse(any("nothing new" in l for l in self.logs))
+        reasons = lambda: [l for l in self.logs if l.startswith("AUTOPILOT source") or "every idea" in l]
+        n = len(reasons())
+        self.assertEqual(run(), [])
+        self.assertEqual(len(reasons()), n)  # same reasons: not logged again
+
+    def test_projects_rotate_by_weight(self):
+        from atrium import autopilot_review
+        cfg = {**self.cfg, "autopilot_review_projects": [{"repo": "", "weight": 1}, {"repo": "mmia", "weight": 3},
+                                                         {"repo": "off", "weight": 0}]}
+        ledger, order = {}, []
+        for _ in range(8):
+            first = autopilot_review.project_order(cfg, ledger)[0]["repo"]
+            order.append(first)
+            turns = ledger.setdefault("review_turns", {})
+            turns[first] = turns.get(first, 0) + 1
+        self.assertEqual(order.count("mmia"), 6)
+        self.assertEqual(order.count(""), 2)
+        self.assertEqual(order[0], "mmia")  # MMIA highest
+        self.assertNotIn("off", order)
 
 
 # ---------------------------------------------------------------- the runner
@@ -998,7 +1268,7 @@ class RunnerPartsTest(unittest.TestCase):
                                       "- Send the forms\n", encoding="utf-8")
         self.R.C.update(vault_dir=str(vault), autopilot_lanes=["fake"], autopilot_sources=["hot_active"],
                         autopilot_gate=GATE, guarded_lanes=["fake"], unattended_gate_patterns=[re.escape(GATE[0])],
-                        autopilot_empty_ticks=ticks, autopilot_chuen_sources=[])
+                        autopilot_empty_ticks=ticks, autopilot_chuen_sources=[], autopilot_sources_off=[])
         from orchestra import new_task
         rules = mock.patch.object(new_task, "unattended_rules",
                                   lambda: {k: self.R.C.get(k) for k in [*new_task.unattended.KEYS,
@@ -1052,6 +1322,27 @@ class RunnerPartsTest(unittest.TestCase):
             made = self.step()
         self.assertEqual(len(made), 1)
         self.assertEqual(seen, ["Add a tray tooltip"])
+
+    def test_idle_for_the_configured_minutes_means_the_refill_must_give_work(self):
+        self.idle_setup(1)
+        from atrium import autopilot
+        seen = []
+        with mock.patch.object(autopilot, "refill", lambda **kw: seen.append(kw["must"]) or []):
+            self.R.C["autopilot_idle_minutes"] = 60
+            self.step()
+            self.R.C["autopilot_idle_minutes"] = 0
+            self.step()
+        self.assertEqual(seen, [False, True])
+
+    def test_a_free_slot_with_allowance_counts_as_idle_while_another_lane_runs(self):
+        self.idle_setup(1)
+        self.R.C.update(autopilot_lanes=["fake", "fake2"], lane_slots={"fake": 1, "fake2": 1})
+        with mock.patch.object(self.R, "running_tasks", return_value={"2026-11-09T1100-other"}), \
+                mock.patch.object(self.R, "lane_busy", return_value={"fake": 1}):
+            self.assertTrue(self.R.planner_idle(self.R.load_state(), {"fake": None, "fake2": None}))
+            self.assertFalse(self.R.planner_idle(self.R.load_state(), {"fake": None, "fake2": "limited until 23:00"}))
+            self.R.C["autopilot_idle_when_slot_free"] = False
+            self.assertFalse(self.R.planner_idle(self.R.load_state(), {"fake": None, "fake2": None}))
 
     def test_autopilot_step_never_raises(self):
         self.R.C["autopilot_empty_ticks"] = 1

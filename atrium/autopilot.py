@@ -37,6 +37,15 @@ docs/orchestra_vs_thomas.md):
   vault_ideas  open items anywhere in the vault's project notes (open bullets under configured
             sections, unticked `- [ ]` lines) and idea rows of Atlas/Links.md, each linking to the
             [[note#heading]] it came from (atrium/autopilot_ideas.py, config autopilot_vault_ideas)
+  followups, repo_plans, next_steps  (task 2026-12-16T0001) one follow-up per PARTIAL / TIMEOUT
+            report (its facts and what to do differently), the unticked plan items and "Next steps"
+            bullets in the repos' own docs (atrium/autopilot_review.py)
+hot_active is off as shipped (16 Dec 2026: hot.md "Active right now" is status, not tasks).
+
+Never idle (task 2026-12-16T0001): when a lane slot with allowance has been free for
+autopilot_idle_minutes (the runner's `must`) and the sources give nothing runnable, the improvement
+review in atrium/autopilot_review.py writes the tasks, and failing that one AUTOPILOT line per
+source says why.
 
 One home for ideas (config autopilot_ideas_home; 16 Dec 2026): with the Inbox read, the sources it
 collects (sessions, vault_ideas, not_done, odd, when on) are not planned directly; every idea is
@@ -49,18 +58,21 @@ from any source is queued, the planner writes its spec (goal, done-when check, f
 decisions), which becomes the task body; a decision no note or repo file backs is marked GUESS, and
 an idea whose decisions are mostly GUESS becomes one question for Chuen (a draft titled with it,
 listed in hot.md "Waiting on Chuen") instead of a task to build. The planner is the local model when
-the classifier is (refill's `grill` injects one); with no planner answer the task is a draft.
+the classifier is, or the Claude planner when that answered instead (GPU busy; refill's `grill`
+injects one in tests); with no planner answer the task is a draft.
 
 From every source, a line struck through (it starts with one of config autopilot_struck_open:
 ~~...~~ and the like) or marked done (a regex in autopilot_done_markers) is done, not work.
 
 What decides (the model's job, not a keyword list, AGENTS.md Rule 0): each candidate goes to
 the local model (config autopilot_classifier "model") with the question in config, answered
-as JSON: is it actionable, repo-only, a bug fix, a title, the files it would touch. If the
-model can't answer, the fallback rule in config applies, and it never says repo-only: the
-task is then a draft. Queue: auto only for repo-only work whose gate can run here, on a
-guarded lane with a gate of a known shape (orchestra/unattended.py; GPU busy = the fallback); anything
-else (sends as Chuen, spends, deletes, signs in, touches the vault) is Queue: draft, which
+as JSON: is it actionable, repo-only, a bug fix, a title, the files it would touch, and the
+action it would take outside the repo as Chuen (outside_action, judged by the rule in the
+prompt). If the local model can't answer (GPU busy, Ollama down) the Claude planner is asked
+(config autopilot_claude_*, while the Claude lane has allowance); with no answer at all the
+fallback rule in config applies, and it never says repo-only: the task is then a draft. Queue:
+auto only for repo-only work whose gate can run here, on a guarded lane with a gate of a known
+shape (orchestra/unattended.py); anything else (an outside action named, not repo-only) is Queue: draft, which
 the runner lists in hot.md "Waiting on Chuen". The task body still tells the lane to stop
 and put such a thing on HUMAN.
 
@@ -108,6 +120,8 @@ class Candidate:
     ident: str = ""        # what makes it the same idea, when not its source, origin and text (sessions)
     link: str = ""         # [[note#heading]] it came from, when finer than origin (vault_ideas)
     raw: str = ""          # an Inbox line's exact bullet text, to move it when picked (inbox, found)
+    detail: str = ""       # more of the task body: a follow-up's report facts, a review idea's before/after
+    weight: str = ""       # the task's Weight: ("" = config autopilot_weight); a TIMEOUT follow-up gets a longer cap
 
     @property
     def where(self) -> str:
@@ -407,12 +421,18 @@ def from_waiting(vault: Path | None, cfg: dict) -> list[Candidate]:
     return [Candidate("waiting", note, s, line=n) for n, s in bullets_at(body, cfg)]
 
 
-def candidates(*, cfg, review, vault, state, at, only=None) -> list[Candidate]:
+def candidates(*, cfg, review, vault, state, at, only=None, repo: Path | None = None,
+               reasons: dict | None = None) -> list[Candidate]:
     """Every candidate from the sources switched on in config autopilot_sources, in that order,
     less those in autopilot_sources_off, and less "waiting" unless autopilot_waiting_source. The
     sources the ideas home collects (home_collects) are left out: their ideas reach the planner
-    through the Inbox. `only`: read just these sources (what the home collects)."""
+    through the Inbox. `only`: read just these sources (what the home collects).
+    `repo`: this repo's folder, for the repo-doc sources (None = this repo's docs are not read).
+    `reasons` (if given) gets source -> why it gave nothing, for each source that gave nothing."""
+    from atrium import autopilot_review as review_src
     want = wanted(cfg)
+    off = [s for s in cfg["autopilot_sources"] if s not in want]
+    collected: set = set()
     if only is not None:
         want = [s for s in want if s in only]
     else:
@@ -421,7 +441,12 @@ def candidates(*, cfg, review, vault, state, at, only=None) -> list[Candidate]:
     found = str((cfg.get("autopilot_ideas_home") or {}).get("found_source") or "found")
     out, reports_read = [], False
     for src in want:
-        if src == "inbox":
+        before = len(out)
+        if src == "followups":
+            out += review_src.from_followups(review, cfg, at)
+        elif src in (cfg.get("autopilot_repo_docs") or {}):
+            out += review_src.from_repo_docs(cfg, repo, src)
+        elif src == "inbox":
             out += from_inbox(vault, cfg)
         elif src in ("not_done", "odd") and not reports_read:
             reports_read = True
@@ -440,6 +465,17 @@ def candidates(*, cfg, review, vault, state, at, only=None) -> list[Candidate]:
             out += autopilot_ideas.from_vault_ideas(vault, cfg)
         elif src in (cfg.get("autopilot_vault_lists") or {}):
             out += from_vault_list(vault, cfg, src)
+        if reasons is not None and len(out) == before and src not in ("not_done", "odd"):
+            needs_vault = src in ("inbox", "plans", "waiting", "sessions", "vault_ideas") or                 src in (cfg.get("autopilot_vault_lists") or {})
+            reasons[src] = "no vault folder" if needs_vault and vault is None else "no open item"
+    if reasons is not None:
+        for src in ("not_done", "odd"):
+            if src in want and not any(c.source == src for c in out):
+                reasons[src] = "no open item"
+        for src in off:
+            reasons[src] = "off in config"
+        for src in collected:
+            reasons[src] = "collected into the Inbox (autopilot_ideas_home)"
     return [c for c in out if c.source in want or (c.source == found and "inbox" in want)]
 
 
@@ -487,19 +523,36 @@ def fallback_classify(c: Candidate, cfg: dict) -> dict:
             "fallback": True}
 
 
+def classify_prompt(c: Candidate, cfg: dict) -> str:
+    """The question about one candidate (config autopilot_classify_prompt, or the one for its
+    source), for the local model and the Claude planner alike."""
+    by = cfg.get("autopilot_classify_prompt_by_source") or {}
+    alias = (cfg.get("autopilot_classify_prompt_alias") or {}).get(c.source)
+    template = by.get(c.source) or (by.get(alias) if alias else None) or cfg["autopilot_classify_prompt"]
+    target = _repos().named(c.repo, cfg) if c.repo else None
+    return template.format(source=cfg["autopilot_source_names"].get(c.source, c.source), origin=c.origin,
+                           text=c.text, context=c.context or "-", repo=c.repo or "-",
+                           about=(target.about if target else "") or "-")
+
+
+def check_shape(out, example: dict) -> None:
+    """ValueError unless `out` has every key of the example with a value of the same type."""
+    if not isinstance(out, dict):
+        raise ValueError("reply is not a JSON object")
+    for k, v in example.items():
+        if not isinstance(out.get(k), type(v)):
+            raise ValueError(f"model reply: {k} is not a {type(v).__name__}")
+
+
 def model_classify(c: Candidate, cfg: dict) -> dict:
     """The local model's reading of one candidate, as JSON constrained to the config example's
     shape. Raises on any failure; the caller falls back."""
-    import urllib.request
+    import urllib.request  # noqa: F401  (local_llm's transport; tests patch urlopen)
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     import ollama_output
     example = cfg["autopilot_classify_example"]
-    template = (cfg.get("autopilot_classify_prompt_by_source") or {}).get(c.source) or cfg["autopilot_classify_prompt"]
-    target = _repos().named(c.repo, cfg) if c.repo else None
-    prompt = template.format(source=cfg["autopilot_source_names"].get(c.source, c.source), origin=c.origin,
-                             text=c.text, context=c.context or "-", repo=c.repo or "-",
-                             about=(target.about if target else "") or "-")
+    prompt = classify_prompt(c, cfg)
     import model_routing
     model = model_routing.model_for(cfg.get("autopilot_routing_job"), cfg["autopilot_model"])
     body = {"model": model, "stream": False, "format": ollama_output.schema_from_example(example),
@@ -511,9 +564,7 @@ def model_classify(c: Candidate, cfg: dict) -> dict:
     data = local_llm.http(base, "/api/" + rest, body, job=cfg.get("autopilot_routing_job"),
                           timeout=float(cfg["autopilot_model_timeout_s"]))
     out = json.loads((data.get("message") or {}).get("content") or "")
-    for k, v in example.items():
-        if not isinstance(out.get(k), type(v)):
-            raise ValueError(f"model reply: {k} is not a {type(v).__name__}")
+    check_shape(out, example)
     out["why"] = "model"
     return out
 
@@ -533,25 +584,50 @@ def gpu_busy(repo: Path, cfg: dict) -> str | None:
 
 
 _MODEL_DOWN: dict = {}  # until when the local model counts as unreachable (this process)
+_CLAUDE_CALLS: dict = {}  # Claude planner classify calls left in this refill (refill() sets it)
 
 
-def classify_one(c: Candidate, cfg: dict, classify, log, repo: Path = ROOT) -> dict:
+def claude_or_fallback(c: Candidate, cfg: dict, log, why: str, claude_ok: bool) -> dict:
+    """The local model gave no answer (`why`): ask the configured Claude planner instead
+    (config autopilot_claude_fallback, task 2026-12-16T0001: a busy GPU held every live-list line
+    while Claude sat at 95%), if its lane has allowance; else, or if it fails too, the fallback rule."""
+    left = _CLAUDE_CALLS.get("left", 0)
+    if claude_ok and cfg.get("autopilot_claude_fallback") and left <= 0:
+        why += "; Claude planner calls used up for this refill (autopilot_claude_max_per_refill)"
+    elif claude_ok and cfg.get("autopilot_claude_fallback"):
+        _CLAUDE_CALLS["left"] = left - 1
+        try:
+            from atrium import autopilot_review
+            out = dict(autopilot_review.claude_classify(c, cfg))
+            out["why"] = f"claude planner ({why})"
+            out["planner"] = "claude"  # grill_one asks the same planner for the spec
+            out.setdefault("files", [])
+            out.setdefault("title", "")
+            log(f"AUTOPILOT {why} for {c.key}; asked the Claude planner instead")
+            return out
+        except Exception as e:  # noqa: BLE001 -- no Claude answer either: the fallback rule
+            log(f"AUTOPILOT Claude planner could not classify {c.key} ({type(e).__name__}: {str(e)[:120]}); fallback rule")
+    out = fallback_classify(c, cfg)
+    out["why"] = f"fallback rule ({why})"
+    return out
+
+
+def classify_one(c: Candidate, cfg: dict, classify, log, repo: Path = ROOT, claude_ok: bool = False) -> dict:
+    """The candidate's reading: `classify` (tests), else the local model, else (GPU busy, model
+    down or no answer) the Claude planner when `claude_ok`, else the fallback rule."""
     if classify is None and cfg["autopilot_classifier"] == "model":
         busy = gpu_busy(repo, cfg)
-        if busy:  # Denisse or another job has the GPU: no model call now, so the fallback (a draft)
-            log(f"AUTOPILOT GPU busy for {c.key} ({busy}); fallback rule")
-            out = fallback_classify(c, cfg)
-            out["why"] = f"fallback rule (GPU busy: {busy})"
-            return out
+        if busy:  # Denisse or another job has the GPU: no local model call now
+            log(f"AUTOPILOT GPU busy for {c.key} ({busy})")
+            return claude_or_fallback(c, cfg, log, f"GPU busy: {busy}", claude_ok)
         classify = model_classify
     if classify is None:
         return fallback_classify(c, cfg)
     # 13 Dec 2026: with Ollama down (a stuck auto-update) every candidate was tried on every tick, 289 failed
     # calls in 40 minutes. After a connection failure the model is skipped for autopilot_model_down_minutes.
     if classify is model_classify and _MODEL_DOWN.get("until") and dt.datetime.now() < _MODEL_DOWN["until"]:
-        out = fallback_classify(c, cfg)
-        out["why"] = "fallback rule (model unreachable, retry after " + _MODEL_DOWN["until"].strftime("%H:%M") + ")"
-        return out
+        return claude_or_fallback(c, cfg, log, "model unreachable, retry after " + _MODEL_DOWN["until"].strftime("%H:%M"),
+                                  claude_ok)
     try:
         out = dict(classify(c, cfg))
     except Exception as e:  # noqa: BLE001 -- a model that can't answer is the fallback rule, logged
@@ -559,9 +635,11 @@ def classify_one(c: Candidate, cfg: dict, classify, log, repo: Path = ROOT) -> d
         if classify is model_classify and unreachable:
             _MODEL_DOWN["until"] = dt.datetime.now() + dt.timedelta(minutes=float(cfg["autopilot_model_down_minutes"]))
             log(f"AUTOPILOT model unreachable ({type(e).__name__}: {str(e)[:120]}); not asked again until "
-                f"{_MODEL_DOWN['until']:%H:%M}; fallback rule meanwhile")
+                f"{_MODEL_DOWN['until']:%H:%M}")
         else:
             log(f"AUTOPILOT model could not classify {c.key} ({type(e).__name__}: {str(e)[:120]}); fallback rule")
+        if classify is model_classify:
+            return claude_or_fallback(c, cfg, log, "model gave no answer", claude_ok)
         return fallback_classify(c, cfg)
     out.setdefault("files", [])
     out.setdefault("title", "")
@@ -647,22 +725,17 @@ def make_title(c: Candidate, cls: dict, cfg: dict) -> str:
     return cfg["autopilot_titles"].get(c.source, "{text}").format(text=raw)
 
 
-def acts_as_chuen(text: str, cfg: dict, log=None) -> str | None:
-    """The draft reason when `text` matches one of config autopilot_acts_as_chuen's cues (it
-    would send, spend, sign in, delete or change a system setting as Chuen), else None. The cues
-    are config, not code (AGENTS.md Rule 0). A pattern that will not compile counts as a match."""
-    why = cfg["autopilot_acts_as_chuen_why"]
-    for cue, patterns in (cfg.get("autopilot_acts_as_chuen") or {}).items():
-        for pat in [patterns] if isinstance(patterns, str) else patterns or []:
-            try:
-                m = re.search(pat, text, re.I)
-            except re.error as e:
-                if log:
-                    log(f"AUTOPILOT cue pattern {pat!r} ({cue}) does not compile ({e}); counted as a match")
-                return why.format(cue=cue, match=f"bad pattern {pat}")
-            if m:
-                return why.format(cue=cue, match=m.group(0))
-    return None
+def acts_as_chuen(cls: dict, cfg: dict) -> str | None:
+    """The draft reason when the reading of a task says it would act outside a repo or the vault in
+    Chuen's name (its config autopilot_outside_action_key: email, post, pay, publish, sign in,
+    delete outside a repo, ...), else None. The model judges the task's actual actions against the
+    rule in its prompt (config); no keyword list (AGENTS.md Rule 0; task 2026-12-16T0001: the old
+    cue list made "fix the message parser" and vault-only edits into drafts). A reading with no
+    such key at all (the fallback rule) is never repo-only anyway, so it stays a draft."""
+    action = " ".join(str(cls.get(cfg["autopilot_outside_action_key"]) or "").split())
+    if not action or action.strip(" .`").lower() in cfg["autopilot_empty_bullets"]:
+        return None
+    return cfg["autopilot_outside_action_why"].format(action=action[:120])
 
 
 def plainly_repo_code(files: set, repo: Path) -> bool:
@@ -682,6 +755,8 @@ def make_body(c: Candidate, cfg: dict, why: str, spec: str = "") -> str:
                                         origin=c.origin, context=c.context or "-", why=why)
     if spec:
         body = f"{spec}\n\n{body}"
+    if c.detail:  # a follow-up's report facts, a review idea's before/after (atrium/autopilot_review.py)
+        body = f"{body}\n\n{c.detail}"
     src = cfg.get("autopilot_source_line")
     return f"{src.format(source=cfg['autopilot_source'], where=c.where)}\n\n{body}" if src else body
 
@@ -690,7 +765,8 @@ def grill_one(c: Candidate, cls: dict, cfg: dict, grill, classify, gate: list[st
               repo: Path, log) -> tuple[dict | None, str]:
     """(spec, "") from the planner, or (None, why there is none). The planner runs only when config
     autopilot_spec "on" and either `grill` is given (the planner's ask, tests) or the classifier is
-    the local model that answered this candidate; (None, "") when it does not run at all."""
+    the local model: the spec comes from whichever planner answered the classify question (the
+    local model, or the Claude planner when the GPU was busy); (None, "") when it does not run at all."""
     sc = cfg.get("autopilot_spec") or {}
     if not sc.get("on"):
         return None, ""
@@ -699,6 +775,9 @@ def grill_one(c: Candidate, cls: dict, cfg: dict, grill, classify, gate: list[st
             return None, ""
         if cls.get("fallback"):  # the model did not answer the classifier (busy, down): no planner either
             return None, sc["words"]["no_planner"].format(why=cls.get("why", "?"))
+        if cls.get("planner") == "claude":  # the local model could not answer: the Claude planner writes the spec too
+            from atrium import autopilot_review
+            grill = autopilot_review.claude_spec_ask
     from atrium import autopilot_spec
     try:
         return autopilot_spec.grill(c, cls, cfg, vault=vault, repo=repo, gate=gate, ask=grill), ""
@@ -717,6 +796,8 @@ def task_headers(c: Candidate, cfg: dict) -> dict:
         out[str(cfg["repo_header"])] = c.repo
     if c.source == "plans" and cfg.get("plan_item_header"):
         out[str(cfg["plan_item_header"])] = f"{c.where}: {c.text}"
+    if cfg.get("autopilot_key_header"):  # read back by autopilot_review.known_keys(): never written twice
+        out[str(cfg["autopilot_key_header"])] = c.key
     return out
 
 
@@ -809,10 +890,15 @@ def move_inbox_lines(ledger: dict, cfg: dict, vault: Path | None, review: Path, 
 
 def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: dict, available: dict, power: dict,
            busy: dict, files_of, log, classify=None, create=None, at: dt.datetime | None = None,
-           prefer: dict | None = None, grill=None, lock=None) -> list[Path]:
+           prefer: dict | None = None, grill=None, lock=None, must: bool = False, ask=None) -> list[Path]:
     """Write up to the caps' worth of new tasks into <review>/queue. Returns their paths.
     `grill(prompt, cfg) -> dict`: the spec planner's answer (grill_one); None = the local model.
-    `lock`: the vault lock for the Inbox note's writes (atrium/autopilot_ideas.py); None = the real one."""
+    `lock`: the vault lock for the Inbox note's writes (atrium/autopilot_ideas.py); None = the real one.
+    `must` (the runner: a lane slot free with allowance for config autopilot_idle_minutes): when
+    the sources give nothing runnable, the improvement review (atrium/autopilot_review.py) runs, and
+    if that gives nothing either, one AUTOPILOT line per source says why (never just "nothing
+    new"). `ask` (tests) replaces the review's Claude call."""
+    from atrium import autopilot_review as rv
     at = at or dt.datetime.now().replace(microsecond=0)
     review, repo = Path(review), Path(repo)
     if not cfg["autopilot"]:
@@ -856,15 +942,24 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
                     f"{cfg['autopilot_max_per_hour']}/hour, {cfg['autopilot_max_per_day']}/day)")
     if not any(available.get(l) is None for l in cfg["autopilot_lanes"] if l in available):
         return skip(choose_lane(False, available, {}, cfg)[1])
+    # The Claude planner (classify fallback, improvement review) only while its lane has allowance.
+    claude_ok = available.get(cfg["autopilot_claude_lane"], "not a planner lane") is None
+    _CLAUDE_CALLS["left"] = int(cfg["autopilot_claude_max_per_refill"])  # each is a synchronous claude -p in the tick
 
     window = dt.timedelta(days=int(cfg["autopilot_dedupe_days"]))
     decided = {e["key"]: e for e in entries if e.get("status") in FINAL
                and str(e.get("at", "")) >= (at - window).isoformat()}
+    known = rv.known_keys(review, cfg)  # ideas already written, in any folder, whatever became of them
     held = {e["key"]: e for e in entries if e.get("status") == "held"}
     held_before = {k: e.get("why") for k, e in held.items()}
-    cands = [c for c in candidates(cfg=cfg, review=review, vault=vault, state=state, at=at) if c.key not in decided]
-    if not cands:
-        return skip("nothing new in the sources")
+    reasons: dict = {}
+    every = candidates(cfg=cfg, review=review, vault=vault, state=state, at=at, repo=repo, reasons=reasons)
+    cands = [c for c in every if c.key not in decided and c.key not in known]
+    for src in dict.fromkeys(c.source for c in every):
+        if not any(c.source == src for c in cands):
+            reasons[src] = "every item already written or decided"
+    if not cands and not must:
+        return skip("nothing new in the sources (" + "; ".join(f"{s}: {w}" for s, w in reasons.items()) + ")")
     ledger["last_skip"] = ""
 
     if create is None:
@@ -888,130 +983,179 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             return None, [], False, f"repo {c.repo!r} is not in config repos"
         g = r.gate_commands(str(cfg.get("repo_python_placeholder") or "{python}"))
         return r.path, g, gate_runnable(g, r.path), None
+
+    def gate_of(name: str) -> list:
+        return where(Candidate("", "", "", repo=name))[1]
     taken: dict = {k: set(v) for k, v in busy.items()}
     made, made_slugs, made_from = [], [], []
+    outcome: dict = {}  # source -> {status: count}, for the reason lines
 
     def note(c: Candidate, status: str, why: str, **extra) -> None:
         entries[:] = [e for e in entries if not (e.get("key") == c.key and e.get("status") == "held")]
         entries.append({"at": at.isoformat(), "key": c.key, "status": status, "source": c.source,
                         "origin": c.origin, "text": c.text[:200], "why": why, **extra})
+        counts = outcome.setdefault(c.source, {})
+        counts[status] = counts.get(status, 0) + 1
 
-    made_auto = made_draft = 0
-    for c in cands:
-        if len(made) >= int(cfg["autopilot_max_per_refill"]) or (made_auto >= room and made_draft >= draft_room):
-            break
-        c_repo, gate, can_gate, no_repo = where(c)
-        if no_repo:  # a plan naming a repo that config repos doesn't have: never this repo instead
-            note(c, "dropped", no_repo)
-            log(f"AUTOPILOT dropped {c.source} {c.where}: {no_repo}")
-            continue
-        # A held candidate keeps its reading: the model is asked once, not every tick.
-        cached = (held.get(c.key) or {}).get("cls")
-        cls = dict(cached) if isinstance(cached, dict) else classify_one(c, cfg, classify, log, repo)
-        if cls.get("fallback") and c.source in (cfg.get("autopilot_fallback_hold") or []):
-            # No model answer for a live vault list: ask again next refill rather than decide on a guess.
-            why = "held: no model answer yet"
-            if held_before.get(c.key) != why:
-                log(f"AUTOPILOT held {c.source} {c.where}: no model answer; asked again next refill")
-            note(c, "held", why)
-            continue
-        bug = bool(cls.get("bugfix")) or c.bugfix
-        if not cls.get("actionable"):
-            note(c, "dropped", f"not actionable ({cls.get('why', '?')})")
-            log(f"AUTOPILOT dropped {c.source} {c.key}: not actionable ({cls.get('why', '?')}): {c.text[:100]}")
-            continue
-        title = make_title(c, cls, cfg)
-        same = same_title(title, review) or archived_same_title(title, review, cfg, at)
-        twin = Path(same[0]).name if same else same_slug(title, review, cfg, at, running=list(busy) + made_slugs)
-        if twin:
-            note(c, "exists", f"same title or slug as {twin}")
-            log(f"AUTOPILOT not re-created {title!r}: queued, running, parked or done recently ({twin})")
-            continue
-        files = {str(f).replace("\\", "/") for f in cls.get("files") or [] if str(f).strip()}
-        try:
-            files |= set(files_of(f"{c.text}\n{c.context}"))
-        except Exception:  # noqa: BLE001
-            pass
-        clash = next(((slug, sorted(files & theirs)) for slug, theirs in sorted(taken.items()) if files & theirs), None)
-        if clash:
-            why = f"overlaps {clash[0]} on {', '.join(clash[1][:5])}"
-            if held_before.get(c.key) != why:
-                log(f"AUTOPILOT held {title!r}: {why}")
-            note(c, "held", why, cls=cls)
-            continue
-        lane, lane_why = choose_lane(bug, available, load, cfg, prefer)
-        if lane is None:
-            log(f"AUTOPILOT skip: {lane_why}")
-            break
-        auto = bool(cls.get("repo_only")) and can_gate
-        why_queue = ("auto: repo-only, gate runnable" if auto else
-                     "draft: " + ("gate not runnable here" if cls.get("repo_only") else
-                                  "not shown to be repo-only (may send, spend, delete, sign in or touch the vault)"))
-        # Whatever the model said: anything that acts as Chuen waits for him (13 Nov 2026). Only
-        # the variable parts are searched; autopilot_body's boilerplate names these things itself.
-        cue = acts_as_chuen(f"{title}\n{c.text}\n{c.context}", cfg, log)
-        if cue:
-            auto, why_queue = False, (cue if auto else f"{why_queue}; {cue}")
-        elif auto and c.source in (cfg.get("autopilot_chuen_sources") or []) and not plainly_repo_code(files, c_repo):
-            auto = False
-            why_queue = cfg["autopilot_chuen_source_why"].format(
-                source=cfg["autopilot_source_names"].get(c.source, c.source))
-        if auto:  # unattended only on a guarded lane with a gate of a known shape (audit 10 Nov, O5)
-            safe, refused = guarded_choice(lane, gate, available, cfg)
-            if safe is None:
-                auto, why_queue = False, f"draft: {refused}"
-            elif safe != lane:
-                lane_why += f"; guarded lane {safe}, not {lane} (not guarded)"
-                lane = safe
-        spec, no_spec = grill_one(c, cls, cfg, grill, classify, gate, vault, c_repo, log)
-        spec_text, spec_state = "", ""
-        if no_spec:  # the planner should have run and did not: never unattended without a spec
-            auto, why_queue, spec_state = False, f"draft: {no_spec}" if auto else f"{why_queue}; {no_spec}", "none"
-        elif spec is not None:
-            from atrium import autopilot_spec
-            spec_text, spec_state = autopilot_spec.render(spec, cfg), "grilled"
-            if spec["waiting"]:  # mostly guessed: one question for Chuen, not a task to build
-                title = autopilot_spec.waiting_title(spec, cfg)
-                twin = same_slug(title, review, cfg, at, running=list(busy) + made_slugs)
-                if twin:
-                    note(c, "exists", f"question already asked ({twin})")
-                    log(f"AUTOPILOT not re-asked {title!r}: {twin}")
-                    continue
-                auto, spec_state = False, "waiting"
-                why_queue = cfg["autopilot_spec"]["words"]["waiting_why"].format(
-                    guesses=spec["guesses"], decisions=len(spec["decisions"]))
-        if (auto and made_auto >= room) or (not auto and made_draft >= draft_room):
-            why = "held: " + ("auto-task cap reached" if auto else "draft cap reached") + "; next refill"
-            if held_before.get(c.key) != why:
-                log(f"AUTOPILOT held {title!r}: {why}")
-            note(c, "held", why, cls=cls)
-            continue
-        kind = cfg["bugfix_kinds"][0] if bug and cfg["bugfix_kinds"] else "work"
-        extra = task_headers(c, cfg)  # Repo: / Plan-Item: (a plan item); none for any other source
-        path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}", spec_text), gate=gate, kind=kind, lane=lane,
-                      auto=auto, source=cfg["autopilot_source"], review=review, weight=cfg["autopilot_weight"],
-                      **({"headers": extra} if extra else {}))
-        made.append(Path(path))
-        made_slugs.append(Path(path).stem)
-        if c.origin not in made_from:
-            made_from.append(c.origin)
-        load[lane] = load.get(lane, 0) + 1
-        taken[Path(path).stem] = files
-        note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto,
-             **({"spec": spec_state} if spec_state else {}))
-        if auto:
-            made_auto += 1
+    made_n = {"auto": 0, "draft": 0}
+
+    def process(cands: list) -> None:
+        for c in cands:
+            if len(made) >= int(cfg["autopilot_max_per_refill"]) or (made_n["auto"] >= room and made_n["draft"] >= draft_room):
+                break
+            c_repo, gate, can_gate, no_repo = where(c)
+            if no_repo:  # a plan naming a repo that config repos doesn't have: never this repo instead
+                note(c, "dropped", no_repo)
+                log(f"AUTOPILOT dropped {c.source} {c.where}: {no_repo}")
+                continue
+            # A held candidate keeps its reading: the model is asked once, not every tick.
+            cached = (held.get(c.key) or {}).get("cls")
+            cls = dict(cached) if isinstance(cached, dict) else classify_one(c, cfg, classify, log, repo, claude_ok)
+            if cls.get("fallback") and c.source in (cfg.get("autopilot_fallback_hold") or []):
+                # No model answer for a live vault list: ask again next refill rather than decide on a guess.
+                why = "held: no model answer yet"
+                if held_before.get(c.key) != why:
+                    log(f"AUTOPILOT held {c.source} {c.where}: no model answer; asked again next refill")
+                note(c, "held", why)
+                continue
+            bug = bool(cls.get("bugfix")) or c.bugfix
+            if not cls.get("actionable"):
+                note(c, "dropped", f"not actionable ({cls.get('why', '?')})")
+                log(f"AUTOPILOT dropped {c.source} {c.key}: not actionable ({cls.get('why', '?')}): {c.text[:100]}")
+                continue
+            title = make_title(c, cls, cfg)
+            same = same_title(title, review) or archived_same_title(title, review, cfg, at)
+            twin = Path(same[0]).name if same else same_slug(title, review, cfg, at, running=list(busy) + made_slugs)
+            if twin:
+                note(c, "exists", f"same title or slug as {twin}")
+                log(f"AUTOPILOT not re-created {title!r}: queued, running, parked or done recently ({twin})")
+                continue
+            files = {str(f).replace("\\", "/") for f in cls.get("files") or [] if str(f).strip()}
+            try:
+                files |= set(files_of(f"{c.text}\n{c.context}"))
+            except Exception:  # noqa: BLE001
+                pass
+            clash = next(((slug, sorted(files & theirs)) for slug, theirs in sorted(taken.items()) if files & theirs), None)
+            if clash:
+                why = f"overlaps {clash[0]} on {', '.join(clash[1][:5])}"
+                if held_before.get(c.key) != why:
+                    log(f"AUTOPILOT held {title!r}: {why}")
+                note(c, "held", why, cls=cls)
+                continue
+            lane, lane_why = choose_lane(bug, available, load, cfg, prefer)
+            if lane is None:
+                log(f"AUTOPILOT skip: {lane_why}")
+                break
+            auto = bool(cls.get("repo_only")) and can_gate
+            why_queue = ("auto: repo-only, gate runnable" if auto else
+                         "draft: " + ("gate not runnable here" if cls.get("repo_only") else
+                                      "not shown to be repo-only (may send, spend, delete, sign in or act outside the repo)"))
+            # Whatever else the reading says: a task that would act as Chuen outside a repo or the vault
+            # waits for him (13 Nov 2026). The model names that action (config autopilot_outside_action_key).
+            cue = acts_as_chuen(cls, cfg)
+            if cue:
+                auto, why_queue = False, (cue if auto else f"{why_queue}; {cue}")
+            elif auto and c.source in (cfg.get("autopilot_chuen_sources") or []) and not plainly_repo_code(files, c_repo):
+                auto = False
+                why_queue = cfg["autopilot_chuen_source_why"].format(
+                    source=cfg["autopilot_source_names"].get(c.source, c.source))
+            if auto:  # unattended only on a guarded lane with a gate of a known shape (audit 10 Nov, O5)
+                safe, refused = guarded_choice(lane, gate, available, cfg)
+                if safe is None:
+                    auto, why_queue = False, f"draft: {refused}"
+                elif safe != lane:
+                    lane_why += f"; guarded lane {safe}, not {lane} (not guarded)"
+                    lane = safe
+            spec, no_spec = grill_one(c, cls, cfg, grill, classify, gate, vault, c_repo, log)
+            spec_text, spec_state = "", ""
+            if no_spec:  # the planner should have run and did not: never unattended without a spec
+                auto, why_queue, spec_state = False, f"draft: {no_spec}" if auto else f"{why_queue}; {no_spec}", "none"
+            elif spec is not None:
+                from atrium import autopilot_spec
+                spec_text, spec_state = autopilot_spec.render(spec, cfg), "grilled"
+                if spec["waiting"]:  # mostly guessed: one question for Chuen, not a task to build
+                    title = autopilot_spec.waiting_title(spec, cfg)
+                    twin = same_slug(title, review, cfg, at, running=list(busy) + made_slugs)
+                    if twin:
+                        note(c, "exists", f"question already asked ({twin})")
+                        log(f"AUTOPILOT not re-asked {title!r}: {twin}")
+                        continue
+                    auto, spec_state = False, "waiting"
+                    why_queue = cfg["autopilot_spec"]["words"]["waiting_why"].format(
+                        guesses=spec["guesses"], decisions=len(spec["decisions"]))
+            if (auto and made_n["auto"] >= room) or (not auto and made_n["draft"] >= draft_room):
+                why = "held: " + ("auto-task cap reached" if auto else "draft cap reached") + "; next refill"
+                if held_before.get(c.key) != why:
+                    log(f"AUTOPILOT held {title!r}: {why}")
+                note(c, "held", why, cls=cls)
+                continue
+            kind = cfg["bugfix_kinds"][0] if bug and cfg["bugfix_kinds"] else "work"
+            extra = task_headers(c, cfg)  # Repo: / Plan-Item: / Source-Key:
+            path = create(title, body=make_body(c, cfg, f"{lane_why}; {why_queue}", spec_text), gate=gate, kind=kind, lane=lane,
+                          auto=auto, source=cfg["autopilot_source"], review=review,
+                          weight=c.weight or cfg["autopilot_weight"], **({"headers": extra} if extra else {}))
+            made.append(Path(path))
+            made_slugs.append(Path(path).stem)
+            if c.origin not in made_from:
+                made_from.append(c.origin)
+            load[lane] = load.get(lane, 0) + 1
+            taken[Path(path).stem] = files
+            note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto,
+                 **({"spec": spec_state} if spec_state else {}))
+            made_n["auto" if auto else "draft"] += 1
+            log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}"
+                + (f"; repo {c.repo}" if c.repo else ""))
+            if c.raw:  # an Inbox line: it moves to "Turned into tasks" with the task's name
+                ledger.setdefault("idea_moves", []).append([c.raw, Path(path).stem])
+
+    process(cands)
+    if must and not made_n["auto"]:
+        # A slot has sat free with allowance left: the sources gave nothing runnable, so review a project
+        # (Chuen, 16 Dec 2026: "there's always improvements").
+        more, review_why = [], []
+        if cfg.get("autopilot_review"):
+            more, review_why = rv.review_candidates(
+                cfg=cfg, review=review, home=repo, vault=vault, ledger=ledger, at=at, log=log, claude_ok=claude_ok,
+                gate_of=gate_of, known=known | set(decided), ask=ask)
+            process(more)
         else:
-            made_draft += 1
-        log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}"
-            + (f"; repo {c.repo}" if c.repo else ""))
-        if c.raw:  # an Inbox line: it moves to "Turned into tasks" with the task's name
-            ledger.setdefault("idea_moves", []).append([c.raw, Path(path).stem])
+            review_why = ["review: off in config autopilot_review"]
+        if not made_n["auto"]:
+            lines = []
+            for src in dict.fromkeys([*cfg["autopilot_sources"], *outcome]):
+                got = outcome.get(src)
+                why = (", ".join(f"{n} {s}" for s, n in sorted(got.items())) if got else reasons.get(src) or "no open item")
+                lines.append(f"AUTOPILOT source {src}: {why}")
+            lines += [f"AUTOPILOT {w}" for w in review_why]
+            text = "\n".join(lines)
+            if ledger.get("last_reasons") != text:  # once per change, not once per tick
+                for line in lines:
+                    log(line)
+                ledger["last_reasons"] = text
     move_inbox_lines(ledger, cfg, vault, review, lock, log)
     save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
     if made and cfg.get("autopilot_refill_log"):
         log(cfg["autopilot_refill_log"].format(n=len(made), source=", ".join(made_from)))
     return made
+
+
+def idle_since(review: Path, idle: bool, at: dt.datetime) -> dt.datetime | None:
+    """When the current idle stretch began (kept in the ledger, idle_since), or None when this tick
+    is busy (the stretch ends). The runner compares it with config autopilot_idle_minutes."""
+    review = Path(review)
+    ledger = load_ledger(review)
+    before = ledger.get("idle_since") or None
+    now = (before or at.isoformat()) if idle else None
+    if now != before:
+        ledger["idle_since"] = now
+        review.mkdir(parents=True, exist_ok=True)
+        tmp = review / (LEDGER + ".tmp")
+        tmp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
+        os.replace(tmp, review / LEDGER)
+    try:
+        return dt.datetime.fromisoformat(now) if now else None
+    except ValueError:
+        return None
 
 
 def idle_ticks(review: Path, idle: bool, *, reset: bool = False) -> int:

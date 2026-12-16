@@ -173,7 +173,9 @@ class PlanSourceTest(unittest.TestCase):
         self.assertNotIn("atlas/", " ".join(c.context.lower() for c in cands), "context never trips the vault cue")
 
     def test_plan_items_become_repo_tasks_and_errands_stay_drafts(self):
-        self.answers = {"20 minutes with a surgeon.": {"actionable": False, "repo_only": False}}
+        self.answers = {"20 minutes with a surgeon.": {"actionable": False, "repo_only": False},
+                        # the model names the outside action (task 2026-12-16T0001: no keyword list)
+                        "Email the results to the supervisor.": {"outside_action": "email the supervisor"}}
         made = self.refill()
         by_item = {self.header(p, "Plan-Item").split(": ", 1)[1]: p for p in made}
         self.assertNotIn("20 minutes with a surgeon.", by_item, "not actionable: dropped")
@@ -187,13 +189,16 @@ class PlanSourceTest(unittest.TestCase):
         self.assertIn("Source: autopilot (Plans/P.md line 8)", text)
         self.assertIn("11 Dec: re-run in progress", text, "the progress note is context in the task")
         email = by_item["Email the results to the supervisor."]
-        self.assertEqual(self.header(email, "Queue"), "draft", "sends as Chuen: a draft whatever the model says")
+        self.assertEqual(self.header(email, "Queue"), "draft", "sends as Chuen: a draft even if called repo-only")
         self.assertTrue(any("from plans" in l and "repo other" in l for l in self.logs))
         # the 14-day dedupe: nothing is made again from the same lines
         self.assertEqual(self.refill(), [])
 
-    def test_in_person_and_bench_work_stays_a_draft_whatever_the_model_says(self):
-        """Chuen's examples (13 Dec 2026): a surgeon meeting and a gel phantom test are never Queue: auto."""
+    def test_in_person_and_bench_work_stays_a_draft_when_the_model_names_it(self):
+        """Chuen's examples (13 Dec 2026): a surgeon meeting and a gel phantom test are never Queue: auto.
+        Since 16 Dec the model names that action (the rule in the plans prompt), not a keyword list."""
+        self.answers = {"Gel phantom push test with an embedded inclusion.": {"outside_action": "a bench experiment"},
+                        "20 minutes with a surgeon.": {"outside_action": "meet a surgeon in person"}}
         (self.vault / "Plans" / "P.md").write_text(
             "## Stage 3: proof\n- [ ] Gel phantom push test with an embedded inclusion.\n"
             "- [ ] 20 minutes with a surgeon.\n", encoding="utf-8")
@@ -201,7 +206,9 @@ class PlanSourceTest(unittest.TestCase):
         self.assertEqual(len(made), 2)
         for p in made:
             self.assertEqual(self.header(p, "Queue"), "draft", p.name)
-            self.assertIn("in person or at the bench", p.read_text(encoding="utf-8"))
+            self.assertIn("(outside the repo, as Chuen", p.read_text(encoding="utf-8"))
+        self.assertIn("a meeting, a call, a lab or bench experiment",
+                      self.cfg["autopilot_classify_prompt_by_source"]["plans"])
 
     def test_a_plan_whose_repo_is_not_configured_is_dropped(self):
         made = self.refill(autopilot_plans=[{"note": "Plans/P.md", "repo": "nope"}])
