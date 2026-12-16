@@ -3552,22 +3552,44 @@ def queue_idle(state: dict) -> bool:
     return not running
 
 
+def planner_idle(state: dict, available: dict) -> bool:
+    """A tick the planner counts as idle. With config autopilot_idle_when_slot_free (task
+    2026-12-16T0001; 15 Dec 23:00-23:58 every slot sat idle with allowance left): no queued
+    Queue: auto task can run now and a planner lane with allowance (`available` None) has a free
+    slot (lane_slots), whatever else runs. Off: queue_idle (nothing runnable, nothing running)."""
+    if not C["autopilot_idle_when_slot_free"]:
+        return queue_idle(state)
+    running = running_tasks()
+    for t in route(load_queue(), state):
+        if t.auto and t.slug not in running and why_not_runnable(t, state) is None:
+            return False
+    free = [l for l in C["autopilot_lanes"] if available.get(l, "unknown") is None]
+    if not free:  # no lane with allowance: as before, so the refill logs that reason once
+        return not running
+    busy, slots = lane_busy(), dict(C.get("lane_slots") or {})
+    return any(busy.get(l, 0) < int(slots.get(l, 1)) for l in free)
+
+
 def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
     if str(HERE.parent) not in sys.path:
         sys.path.insert(0, str(HERE.parent))
     from atrium import autopilot
-    idle = queue_idle(state)
+    available = lane_availability(state)
+    idle = planner_idle(state, available)
     ticks = autopilot.idle_ticks(REVIEW, idle)
+    since = autopilot.idle_since(REVIEW, idle, now())
     if not idle or ticks < int(C["autopilot_empty_ticks"]):
         return []
+    # Idle with allowance for autopilot_idle_minutes: the refill must give runnable work or say why per source.
+    must = since is not None and now() - since >= dt.timedelta(minutes=float(C["autopilot_idle_minutes"]))
     import power
     vault = Path(os.path.expandvars(os.path.expanduser(C.get("vault_dir", "") or "")))
     vault = vault if C.get("vault_dir") and vault.is_dir() else None
     files, files_of = busy_files()
     made = autopilot.refill(
-        cfg=C, review=REVIEW, repo=REPO, vault=vault, state=state, available=lane_availability(state),
+        cfg=C, review=REVIEW, repo=REPO, vault=vault, state=state, available=available,
         power=(power_status or power.power_status)(), busy=files, files_of=files_of, log=log,
-        classify=classify, at=now(), prefer=spend_down_lanes(state))
+        classify=classify, at=now(), prefer=spend_down_lanes(state), must=must)
     if made:  # the next refill waits for autopilot_empty_ticks idle ticks again
         autopilot.idle_ticks(REVIEW, True, reset=True)
     if made and vault and aftercare_on():  # a new draft is listed in hot.md "Waiting on Chuen"
