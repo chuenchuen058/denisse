@@ -1735,6 +1735,28 @@
     "stuck": "{lane} · running {dur}, over its {limit} timeout"
    }
   },
+  "live.board.refresh": {
+   "decimals": 1,
+   "http_path": "/refresh",
+   "min_gap_s": 5,
+   "on": true,
+   "timeout_s": 120,
+   "toast_ms": 5000,
+   "words": {
+    "board": "board",
+    "folder": "snapshot folder",
+    "label": "Refresh",
+    "ledger": "tokens ledger",
+    "names_join": ", ",
+    "off": "Refresh is off (live.board.refresh.on in atrium/config.json).",
+    "timeout": "The refresh is still running; the page updates when it ends.",
+    "title": "Pull fresh data now (key: r)",
+    "toast_error": "Refresh failed: {why}",
+    "toast_failed": "Refreshed in {s} s; could not refresh: {names}",
+    "toast_ok": "Refreshed in {s} s",
+    "toast_throttled": "Refreshed just now ({s} s); give it a few seconds"
+   }
+  },
   "live.board.roadmaps": {
    "activity_class": {
     "idle": "",
@@ -3733,6 +3755,10 @@
         "text": "Turn the study focus view on or off"
        },
        {
+        "key": "refresh",
+        "text": "Refresh the data now"
+       },
+       {
         "key": "gamemode",
         "text": "Turn game mode on or off"
        },
@@ -3777,6 +3803,7 @@
       "filter": "/",
       "focus": "f",
       "help": "?",
+      "refresh": "r",
       "theme": "t"
      },
      "tips": [
