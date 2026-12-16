@@ -1,0 +1,80 @@
+{
+  "_help": "python -m tutor study [--module M] [--file PATH] [--page N] [--follow] (tutor/study.py). Chuen, 16 Dec 2026: while he reads a lecture PDF or note, the tutor explains the page he is on, step by step, from his own notes for that module. One page: what it is about in about_lines lines, each equation or method in numbered steps, one worked mini-example, questions check-yourself questions, each marked part by part straight after he answers it (session.mark_parts), wrong or partial parts fed to the learner model as the dive does. Page text: the PDF's text layer first; OCR (tutor.json extract.ocr, the Windows engine already installed) only for a page with no text layer and only when page.ocr_fallback; the rendered page is passed in memory and never saved. Grounding: the module's notes (consult.gather over dive.material_sources: coursework is never read), the page's own file left out; below ground.min_coverage of the page's words in the notes, or the model saying the notes do not cover it, and the page is not explained (say.not_in_notes): nothing is invented. Coursework: a page whose file matches tutor.json dive.never_sources or classroom.json coursework (name or frontmatter) is refused before any model call, by any engine. Engines (tutor.json cards.engines names): engine by default; hard_engine only for a page hard lists (file regex, pages: [] = every page) or when engine declines or fails (escalate_on). Follow mode (opt-in, --follow): the foreground window's title only (no keys, no screen kept), every follow.interval_s, matched against follow.titles (named groups file, page); a new file or page is explained again. The state (the page explained now and his answers) is the Don data folder's file.",
+  "job": "study",
+  "engine": "local",
+  "hard_engine": "claude",
+  "hard": [],
+  "_hard": "e.g. {\"file\": \"(?i)week 7.*maxwell\", \"pages\": [3, 4]}: those pages go to hard_engine. A coursework page never reaches any engine.",
+  "escalate_on": ["declined", "failed"],
+  "file": "study.json",
+  "options": {"num_predict": 1400},
+  "counts": {"about_lines": 2, "methods": 4, "steps": 6, "example_steps": 6, "questions": 2, "parts": 3},
+  "chars": {"page": 6000, "line": 320, "name": 120, "step": 360, "answer": 800, "again": 900, "label": 160},
+  "ground": {"min_coverage": 0.3},
+  "page": {
+    "first": 1,
+    "ocr_fallback": true
+  },
+  "mark": {"engine": "local"},
+  "follow": {
+    "interval_s": 3,
+    "titles": [
+      "^(?P<file>.+?\\.pdf)\\b.*?(?:page|p\\.)\\s*(?P<page>\\d+)",
+      "^(?P<file>.+?\\.(?:pdf|md|txt|docx|pptx))\\b"
+    ],
+    "_titles": "Regexes tried in order on the foreground window's title; group file = the file name (or full path), optional group page = the page number. A viewer whose title has no page keeps the page it had for that file (page.first for a new file). Add a pattern per viewer as he uses one.",
+    "search": ["{modules}"],
+    "_search": "Where a bare file name from a title is looked for: {modules} = the vault's module folders, {vault} = the whole vault; the first file with that exact name wins."
+  },
+  "learner": {
+    "enabled": true,
+    "area": "struggles",
+    "missed_claim": "Slipped on '{question}' ({module}) in {tutor}'s study mode",
+    "ok_claim": "Answers '{question}' ({module}) in {tutor}'s study mode now, after slipping on it",
+    "evidence": "{tutor}'s study mode {date}, {file} p.{page}: {verdicts}"
+  },
+  "prompt": {
+    "system": "You are {tutor}, a patient tutor for a university engineering student ({module}). He is reading one page of his lecture material and wants it explained step by step, using ONLY his NOTES below. If the NOTES do not cover what the page is about, set covered to false and leave everything else empty: never invent. Otherwise: about = exactly {about_lines} short lines on what the page is about; methods = each equation or method on the page (at most {methods}), each broken into numbered steps (at most {steps} each), every step one short sentence, equations in LaTeX between $ signs; example = one worked mini-example from the NOTES' ideas, at most {example_steps} steps and the answer; questions = exactly {questions} check-yourself questions on this page, each with its expected answer split into parts (at most {parts}), every part with a quote copied word for word from the NOTES. Address him as you. Answer with one JSON object and nothing else.",
+    "user": "Module: {module} ({code}). File: {file}, page {page}.\n\nTHE PAGE:\n{page_text}\n\nReply with JSON of exactly this shape:\n{schema}\n\nNOTES:\n{text}",
+    "schema": "{\"covered\": true, \"about\": [\"line\", \"line\"], \"methods\": [{\"name\": \"the equation or method\", \"steps\": [\"step\", \"step\"]}], \"example\": {\"problem\": \"...\", \"steps\": [\"step\"], \"answer\": \"...\"}, \"questions\": [{\"question\": \"...\", \"parts\": [{\"part\": \"one expected point\", \"quote\": \"the NOTES' words it rests on\"}]}]}",
+    "again_system": "You are {tutor}, explaining ONE step again to a university engineering student ({module}), more slowly and in different words than before, using ONLY his NOTES. Say why the step follows from the one before and what each symbol means. If the NOTES do not cover the step, say so in one sentence and do not invent. Equations in LaTeX between $ signs. Answer with one JSON object and nothing else.",
+    "again_user": "Method: {method}\nAll its steps:\n{steps}\n\nThe step to explain again: {n}. {step}\n\nReply with JSON of exactly this shape:\n{schema}\n\nNOTES:\n{text}",
+    "again_schema": "{\"explanation\": \"the step explained again, a few sentences\"}"
+  },
+  "say": {
+    "no_file": "{tutor} needs a page: give --file PATH, or open a PDF or note whose window title follow.titles can read (the title now: '{title}').",
+    "not_found": "{tutor} cannot find {file}.",
+    "no_text": "Page {page} of {file} has no text layer. {ocr}",
+    "ocr_off": "OCR is turned off (tutor.json extract.ocr.enabled, study.json page.ocr_fallback), so {tutor} cannot read it.",
+    "ocr_failed": "OCR could not read it either ({why}).",
+    "no_page": "{file} has {pages} page(s); there is no page {page}.",
+    "no_module": "{tutor} cannot tell which module {file} belongs to; give --module (one of: {modules}).",
+    "modules_sep": ", ",
+    "coursework": "{file} is assessed coursework: {tutor} does not explain or answer coursework that counts.",
+    "not_in_notes": "Your notes for {module} do not cover page {page} of {file} ({covered}% of its words are in them), so {tutor} will not make an explanation up. Read the lecture notes for it first, or ask in a tutorial.",
+    "declined": "{tutor} read your notes for {module} and they do not cover page {page} of {file}, so there is no explanation to give.",
+    "failed": "{tutor} could not explain page {page} of {file}: {why}",
+    "nothing_open": "No page is being explained yet: run python -m tutor study --file PATH first.",
+    "no_question": "There is no check-yourself question {n} on this page.",
+    "no_step": "There is no step {step} in method {method} on this page.",
+    "last_page": "Page {page} is the last page of {file}.",
+    "heading": "{file}, page {page} of {pages} ({module}; {who})",
+    "about": "What this page is about:",
+    "method": "{n}. {name}",
+    "step": "   {n}. {text}",
+    "example": "Worked example: {problem}",
+    "example_step": "   {n}. {text}",
+    "example_answer": "   Answer: {answer}",
+    "sources": "From your notes: {sources}",
+    "sources_sep": ", ",
+    "question": "Check yourself {n} of {count}: {question}",
+    "ask": "Your answer (Enter to skip): ",
+    "part_result": "   part {n}: {state}{why}",
+    "part_why": " -- {comment} {fix}",
+    "uncovered": "not in your notes, so not marked",
+    "unmarked": "not marked ({comment})",
+    "again": "Step {step} of {method}, again: {text}",
+    "following": "Following the PDF or note in front (every {interval} s); Ctrl+C stops.",
+    "who": {"local": "{tutor}", "claude": "Claude, for {tutor}"}
+  }
+}

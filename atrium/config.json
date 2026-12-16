@@ -597,7 +597,7 @@
         "merged": "Merged today", "needs_look": "Needs a look", "up_next": "Up next", "tokens": "Tokens spent",
         "credits": "Credits per task · today", "limits": "Limits & resets", "activity": "Live activity",
         "today": "Today", "projects": "Active right now", "roadmaps": "Projects", "loop": "Claude Code loop", "progress": "Progress",
-        "markets": "Markets", "funds": "Who's trading what", "dive": "Don's dive",
+        "markets": "Markets", "funds": "Who's trading what", "dive": "Don's dive", "study": "Don's study",
         "sponsors": "KCLMSoc sponsors"
       },
       "theme": {

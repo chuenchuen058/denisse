@@ -877,7 +877,7 @@ function take(d, n) {
   if (f && !ONCE && f.reload_on_new_page && f.page !== loaded) return location.reload();
   if (was && f && f.boot !== was.boot) { restarting = false; hubSaid = ""; }  // a new run: a Restart is done
   if (!D || d.version !== D.version || d.day !== D.day || (was && f && f.boot !== was.boot)) { D = d; got = Date.now(); draw(); }
-  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.backend = d.backend; D.denisse = d.denisse; got = Date.now(); guard(stamp); guard(outdated); guard(denisseSwitch); }
+  else { D.now_h = d.now_h; D.fresh = f; D.run = d.run; D.loop = d.loop; D.keats = d.keats; D.dive = d.dive; D.study = d.study; D.backend = d.backend; D.denisse = d.denisse; got = Date.now(); guard(stamp); guard(outdated); guard(denisseSwitch); }
   still = false;
   live(true);
   if (first) tick();
@@ -1050,6 +1050,7 @@ function said() {
   }
   keatsShow();
   diveShow();
+  studyShow();
 }
 // The Loop card's KEATS pull row (atrium/keats_pull.py): the same pattern, one row, one button.
 // The server runs python -m keats pull with no window; the row follows its log as it goes.
@@ -1251,5 +1252,29 @@ document.addEventListener("keydown", e => {
   if (!D || !D.dive || e.key !== D.dive.submit_key || !e.target.matches || !e.target.matches("input[data-dive-answer]") || !dv || !dv.current) return;
   e.preventDefault();
   diveSend("answer", {n: dv.current.n, answer: dvTyped}, D.dive.words.submit);
+});
+// The Study card (atrium/study.py; study mode itself is tutor/study.py): the page Don is explaining.
+// Its two presses, Next page and Explain this step again, are POSTs with the page's token; the card
+// itself is redrawn from the server (its page file is watched), this only says what a press did.
+let stSays = null, stBusy = null;  // {text, at}; {label, at}
+function studyShow() {
+  const k = D && D.study;
+  for (const s of document.querySelectorAll("[data-study-said]"))
+    s.textContent = !k ? "" : stBusy ? fill(k.words.busy, {action: stBusy.label})
+      : stSays && Date.now() - stSays.at < k.said_s * 1000 ? stSays.text : "";
+  for (const b of document.querySelectorAll("button[data-study-act]")) { b.disabled = !!stBusy; b.setAttribute("aria-busy", String(!!stBusy)); }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-study-act]"), k = D && D.study;
+  if (!b || !k || stBusy) return;
+  stBusy = {label: b.title || b.textContent, at: Date.now()};
+  studyShow();
+  const more = b.dataset.studyAct === "again" ? {method: Number(b.dataset.method), step: Number(b.dataset.step)} : {};
+  fetch(k.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify(Object.assign({token: k.token, action: b.dataset.studyAct}, more))})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => { stSays = j.said ? {text: j.said, at: Date.now()} : null; return fetchData(); })
+    .catch(err => { stSays = {text: fill(k.words.failed, {why: err.message}), at: Date.now()}; })
+    .finally(() => { stBusy = null; studyShow(); });
 });
 connect();
