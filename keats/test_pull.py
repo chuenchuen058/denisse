@@ -85,7 +85,9 @@ class PullTests(unittest.TestCase):
         testing_git.hermetic_git(self)  # first: no inherited GIT_* reaches a real repo
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        # Resolved, as pull.run() resolves the vault: on GitHub's runner TEMP is an 8.3 short name
+        # (C:\Users\RUNNER~1), and paths pull.run hands out came back long (CI, 16 Dec 2026).
+        self.root = Path(self.tmp.name).resolve()
         self.vault = self.root / "vault"
         self.vault.mkdir()
         self.config = conf.load()
