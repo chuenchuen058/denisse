@@ -216,7 +216,10 @@
                  "commit": "Atrium: laptop digest {date} {time}"},
       "weekly": {"heading": "## Weekly digest {time}: {project}, week of {week}", "agent": "atrium",
                  "handoff": "weekly digest for {project} (week of {week}) saved -> [[{stem}]]",
-                 "commit": "Atrium: weekly digest {project} {week_id}"}
+                 "commit": "Atrium: weekly digest {project} {week_id}"},
+      "autopilot_morning": {"heading": "## Autopilot overnight {time}: {n} task(s) from idle refills", "agent": "atrium",
+                 "handoff": "autopilot overnight summary saved ({n} task(s)) -> [[{stem}]]",
+                 "commit": "Atrium: autopilot overnight {date}"}
     }
   },
 
@@ -303,7 +306,7 @@
        "args": ["log", "--no-merges", "--format=%cI%x09%h%x09%s"],
        "line": "- `{hash}` {subject}",
        "_skip_prefixes": "Subjects starting with one of these are left out: the digests' own commits, so a digest never reports the last one.",
-       "skip_prefixes": ["Atrium: laptop digest", "Atrium: weekly digest", "Claude hub: chat digest"]},
+       "skip_prefixes": ["Atrium: laptop digest", "Atrium: weekly digest", "Atrium: autopilot overnight", "Claude hub: chat digest"]},
       {"kind": "pages", "title": "Don's pages changed", "counts_as_activity": true,
        "globs": ["Atlas/Academic/Study Progress.md", "Atlas/Academic/SEM 1 Modules/**/*.md"],
        "line": "- [[{stem}]]"},
@@ -389,7 +392,16 @@
         "busy": "weekly digests: another run is writing them; nothing done",
         "off": "weekly digests: off (digest.weekly.on)"
       }
-    }
+    },
+    "_morning": "python -m atrium digest --morning (the hourly task runs it after the weekly digests; task 2026-12-16T1300): after a night with idle refills, one short section in the day's chat note (chatlog writer autopilot_morning) listing each task Orchestra's autopilot planner wrote overnight: what was picked, from which source, why, and the result so far. The night runs from night_start_hour the day before to night_end_hour today; nothing is written before night_end_hour or when the planner wrote nothing. marker (hidden) is put at the top of the section and looked for in today's note, so it is written once. review and ledger are repo-relative (.review/autopilot.json). results: what a task's result says (report = its report's RESULT; spec waiting = a question for Chuen). line: {title} {source} {where} {why} {result}; at most max_lines lines of line_chars.",
+    "morning": {"on": true, "review": ".review", "ledger": "autopilot.json", "night_start_hour": 20, "night_end_hour": 7,
+                "marker": "<!-- autopilot-morning {date} -->", "max_lines": 10, "line_chars": 240,
+                "line": "- {title}: from {source} ({where}); why: {why}; result: {result}",
+                "results": {"report": "{result}", "queued": "queued, not run yet", "draft": "a draft, waiting on Chuen's yes",
+                            "waiting": "a question for Chuen (hot.md Waiting on Chuen)", "running": "running or gone (no report yet)"},
+                "words": {"off": "autopilot overnight: off (digest.morning.on)", "early": "autopilot overnight: not before {hour}:00",
+                          "already": "autopilot overnight: already written in {date}'s note", "none": "autopilot overnight: no idle refills last night; nothing written",
+                          "saved": "autopilot overnight saved {note}", "not_committed": " (not committed: {error})", "dry_header": "(dry run: nothing written)"}}
   },
 
   "install_digest": {
