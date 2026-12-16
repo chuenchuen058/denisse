@@ -627,12 +627,17 @@ class LiveScenarioTest(LiveBase):
             c.request("GET", "/events")
             r = c.getresponse()
             lines = []
-            deadline = time.monotonic() + 1.2  # past keepalive_s (0.5)
+            # up to the first quiet beat (keepalive_s, 0.5 here), read to its end: a fixed 1.2 s
+            # window cut the one ": keepalive / event: stamp" write in half when a loaded gate
+            # (16 Dec 2026) made the beat late. A stream that never goes quiet still fails below.
+            deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 line = r.fp.readline()
                 if not line:
                     break
                 lines.append(line)
+                if line == b"\n" and b"event: stamp\n" in lines:
+                    break
             c.close()
         self.assertEqual(lines.count(b"event: update\n"), 1)
         self.assertIn(b": keepalive\n", lines)

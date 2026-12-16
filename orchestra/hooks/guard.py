@@ -3,7 +3,10 @@
 Real limits live here, not in the allow list (Thomas, 31 Oct: `Bash(python:*)` and
 `Bash(git:*)` already allow pushing, `git -C ../denisse commit`, `reset --hard`...).
 
-  * Write/Edit outside this session's worktree -> denied, with the worktree path to use.
+  * Write/Edit outside this session's worktree -> denied, with the worktree path to use,
+    except inside the extra roots the runner passes in ORCHESTRA_WRITABLE (config
+    lane_extra_write_roots, e.g. the Obsidian vault; Chuen said yes 16 Dec 2026), minus any
+    path part named in ORCHESTRA_WRITABLE_DENY (config lane_extra_write_deny, e.g. .obsidian, .git).
     Paths are resolved with realpath first: the worktree's .venv is a junction to the main
     checkout's venv, so <worktree>/.venv/... looks inside but lands in the main checkout.
   * Bash: git push, git -C, reset --hard, clean -f, gh, recursive deletes, or any
@@ -69,6 +72,16 @@ def inside(path: str, root: str) -> bool:
     return path == root or path.startswith(root + "/")
 
 
+def extra_roots() -> list:
+    raw = os.environ.get("ORCHESTRA_WRITABLE", "")
+    return [norm(r, real=True) for r in raw.split(os.pathsep) if r.strip()]
+
+
+def denied_parts() -> set:
+    raw = os.environ.get("ORCHESTRA_WRITABLE_DENY", "")
+    return {p.strip().lower() for p in raw.split(os.pathsep) if p.strip()}
+
+
 def decide(data: dict, worktree: str, main: str) -> str | None:
     tool = data.get("tool_name")
     inp = data.get("tool_input") or {}
@@ -84,6 +97,14 @@ def decide(data: dict, worktree: str, main: str) -> str | None:
                     "cap, pause). Only Chuen changes it. Finish the rest and note this under ODD.")
         if inside(target, wt):
             return None
+        for root in extra_roots():
+            if inside(target, root):
+                parts = {p.lower() for p in target[len(root):].split("/") if p}
+                bad = parts & denied_parts()
+                if bad:
+                    return (f"Denied by the Orchestra guard: {path} is inside {sorted(bad)[0]}, which lanes "
+                            "may not write (it is rewritten by its app or holds history).")
+                return None
         if inside(norm(full), norm(worktree)):
             # looks inside, resolves outside: a link such as the .venv junction
             return (f"Writes must stay inside this task's worktree {worktree}; {path} goes through "

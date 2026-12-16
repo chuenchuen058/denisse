@@ -105,7 +105,9 @@ class StampTest(Base):
 
 
 class StreamTest(Base):
-    def lines(self, srv, seconds):
+    def lines(self, srv, seconds, until=None):
+        """The stream's lines for `seconds`, or (until=) up to the end of the first event whose
+        line that is: a wall-clock window alone can stop between two lines of one write."""
         c = http.client.HTTPConnection(*srv.server_address[:2], timeout=10)
         c.request("GET", "/events")
         r = c.getresponse()
@@ -115,6 +117,8 @@ class StreamTest(Base):
             if not line:
                 break
             out.append(line.decode("utf-8"))
+            if until and line == b"\n" and until in out:
+                break
         c.close()
         return out
 
@@ -122,7 +126,9 @@ class StreamTest(Base):
         self.assertEqual(self.lines(self.serve(), 0.3)[0], f'retry: {FRESH["retry_ms"]}\n')
 
     def test_a_quiet_stream_sends_the_stamp_and_not_the_board_again(self):
-        lines = self.lines(self.serve(), 1.2)  # past keepalive_s (0.5 in these tests)
+        # to the end of the first quiet beat (keepalive_s, 0.5 in these tests); a fixed 1.2 s window
+        # cut its ": keepalive / event: stamp" write in half on a loaded gate (16 Dec 2026)
+        lines = self.lines(self.serve(), 10, until="event: stamp\n")
         at = lines.index("event: stamp\n")
         self.assertEqual(lines[at - 1], ": keepalive\n")
         beat = json.loads(lines[at + 1][len("data: "):])
