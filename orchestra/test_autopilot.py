@@ -299,6 +299,7 @@ class PlannerTest(unittest.TestCase):
         for p in made:
             p.unlink()
         self.review.joinpath("autopilot.json").unlink()
+        self.inbox("Email the module lead about week 5", "Fix the tray")  # picked lines moved to "Turned into tasks"
         made = self.refill(autopilot_gate=["no-such-program-xyz --fast"])
         self.assertEqual({self.header(p, "Queue") for p in made}, {"draft"})
 
@@ -365,6 +366,7 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(len(self.refill()), 1)
         self.assertEqual(self.refill(), [])  # same line already decided
         self.review.joinpath("autopilot.json").unlink()
+        self.inbox("Fix the tray")  # written again (the picked line moved to "Turned into tasks")
         self.assertEqual(self.refill(), [])  # ledger gone: the open task's title still stops it
         self.assertTrue(any("not re-created" in l for l in self.logs))
 
@@ -388,6 +390,7 @@ class PlannerTest(unittest.TestCase):
         self.review.joinpath("autopilot.json").unlink()
         for p in made:
             p.unlink()
+        self.inbox("first", "second", "third")  # picked lines moved to "Turned into tasks"
         # claude 2, codex 1: codex, then a tie (2-2) goes to the first in config order, claude
         self.assertEqual([self.header(p, "Lane") for p in self.refill(autopilot_max_per_hour=5)],
                          ["codex", "claude", "codex"])
@@ -460,7 +463,7 @@ class PlannerTest(unittest.TestCase):
         # "tasks generated from log errors" were not copied); Chuen's own notes are still read.
         ship = shipped()
         self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
-                         {"hot_active", "projects", "inbox", "plans", "waiting", "sessions"})
+                         {"hot_active", "projects", "inbox", "plans", "waiting", "sessions", "vault_ideas"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
         self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
@@ -617,12 +620,12 @@ class PlannerTest(unittest.TestCase):
                                                                    state={}, at=AT)]
         ov = "Atlas/Projects/Projects overview.md"
         self.assertEqual(got, [
+            ("inbox", "Atlas/Task Ideas.md line 4", "Rename the tray menu"),
             ("hot_active", "hot.md line 4", "Make the tray show the model name"),
             ("hot_active", "hot.md line 6", "Send the follow-up email to the lab"),
             ("projects", f"{ov} line 5", "Fix the game mode resume in orchestra"),
             ("projects", f"{ov} line 11", "Make the tray show the model name"),
-            ("projects", f"{ov} line 12", "Add a stale-worktree report to orchestra status"),
-            ("inbox", "Atlas/Task Ideas.md line 4", "Rename the tray menu")])
+            ("projects", f"{ov} line 12", "Add a stale-worktree report to orchestra status")])
 
     def test_struck_duplicate_and_send_as_chuen_lines_are_skipped(self):
         self.live_lists()
@@ -683,7 +686,8 @@ class PlannerTest(unittest.TestCase):
                   "autopilot_refill_log"):
             self.assertIn(k, cfg)
             self.assertEqual(cfg[k], defaults[k], k)
-        self.assertEqual(cfg["autopilot_sources"][:3], ["hot_active", "projects", "inbox"])
+        # The Inbox first (task 2026-12-16T1340: every idea found lands there; Chuen's own lines lead).
+        self.assertEqual(cfg["autopilot_sources"][:3], ["inbox", "hot_active", "projects"])
         self.assertEqual(cfg["autopilot_vault_lists"]["projects"]["sections"], ["Needs you this week", "Orchestra tidy"])
         self.assertGreaterEqual(int(cfg["autopilot_empty_ticks"]), 1)
 
@@ -707,7 +711,7 @@ class PlannerTest(unittest.TestCase):
         self.inbox("Fix the tray")
         made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_max_per_hour=5)
         # hot.md "Active right now" is a live list since 11 Dec (its "- other"); Waiting on Chuen is not.
-        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# other", "# Fix the tray"])
+        self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray", "# other"])  # the Inbox first
         self.assertEqual({c.source for c in self.calls}, {"hot_active", "inbox"})
         self.assertNotIn("waiting", {c.source for c in AP.candidates(cfg=shipped(), review=self.review,
                                                                     vault=self.vault, state={}, at=AT)})
@@ -976,6 +980,12 @@ class RunnerPartsTest(unittest.TestCase):
         self.assertIsNone(self.R.header_problem(task))
         log = self.R.LOG_FILE.read_text(encoding="utf-8")
         self.assertIn("AUTOPILOT created", log)
+        # The picked Inbox line moved to "Turned into tasks"; a merged PASS ticks it (task 2026-12-16T1340).
+        ideas = vault / "Atlas" / "Task Ideas.md"
+        self.assertIn(f"- [ ] Add a tray tooltip → {task.slug}", ideas.read_text(encoding="utf-8"))
+        self.assertFalse(self.R.idea_tick(vault, task, {"merge": "parked"}, "PASS"))
+        self.assertTrue(self.R.idea_tick(vault, task, {"merge": "merged"}, "PASS"))
+        self.assertIn(f"- [x] Add a tray tooltip → {task.slug}", ideas.read_text(encoding="utf-8"))
         self.assertEqual(self.R.tick(), "PASS")  # and the runner runs what the planner wrote
 
     def idle_setup(self, ticks):

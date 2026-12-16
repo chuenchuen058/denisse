@@ -3590,6 +3590,24 @@ def plan_item_line(task: Task, ts: dict, result: str) -> str:
     return C["plan_item_vault_line"].format(item=item, land_on=integ.get("land_on") or C.get("default_branch") or "")
 
 
+def idea_tick(vault: Path, task: Task, ts: dict, result: str) -> bool:
+    """A merged PASS: tick its line under "Turned into tasks" in the ideas note, if the autopilot moved
+    one there when it picked the idea (atrium/autopilot_ideas.py tick, config autopilot_ideas_home).
+    Under the vault lock. Never raises; True when a line was ticked."""
+    if result != "PASS" or ts.get("merge") != "merged" or not (C.get("autopilot_ideas_home") or {}).get("on"):
+        return False
+    try:
+        if str(HERE.parent) not in sys.path:
+            sys.path.insert(0, str(HERE.parent))
+        from atrium import autopilot_ideas
+        if autopilot_ideas.tick(vault, task.slug, C, review=REVIEW):
+            log(f"ticked {task.slug} in {C['autopilot_inbox_note']}")
+            return True
+    except Exception as e:  # noqa: BLE001 -- the ideas note must never break the runner
+        log(f"idea tick failed for {task.slug}: {e}")
+    return False
+
+
 def write_vault_note(task: Task, ts: dict, result: str) -> None:
     """One section per finished task in <vault>/Calendar/Orchestra/<date>.md (Chuen, 2 Nov 2026)."""
     vault = Path(os.path.expandvars(os.path.expanduser(C.get("vault_dir", ""))))
@@ -3623,6 +3641,7 @@ def write_vault_note(task: Task, ts: dict, result: str) -> None:
             prompt=h.get("prompt_sha") or "", tokens=h.get("tokens"), plan_item=plan_item_line(task, ts, result))
     except Exception as e:  # the vault note must never break the runner
         log(f"vault note failed for {task.slug}: {e}")
+    idea_tick(vault, task, ts, result)
     try:  # hot.md "Waiting on Chuen": Orchestra's own block, regenerated after every task
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),

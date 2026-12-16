@@ -34,6 +34,15 @@ docs/orchestra_vs_thomas.md):
   sessions  what Chuen asked for again and again in his own past agent sessions (the vault's
             session and chat notes), ranked by recurrence and recency, each with links to the
             notes it came from (atrium/autopilot_sessions.py, config autopilot_sessions)
+  vault_ideas  open items anywhere in the vault's project notes (open bullets under configured
+            sections, unticked `- [ ]` lines) and idea rows of Atlas/Links.md, each linking to the
+            [[note#heading]] it came from (atrium/autopilot_ideas.py, config autopilot_vault_ideas)
+
+One home for ideas (config autopilot_ideas_home; 16 Dec 2026): with the Inbox read, the sources it
+collects (sessions, vault_ideas, not_done, odd, when on) are not planned directly; every idea is
+appended once to the Inbox of Atlas/Task Ideas.md with its link and date, and the planner reads the
+Inbox first: Chuen's own lines, then the found ones (source "found"). A line that becomes a task moves
+to "Turned into tasks" with the task's name; the runner ticks it when the task merges.
 
 Spec grilling (atrium/autopilot_spec.py, config autopilot_spec; 16 Dec 2026): before a picked idea
 from any source is queued, the planner writes its spec (goal, done-when check, files, gate, risks,
@@ -65,8 +74,9 @@ the same source line already decided). A live-list line the model could not read
 spread over the lanes with allowance left: the one with the fewest recent runs gets it. A bug
 fix goes to bugfix_lane whatever that says, unless that lane has no allowance.
 
-The ledger of decisions is <review>/autopilot.json. Nothing here writes the vault; it only reads
-the notes its sources name; tests pass a temp vault and inject `classify`, `grill` and `create`.
+The ledger of decisions is <review>/autopilot.json. The only vault writes are the ideas home's, in
+the Inbox note, under the vault lock (atrium/autopilot_ideas.py); every other note is only read. Tests
+pass a temp vault and inject `classify`, `grill`, `create` and `lock`.
 """
 from __future__ import annotations
 
@@ -96,6 +106,8 @@ class Candidate:
     line: int = 0          # 1-based line in the note it came from; 0 = not from a note
     repo: str = ""         # the repo the work is done in (config repos); "" = this repo
     ident: str = ""        # what makes it the same idea, when not its source, origin and text (sessions)
+    link: str = ""         # [[note#heading]] it came from, when finer than origin (vault_ideas)
+    raw: str = ""          # an Inbox line's exact bullet text, to move it when picked (inbox, found)
 
     @property
     def where(self) -> str:
@@ -209,11 +221,44 @@ def report_sections(text: str) -> dict:
 
 
 def from_inbox(vault: Path | None, cfg: dict) -> list[Candidate]:
+    """The Inbox lines: Chuen's own first (source inbox), then the ones the autopilot found and
+    appended (they carry config autopilot_ideas_home marker; source found_source), each in note order."""
     if vault is None:
         return []
     note = cfg["autopilot_inbox_note"]
     body = section_lines(_read(vault / note), cfg["autopilot_inbox_heading"])
-    return [Candidate("inbox", note, s, line=n) for n, s in bullets_at(body, cfg)]
+    home = cfg.get("autopilot_ideas_home") or {}
+    marker, found = str(home.get("marker") or ""), str(home.get("found_source") or "found")
+    own, theirs = [], []
+    for n, s in bullets_at(body, cfg):
+        if marker and marker in s:
+            from atrium import autopilot_ideas
+            text, link, day = autopilot_ideas.parse_found(s, cfg)
+            ctx = str(home.get("found_context") or "").format(date=day or "-")
+            theirs.append(Candidate(found, note, text, context=ctx, line=n, raw=s, link=link))
+        else:
+            own.append(Candidate("inbox", note, s, line=n, raw=s))
+    return own + theirs
+
+
+def wanted(cfg: dict) -> list[str]:
+    """The sources read: autopilot_sources less autopilot_sources_off, less "waiting" unless
+    autopilot_waiting_source."""
+    off = set(cfg.get("autopilot_sources_off") or [])
+    if not cfg.get("autopilot_waiting_source"):
+        off.add("waiting")
+    return [s for s in cfg["autopilot_sources"] if s not in off]
+
+
+def home_collects(cfg: dict, vault: Path | None) -> list[str]:
+    """The sources whose ideas go to the Inbox instead of straight to the planner (config
+    autopilot_ideas_home collect, those that are read), when the home is on, there is a vault and
+    the Inbox is read; else []."""
+    home = cfg.get("autopilot_ideas_home") or {}
+    want = wanted(cfg)
+    if not home.get("on") or vault is None or "inbox" not in want:
+        return []
+    return [s for s in home.get("collect") or [] if s in want and s != "inbox"]
 
 
 def from_vault_list(vault: Path | None, cfg: dict, source: str) -> list[Candidate]:
@@ -362,13 +407,18 @@ def from_waiting(vault: Path | None, cfg: dict) -> list[Candidate]:
     return [Candidate("waiting", note, s, line=n) for n, s in bullets_at(body, cfg)]
 
 
-def candidates(*, cfg, review, vault, state, at) -> list[Candidate]:
+def candidates(*, cfg, review, vault, state, at, only=None) -> list[Candidate]:
     """Every candidate from the sources switched on in config autopilot_sources, in that order,
-    less those in autopilot_sources_off, and less "waiting" unless autopilot_waiting_source."""
-    off = set(cfg.get("autopilot_sources_off") or [])
-    if not cfg.get("autopilot_waiting_source"):
-        off.add("waiting")
-    want = [s for s in cfg["autopilot_sources"] if s not in off]
+    less those in autopilot_sources_off, and less "waiting" unless autopilot_waiting_source. The
+    sources the ideas home collects (home_collects) are left out: their ideas reach the planner
+    through the Inbox. `only`: read just these sources (what the home collects)."""
+    want = wanted(cfg)
+    if only is not None:
+        want = [s for s in want if s in only]
+    else:
+        collected = set(home_collects(cfg, vault))
+        want = [s for s in want if s not in collected]
+    found = str((cfg.get("autopilot_ideas_home") or {}).get("found_source") or "found")
     out, reports_read = [], False
     for src in want:
         if src == "inbox":
@@ -385,9 +435,12 @@ def candidates(*, cfg, review, vault, state, at) -> list[Candidate]:
         elif src == "sessions":
             from atrium import autopilot_sessions
             out += autopilot_sessions.from_sessions(vault, review, cfg, at)
+        elif src == "vault_ideas":
+            from atrium import autopilot_ideas
+            out += autopilot_ideas.from_vault_ideas(vault, cfg)
         elif src in (cfg.get("autopilot_vault_lists") or {}):
             out += from_vault_list(vault, cfg, src)
-    return [c for c in out if c.source in want]
+    return [c for c in out if c.source in want or (c.source == found and "inbox" in want)]
 
 
 def archived_same_title(title: str, review: Path, cfg: dict, at: dt.datetime) -> list[Path]:
@@ -728,19 +781,57 @@ def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str, aut
                and (auto is None or bool(e.get("auto")) == auto))
 
 
+def move_inbox_lines(ledger: dict, cfg: dict, vault: Path | None, review: Path, lock, log) -> None:
+    """Move the Inbox lines that became tasks (ledger idea_moves: [line text, task slug]) under
+    config autopilot_ideas_home turned_heading. Kept in the ledger and tried again next refill when
+    the note changed under the write or the vault lock was held; dropped when the home is off."""
+    pending = ledger.get("idea_moves") or []
+    if not pending:
+        return
+    if not (cfg.get("autopilot_ideas_home") or {}).get("on") or vault is None:
+        ledger.pop("idea_moves", None)
+        return
+    from atrium import autopilot_ideas
+    try:
+        done = autopilot_ideas.move_picked(vault, [tuple(p) for p in pending], cfg, lock=lock, review=review)
+    except Exception as e:  # noqa: BLE001 -- the Inbox must never stop the planner
+        log(f"AUTOPILOT Inbox lines not moved yet ({type(e).__name__}: {str(e)[:160]}); next refill")
+        return
+    if done:
+        log(f"AUTOPILOT moved {len(pending)} Inbox line(s) to {cfg['autopilot_ideas_home']['turned_heading']}: "
+            + ", ".join(slug for _raw, slug in pending))
+        ledger.pop("idea_moves", None)
+    else:
+        log(f"AUTOPILOT Inbox lines not moved yet: {cfg['autopilot_inbox_note']} changed while read; next refill")
+
+
 # ---------------------------------------------------------------- the planner
 
 def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: dict, available: dict, power: dict,
            busy: dict, files_of, log, classify=None, create=None, at: dt.datetime | None = None,
-           prefer: dict | None = None, grill=None) -> list[Path]:
+           prefer: dict | None = None, grill=None, lock=None) -> list[Path]:
     """Write up to the caps' worth of new tasks into <review>/queue. Returns their paths.
-    `grill(prompt, cfg) -> dict`: the spec planner's answer (grill_one); None = the local model."""
+    `grill(prompt, cfg) -> dict`: the spec planner's answer (grill_one); None = the local model.
+    `lock`: the vault lock for the Inbox note's writes (atrium/autopilot_ideas.py); None = the real one."""
     at = at or dt.datetime.now().replace(microsecond=0)
     review, repo = Path(review), Path(repo)
     if not cfg["autopilot"]:
         return []
     ledger = load_ledger(review)
     entries = ledger["entries"]
+    collect = home_collects(cfg, vault)
+    if collect:  # every idea found goes to the Inbox once; the planner then reads it from there
+        from atrium import autopilot_ideas
+        try:
+            found = candidates(cfg=cfg, review=review, vault=vault, state=state, at=at, only=collect)
+            added = autopilot_ideas.append_ideas(vault, found, cfg, ledger, at, lock=lock, review=review, log=log)
+        except Exception as e:  # noqa: BLE001 -- the Inbox must never stop the planner
+            added = []
+            log(f"AUTOPILOT ideas could not be collected: {type(e).__name__}: {str(e)[:160]}")
+        if added:
+            log(f"AUTOPILOT {len(added)} idea(s) appended to {cfg['autopilot_inbox_note']} "
+                f"{cfg['autopilot_inbox_heading']} from {', '.join(collect)}")
+            save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
 
     def skip(why: str) -> list:
         if ledger.get("last_skip") != why:  # one line when the reason changes, not one per tick
@@ -914,6 +1005,9 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             made_draft += 1
         log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}"
             + (f"; repo {c.repo}" if c.repo else ""))
+        if c.raw:  # an Inbox line: it moves to "Turned into tasks" with the task's name
+            ledger.setdefault("idea_moves", []).append([c.raw, Path(path).stem])
+    move_inbox_lines(ledger, cfg, vault, review, lock, log)
     save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
     if made and cfg.get("autopilot_refill_log"):
         log(cfg["autopilot_refill_log"].format(n=len(made), source=", ".join(made_from)))
