@@ -199,15 +199,40 @@ for repo-only work whose gate (`autopilot_gate`) can run; everything else is
 `Queue: draft` and is listed in hot.md. Caps: `autopilot_max_per_hour`,
 `_per_day`, `_per_refill`; never two tasks predicted to edit the same files;
 never anything queued, running, parked or done in the last 14 days (same title
-or file slug); never a struck-through line. Anything that would send, spend,
-sign in, delete or write to the vault (`autopilot_acts_as_chuen`) is a draft.
-The lane is the one
+or file slug); never a struck-through line. Anything the model says would act
+outside the repo as Chuen (`outside_action` in its answer: send, post, pay, sign
+in, delete outside a repo, a meeting or bench work; the rule is in the classify
+prompts, no keyword list) is a draft. The lane is the one
 with allowance (not LIMITED, spend cap not reached) and the fewest runs in
 `autopilot_balance_hours`. Every task's body starts with a `Source:` line
 naming the note and line it came from. Every decision is one `AUTOPILOT ...`
 line in runner.log, and a refill that wrote tasks one `REFILL <n> task(s) from
 <notes>` line; the ledger (and the idle-tick count) is
 `.review/autopilot.json`. Off: `autopilot: false`.
+
+**Never idle while allowance is left** (task 2026-12-16T0001, Chuen 16 Dec 2026).
+hot.md "Active right now" is status, not tasks (`hot_active` is in
+`autopilot_sources_off`). More sources: `followups` (one task per PARTIAL /
+TIMEOUT report with a NOT DONE list, carrying the report's facts and what to do
+differently, `autopilot_followups`), `repo_plans` (unticked items of plans and
+roadmaps in the repos) and `next_steps` ("Next steps" bullets in repo docs), both
+`autopilot_repo_docs`. Every planner task carries a `Source-Key:` header; ideas
+already in the queue, parked or any archive folder are never written again. A
+tick counts as idle when nothing queued can run and a lane with allowance has a
+free slot (`autopilot_idle_when_slot_free`); once that has lasted
+`autopilot_idle_minutes` the refill must give runnable work: if the sources give
+none, the improvement review (`atrium/autopilot_review.py`, `autopilot_review*`)
+reviews the project most owed one (by `weight`, MMIA highest) from its longest
+functions, untested modules, vault "Faults" / "Next steps" sections and recent
+failed reports, through the Claude planner (`autopilot_claude_argv`) or, with no
+Claude answer, the templates; if even that gives nothing, one `AUTOPILOT source
+<name>: <why>` line per source. With the GPU busy or Ollama down the classify
+question goes to the same Claude planner (`autopilot_claude_fallback`) while the
+Claude lane has allowance, and so does that task's spec (`autopilot_claude_spec_model`,
+the same `autopilot_claude_max_per_refill` budget). Landed by hand on 16 Dec
+(task 2026-12-16T1919) on top of the ideas home and spec grilling: `followups`
+is planned directly, not collected into the Inbox, because its body carries the
+report's facts.
 
 **Project plans are a source too** (`plans`, 13 Dec 2026). Each note in
 `autopilot_plans` names the repo its work is done in (first:
