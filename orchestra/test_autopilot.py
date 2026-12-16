@@ -460,7 +460,7 @@ class PlannerTest(unittest.TestCase):
         # "tasks generated from log errors" were not copied); Chuen's own notes are still read.
         ship = shipped()
         self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
-                         {"hot_active", "projects", "inbox", "plans", "waiting"})
+                         {"hot_active", "projects", "inbox", "plans", "waiting", "sessions"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
         self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
