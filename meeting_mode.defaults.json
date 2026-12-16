@@ -1,0 +1,35 @@
+{
+  "_about": "The shipped defaults for meeting_mode.json: the documented fallback for any bad or missing value there. Keep the two equal (scripts/test_meeting_mode.py checks).",
+  "consent": {
+    "_about": "Nothing is recorded until everyone present has agreed and this has been shown. {title} and {people} are filled in; people is the comma-joined participants or the blank text.",
+    "prompt": "Record and transcribe \"{title}\"? Everyone present ({people}) must agree first. Nothing is recorded until you confirm.",
+    "no_people": "everyone in the room",
+    "recording_banner": "Recording \"{title}\" started. Say stop to end it.",
+    "declined": "Okay, nothing was recorded.",
+    "refused_no_consent": "Not recording: consent has not been given for this meeting."
+  },
+  "recording": {
+    "_about": "max_minutes is a hard stop so a forgotten meeting cannot record all day. keep_audio false deletes the audio once it is transcribed.",
+    "max_minutes": 120,
+    "keep_audio": false
+  },
+  "notes": {
+    "_about": "Where notes go, under the vault root (DENISSE_VAULT or settings). Names are strftime formats; headings are the note's section titles.",
+    "folder": "Meetings",
+    "file_format": "%Y-%m-%d %H%M",
+    "date_format": "%Y-%m-%d %H:%M",
+    "default_title": "Meeting",
+    "heading_summary": "Summary",
+    "heading_actions": "Action points",
+    "heading_transcript": "Transcript",
+    "no_actions": "None noted.",
+    "tag": "meeting"
+  },
+  "summary": {
+    "_about": "The local model call that turns the transcript into a summary and action points. job is a local_llm.json job name; model is a models key in config.json; max_chars trims a long transcript before the call.",
+    "job": "meeting_notes",
+    "model": "chat",
+    "max_chars": 18000,
+    "prompt": "Below is the transcript of a meeting titled \"{title}\". Reply with JSON only: {\"summary\": \"a short paragraph\", \"action_points\": [\"one action, with who if said\"]}. Use only what was said; do not invent actions.\n\nTranscript:\n{transcript}"
+  }
+}
