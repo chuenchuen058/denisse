@@ -42,10 +42,16 @@ def cfg() -> dict:
 
 
 def _roots(c: dict) -> list[str]:
+    """Each root as given (made absolute) and resolved. A module's __file__ keeps the spelling it was
+    imported by, which resolve() can change: an 8.3 short name (C:\\Users\\RUNNER~1 on the GitHub
+    runner) comes back long, and then no module matched its own root (CI, 16 Dec 2026)."""
     out = []
     for r in c.get("roots") or []:
         p = Path(os.path.expandvars(os.path.expanduser(str(r))))
-        out.append(os.path.normcase(str((p if p.is_absolute() else HERE.parent / p).resolve())))
+        p = p if p.is_absolute() else HERE.parent / p
+        for form in (os.path.abspath(p), str(p.resolve())):
+            if os.path.normcase(form) not in out:
+                out.append(os.path.normcase(form))
     return out
 
 
