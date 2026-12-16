@@ -851,3 +851,15 @@ def write(out: Path | None = None) -> Path:
     for name, rows in tables().items():
         (out / f"{name}.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
     return out
+
+
+def write_tables(out: Path | None = None, failed: dict | None = None) -> Path:
+    """What `write` does, but a table that cannot be built keeps its last file (named in failed)
+    instead of ending the run: the hub's Refresh button (atrium/refresh.py)."""
+    out = out or REVIEW / _c()["paths"]["hub"]
+    out.mkdir(parents=True, exist_ok=True)
+    failed = {} if failed is None else failed
+    for name, rows in tables(failed=failed).items():
+        if name not in failed:
+            (out / f"{name}.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    return out
