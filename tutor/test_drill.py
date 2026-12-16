@@ -1,4 +1,4 @@
-"""tutor/drill.py: code drills -- a fixture vault with a week of code, a fake engine, the real sandbox.
+r"""tutor/drill.py: code drills -- a fixture vault with a week of code, a fake engine, the real sandbox.
 
 The sandbox is real (a child python in a temp folder) but only ever runs the fixture's own
 tiny functions and the test's own submissions. Never touches the real vault, Ollama or the network.
@@ -127,6 +127,14 @@ class CheckingTests(DrillFixture):
                 f"open({marker!r}, 'w').write('x')\n"
                 f"def trapezoid(ys, h):\n    return 0\n")
         cwd = os.getcwd()
+        # The sandboxes go in a temp folder of this test's own: the system one is shared with every
+        # other gate running on the machine (parallel lanes, the runner's integration gate), and on
+        # 16 Dec 2026 another run's live don-drill- folder failed this check in a combined tree.
+        sandboxes = os.path.join(self.tmp, "sandboxes")
+        os.mkdir(sandboxes)
+        old_tempdir = tempfile.tempdir
+        tempfile.tempdir = sandboxes
+        self.addCleanup(setattr, tempfile, "tempdir", old_tempdir)
         drill.check(self.paths, self.module, evil, say=self.out.append)
         self.assertFalse(os.path.exists(marker))
         self.assertIn("blocked", "\n".join(self.out))
@@ -135,15 +143,11 @@ class CheckingTests(DrillFixture):
         drill.check(self.paths, self.module, spawn, say=self.out.append)
         self.assertIn("blocked", "\n".join(self.out))
         self.assertEqual(os.getcwd(), cwd)
-        self.assertFalse([d for d in os.listdir(tempfile_dir()) if d.startswith("don-drill-")])
+        self.assertFalse([d for d in os.listdir(sandboxes) if d.startswith("don-drill-")])
 
     def test_no_open_drill_is_said(self):
         with self.assertRaises(drill.DrillError):
             drill.check(self.paths, self.module, "x = 1", say=self.out.append)
-
-
-def tempfile_dir():
-    return tempfile.gettempdir()
 
 
 if __name__ == "__main__":
