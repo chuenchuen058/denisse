@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
-import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,6 +22,8 @@ from orchestra.local_team import baseline, core  # noqa: E402
 from orchestra.local_team.core import Skip  # noqa: E402
 from orchestra.local_team.lease import GpuLease  # noqa: E402
 from orchestra.local_team.test_local_team import FakeOllama  # noqa: E402
+
+SAMPLE_DEADLINE_S = 60  # far above a loaded host's sampler ticks; only a broken sampler reaches it
 
 GOOD_PLAN = {"title": "Old hub job files are pruned after a day",
              "objective": "jobs() only filters job files older than 24 h; nothing deletes them. Prune them.",
@@ -157,12 +159,25 @@ class HarnessTest(unittest.TestCase):
     def test_recorder_sees_the_lease_held_during_a_call_and_released_after(self):
         lease_path = self.tmp / "gpu.lease"
         rec = baseline.Recorder(lease_path)
+        # Hold the lease until the sampler has seen it held twice, not for a fixed sleep: a busy
+        # CPU gave a 0.7 s hold a single tick. The deadline is only so a broken sampler fails.
+        held_twice, held_seen = threading.Event(), []
+        real_ours = rec._ours
+
+        def ours():
+            v = real_ours()
+            if v:
+                held_seen.append(v)
+                if len(held_seen) >= 2:
+                    held_twice.set()
+            return v
+        rec._ours = ours
 
         def slow_ask(ctx, role, payload):
             lease = GpuLease(lease_path, f"orchestra.local_team {role.name}")
             self.assertTrue(lease.try_acquire())
             try:
-                time.sleep(0.7)
+                self.assertTrue(held_twice.wait(SAMPLE_DEADLINE_S), "the sampler never saw the lease held twice")
             finally:
                 lease.release()
             return {"ok": 1}

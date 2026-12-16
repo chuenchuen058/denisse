@@ -40,8 +40,10 @@ TASK = textwrap.dedent("""\
     ```
     """)
 
-TIMEOUT = 2      # the gate timeout these tests set
+TIMEOUT = 2      # the gate timeout the timeout tests set
 SLEEP = 60       # how long the hung grandchild would sleep: far past TIMEOUT
+ROOMY = 120      # the gate timeout of tests that are not about timing out: far above a loaded
+                 # host's interpreter start (a 2 s limit broke a passing gate under the --fast gate)
 SLACK = 10       # "within a few seconds of the timeout" (the old code took the child's full SLEEP)
 
 
@@ -93,6 +95,10 @@ class GateTimeoutTest(unittest.TestCase):
         p.write_text(TASK.format(gate=gate), encoding="utf-8")
         return self.R.parse_task(p)
 
+    def roomy(self):
+        """For a test whose command must finish: a timeout no loaded host gets near."""
+        self.R.C["gate_timeout_s"] = ROOMY
+
     def gate_log(self, task) -> str:
         return (self.R.REPORTS / f"{task.slug}.gate.log").read_text(encoding="utf-8")
 
@@ -122,6 +128,7 @@ class GateTimeoutTest(unittest.TestCase):
         self.assertIn("timed out", log)
 
     def test_passing_gate_is_unchanged(self):
+        self.roomy()
         t = self.task(py("print('ok')") + "\n" + py("print('ok again')"))
         self.assertEqual(self.R.run_gate(t, self.tmp), ("pass", "2 command(s) exited 0"))
         log = self.gate_log(t)
@@ -129,6 +136,7 @@ class GateTimeoutTest(unittest.TestCase):
         self.assertIn("(exit 0)", log)
 
     def test_failing_gate_keeps_its_tail_and_log_name(self):
+        self.roomy()
         cmd = py("import sys; print('line one'); print('line two'); print('FAILED: 1 of 9'); sys.exit(3)")
         t = self.task(cmd)
         verdict, detail = self.R.run_gate(t, self.tmp)
@@ -138,11 +146,13 @@ class GateTimeoutTest(unittest.TestCase):
         self.assertIn("(exit 3)", self.gate_log(t))
 
     def test_failing_gate_stops_at_the_first_failure(self):
+        self.roomy()
         t = self.task(py("import sys; sys.exit(1)") + "\n" + py("open(r'%s','w')" % (self.tmp / "ran")))
         self.assertEqual(self.R.run_gate(t, self.tmp)[0], "fail")
         self.assertFalse((self.tmp / "ran").exists())
 
     def test_stderr_goes_to_the_log_too(self):
+        self.roomy()
         t = self.task(py("import sys; sys.stderr.write('to stderr\\n'); sys.exit(2)"))
         verdict, detail = self.R.run_gate(t, self.tmp)
         self.assertEqual(verdict, "fail")
@@ -186,6 +196,7 @@ class GateTimeoutTest(unittest.TestCase):
         self.assertIn("gate started", (self.R.REPORTS / "x.fast.log").read_text(encoding="utf-8"))
 
     def test_fast_checks_pass_and_fail_as_before_with_a_log(self):
+        self.roomy()
         wt = self.fast_tree("print('all good')")
         self.assertEqual(self.R.fast_checks(wt, "x"), ("pass", "run_checks.py --fast exited 0"))
         self.assertIn("all good", (self.R.REPORTS / "x.fast.log").read_text(encoding="utf-8"))
