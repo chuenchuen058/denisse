@@ -308,7 +308,7 @@ class CardTests(DonFixture):
         self.assertTrue(os.path.exists(self.paths.data(CFG["don"]["card_file"].format(slug="signals-and-systems"))))
         note = self.read(don.cards_path(self.paths, self.ss_module))
         self.assertIn("## [[Atlas/Concepts/Laplace tricks|Laplace tricks]]", note)
-        self.assertIn(f"Anki deck: `{conf.tutor_name()}::Signals and Systems`", note)
+        self.assertIn(f"Anki deck: `{conf.tutor_file_name()}::Signals and Systems`", note)
         self.assertIn(f"Written by {conf.tutor_name()}", note)
         progress = self.read(don.progress_path(self.paths, self.ss_module))
         self.assertIn(f"{len(out['cards'])} card(s)", progress)
@@ -371,10 +371,20 @@ class CardTests(DonFixture):
         self.assertEqual(len(out2["cards"]), before)
 
     def test_name_comes_from_config(self):
-        with unittest.mock.patch.dict(CFG, {"name": "Tess"}):
+        with unittest.mock.patch.dict(CFG, {"file_name": "Tess"}):
             self.assertEqual(anki.deck_name(self.ss_module), "Tess::Signals and Systems")
             self.assertEqual(os.path.basename(don.hub_path(self.paths)), "Tess.md")
             self.assertTrue(cards.card_id(self.ss_module, "x.md", "recall", 1).startswith("tess-"))
+
+    def test_a_new_display_name_keeps_the_files_decks_and_ids(self):
+        """Chuen, 17 Dec 2026: Don became Prof on the page; what is already written keeps its name."""
+        before = (anki.deck_name(self.ss_module), anki.note_type(), os.path.basename(don.hub_path(self.paths)),
+                  cards.card_id(self.ss_module, "x.md", "recall", 1))
+        with unittest.mock.patch.dict(CFG, {"name": "Tess"}):
+            self.assertEqual((anki.deck_name(self.ss_module), anki.note_type(),
+                              os.path.basename(don.hub_path(self.paths)),
+                              cards.card_id(self.ss_module, "x.md", "recall", 1)), before)
+            self.assertEqual(don.ctx()["tutor"], "Tess")
 
 
 EM_NOTE = ("---\nname: my-em\ndescription: mine\nupdated: 2026-11-04\ntags: [module]\n---\n"
@@ -585,7 +595,7 @@ class AnkiTests(DonFixture):
         tsv = self.read(out["tsv"][0])
         lines = tsv.splitlines()
         self.assertIn("#guid column:1", lines)
-        self.assertIn(f"#deck:{conf.tutor_name()}::Signals and Systems", lines)
+        self.assertIn(f"#deck:{conf.tutor_file_name()}::Signals and Systems", lines)
         rows = [line for line in lines if not line.startswith("#")]
         self.assertEqual(len(rows), len(self.made["cards"]))
         self.assertTrue(all(len(r.split("\t")) == len(CFG["anki"]["tsv"]["columns"]) for r in rows))
@@ -600,7 +610,7 @@ class AnkiTests(DonFixture):
         n = len(self.made["cards"])
         self.assertTrue(out["reachable"])
         self.assertEqual(out["synced"]["signals-and-systems"]["added"], n)
-        deck = f"{conf.tutor_name()}::Signals and Systems"
+        deck = f"{conf.tutor_file_name()}::Signals and Systems"
         self.assertIn(deck, self.fake.decks)
         model = self.fake.models[anki.note_type()]
         self.assertEqual(model["inOrderFields"], ["Front", "Back", "Source", "Topic", "Id"])

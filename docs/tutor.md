@@ -198,11 +198,17 @@ vault, `memory/`, Ollama or the network, and runs under
 
 # Part 2: Don in the vault, cards and Anki
 
-Chuen named the tutor **Don** (5 Nov 2026). The name is `tutor.json`
-`"name"`; nothing in `tutor/*.py` says it (`tutor/test_don.py` checks).
-Decks are `<name>::<module>`, the notes say Don wrote them, and commit
-messages start with the name. (Since part 3 the chat tools introduce
-themselves with it too.)
+Chuen named the tutor **Don** (5 Nov 2026) and renamed it **Prof** (17 Dec
+2026; strictly Prof, never the long word, which means a real academic). The
+display name is `tutor.json` `"name"`; nothing in `tutor/*.py` says it
+(`tutor/test_don.py` checks). Every sentence, prompt and commit message uses
+it, and Atrium's page reads it through `{tutor}` in its config
+(`atrium/config_defaults.json` `"names"`). What is already written keeps its
+name: `tutor.json` `"file_name"` (still `Don`) names the vault notes
+(`Don - <module> progress.md`, `Don.md`), the Anki deck `<file_name>::<module>`
+and note type, and its slug the card ids, tags and progress markers. The
+internal keys stay `don` too: the agent key, `ask_don`, the `don_*` route jobs
+and the vault folder `Atlas/Academic/Don`.
 
 ```
 python -m tutor cards <module>       cards from every vault note of a module

@@ -199,9 +199,15 @@ def num_ctx() -> int:
 
 
 def tutor_name() -> str:
-    """What the tutor is called (tutor.json "name")."""
+    """What the tutor is called (tutor.json "name"): the display name, in every sentence."""
     return CONFIG["name"]
 
 
+def tutor_file_name() -> str:
+    """What the tutor's notes, deck and note type are named by (tutor.json "file_name"):
+    stable when the display name changes, so what is already written is found again."""
+    return CONFIG.get("file_name") or tutor_name()
+
+
 def tutor_slug() -> str:
-    return slug(tutor_name())
+    return slug(tutor_file_name())

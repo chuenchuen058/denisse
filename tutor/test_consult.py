@@ -168,7 +168,7 @@ class RecordTests(ConsultFixture):
         self.assertIn("Sources: [[", note)
         self.assertIn("Caveats:", note)
         hub = self.read(don.hub_path(self.paths))
-        self.assertIn(f"[[{NAME} - consults]]", hub)
+        self.assertIn(f"[[{conf.tutor_file_name()} - consults]]", hub)  # the file keeps its name
         self.assertIn(rec["note"], rec["touched"])
         # A second consult goes on top; the oldest stays.
         out2 = self.ask("What does Parseval say about the Fourier transform energy?")

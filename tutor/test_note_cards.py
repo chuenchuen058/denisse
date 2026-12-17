@@ -138,7 +138,7 @@ class NoteCardsTests(DonFixture):
         rc, said = self.cli()
         self.assertEqual(rc, 0, said)
         notes = self.deck_notes()
-        self.assertEqual(anki.deck_name(note_cards.deck(DECK)), f"{conf.tutor_name()}::{DECK}")
+        self.assertEqual(anki.deck_name(note_cards.deck(DECK)), f"{conf.tutor_file_name()}::{DECK}")
         self.assertTrue(notes)
         fronts = {n["fields"]["Front"]: n["fields"]["Back"] for n in notes}
         kinds = {c["kind"] for c in cards.checked_cards(self.store())}
