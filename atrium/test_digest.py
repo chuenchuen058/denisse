@@ -618,9 +618,11 @@ class InstallDigestTest(unittest.TestCase):
         with mock.patch.object(digest_task, "game_mode", return_value=None), \
                 mock.patch("atrium.handoff.VAULT", tmp), mock.patch("builtins.print"), \
                 mock.patch("atrium.digest.run", side_effect=RuntimeError("hourly broke")), \
-                mock.patch("atrium.digest.weekly", return_value="weekly digests: nothing due") as weekly:
+                mock.patch("atrium.digest.weekly", return_value="weekly digests: nothing due") as weekly, \
+                mock.patch("atrium.results.run", return_value="results digest: nothing due") as res:
             self.assertEqual(digest_task.main(), 1)  # the hourly one failed, the weekly one still ran
         weekly.assert_called_once()
+        res.assert_called_once()  # the weekly results digest (atrium/results.py) runs after them
         log = (tmp / SHIPPED["install_digest"]["log_file"]).read_text(encoding="utf-8")
         self.assertIn("hourly broke", log)
         self.assertIn(SHIPPED["install_digest"]["log_join"] + "weekly digests: nothing due", log)
