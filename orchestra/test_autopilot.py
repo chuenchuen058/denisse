@@ -238,6 +238,12 @@ class PlannerTest(unittest.TestCase):
         shutil.copy(ROOT / ".review" / "TEMPLATE.md", self.review / "TEMPLATE.md")
         (self.vault / "Atlas").mkdir(parents=True)
         self.cfg = {**shipped(), "autopilot_gate": GATE, "autopilot_sources": ["inbox"]}
+        # The goals source asks the real Claude planner: never from a test (atrium/test_autopilot_goals.py fakes it).
+        self.cfg["autopilot_goals"] = {**self.cfg["autopilot_goals"], "on": False}
+        from atrium import autopilot_goals
+        never = mock.patch.object(autopilot_goals, "claude_ask", side_effect=AssertionError("real Claude planner"))
+        never.start()
+        self.addCleanup(never.stop)
         self.logs, self.calls = [], []
         self.state = {"tasks": {}, "lanes": {}}
         self.available = {"claude": None, "codex": None, "copilot": None}
@@ -471,7 +477,7 @@ class PlannerTest(unittest.TestCase):
         ship = {**shipped(), "autopilot_repo_docs": {}}
         self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
                          {"projects", "inbox", "plans", "followups", "repo_plans", "next_steps", "waiting",
-                          "sessions", "vault_ideas"})
+                          "sessions", "vault_ideas", "goals"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
         self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
@@ -1009,7 +1015,8 @@ class PlannerTest(unittest.TestCase):
     def test_hot_md_status_lines_are_not_turned_into_tasks(self):
         (self.vault / "hot.md").write_text("# Hot\n\n## Active right now\n- Prep doc for Zhenting\n- Update CV link\n",
                                            encoding="utf-8")
-        ship = {**shipped(), "autopilot_repo_docs": {}, "autopilot_gate": self.known_gate()}
+        ship = {**shipped(), "autopilot_repo_docs": {}, "autopilot_gate": self.known_gate(),
+                "autopilot_goals": self.cfg["autopilot_goals"]}  # off: never the real Claude planner
         self.assertNotIn("hot_active", {c.source for c in AP.candidates(cfg=ship, review=self.review, vault=self.vault,
                                                                         state={}, at=AT)})
         made = AP.refill(cfg=ship, review=self.review, repo=self.repo, vault=self.vault, state=self.state,
