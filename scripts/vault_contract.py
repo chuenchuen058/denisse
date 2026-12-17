@@ -163,13 +163,21 @@ for path in sorted(md_files):
             continue
         is_attach = os.path.splitext(target)[1].lower() in ATTACH
         if "/" in target:
-            full = os.path.join(VAULT, target.replace("/", os.sep))
+            # [[Atlas/Links#Links Chuen sent]]: the heading is not part of the
+            # path. Treating it as one reported files that exist as missing.
+            path_part, _, heading = target.partition("#")
+            full = os.path.join(VAULT, path_part.strip().replace("/", os.sep))
             # Obsidian's own path-qualified form for a note leaves the
             # extension off: [[Calendar/Log/2026-10-15]].
             if not os.path.exists(full) and os.path.exists(full + ".md"):
                 full += ".md"
             if os.path.exists(full):
                 linked.add(rel(full))
+                if heading.strip() and full.endswith(".md"):
+                    with open(full, encoding="utf-8-sig", errors="replace") as hf:
+                        heads = {h.strip() for h in re.findall(r"(?m)^#{1,6}\s+(.+?)\s*#*\s*$", hf.read())}
+                    if heading.strip() not in heads:
+                        errors.append((r, f"broken link `[[{target}]]` -- no such heading"))
             else:
                 errors.append((r, f"broken link `[[{target}]]` -- no such file"))
         elif is_attach:
