@@ -445,161 +445,161 @@ def _cancel_pending_confirm() -> None:
             _pending_confirm.resolve(False)
 
 
-def _process_command(command: str, gen: int, brain: Brain, tts_engine, on_exchange, on_thinking=None, on_reply=None) -> None:
-    """Runs in its own thread: compose + speak a reply, dropping out
-    quietly at any point if a newer mention of her name has since
-    superseded this request (see _start_new_request/_is_current)."""
-    import speech_control
-    if speech_control.is_stop_request(command):
-        interrupt()
-        return
-    speech_epoch = speech_control.capture()
-    # Vosk's own endpointing has already fired and its transcript is final
-    # by the time a command gets here, so "speech_end" and "stt_done" are
-    # the same instant (give or take this thread's start-up).
-    trace = voice_pipeline.LatencyTrace()
-    trace.mark("speech_end")
-    trace.mark("stt_done", trace.marks["speech_end"])
-    trace.extra["source"] = "wake_word"
-    print(f"you> {command}", flush=True)
+class _Turn:
+    """The thinking bubble and reply reveal for one command. The bubble stays
+    up until she starts speaking (on_reply turns it into the reply text, asked
+    2026-10-14); stop_thinking() is safe to call twice."""
 
-    # Ephemeral only -- see brain.py's extra_context param and the module
-    # docstring above. Never added to `messages`, so never persisted by
-    # memory_store.save_history() below.
+    def __init__(self, on_thinking, on_reply):
+        self.on_thinking, self.on_reply = on_thinking, on_reply
+        self.reply = ""
+        self.revealed = False
+        self.thinking_stopped = False
+
+    @staticmethod
+    def _call(fn, *args):
+        if fn:
+            try:
+                fn(*args)
+            except Exception:
+                pass
+
+    def start_thinking(self):
+        self._call(self.on_thinking, True)
+
+    def stop_thinking(self):
+        if not self.thinking_stopped:
+            self.thinking_stopped = True
+            self._call(self.on_thinking, False)
+
+    def reveal(self):
+        """The reply text appears (and the bubble goes) as she starts talking, once."""
+        if not self.revealed:
+            self.revealed = True
+            self._call(self.on_reply, self.reply)
+            self.stop_thinking()
+
+
+def _compose(command: str, gen: int, brain: Brain, tts_engine):
+    """-> (reply, turn_tail). Ephemeral recent-speech context only goes in
+    extra_context, never into the persisted messages (see brain.py)."""
     recent = _recent_context_text()
     extra_context = (
         _CFG["recent_context_prompt"].replace("{seconds}", str(RECENT_CONTEXT_SECONDS))
         .replace("{recent}", recent)
     ) if recent else ""
-
     messages = conversation.replay()
     turn_start = len(messages)
-    turn_tail = []
     messages.append({"role": "user", "content": command})
-    if on_thinking:
-        try:
-            on_thinking(True)
-        except Exception:
-            pass
-
-    thinking_stopped = []
-
-    def _stop_thinking():
-        if thinking_stopped:
-            return
-        thinking_stopped.append(True)
-        if on_thinking:
-            try:
-                on_thinking(False)
-            except Exception:
-                pass
-
-    revealed = []
-
-    def _reveal():
-        """The reply text appears (and the thinking bubble goes) as she
-        starts talking -- once, whichever voice path gets there."""
-        if revealed:
-            return
-        revealed.append(True)
-        if on_reply:
-            try:
-                on_reply(reply)
-            except Exception:
-                pass
-        _stop_thinking()
-
-    # The thinking indicator now stays up until she starts speaking, not
-    # just until the reply is composed: on_reply (tray.py turns the "• • •"
-    # bubble into the reply text) fires right before playback, so the text
-    # appears as she talks (asked 2026-10-14). The finally covers every
-    # early return and error on the way there.
-    reply = ""
-    path = None
-    streamed = False
     try:
-        try:
-            reply, messages = brain.respond(messages, confirm=_make_voice_confirm(tts_engine, gen), extra_context=extra_context)
-            turn_tail = messages[turn_start:]
-        except Exception as e:
-            reply = f"Something went wrong: {e}"
+        reply, messages = brain.respond(messages, confirm=_make_voice_confirm(tts_engine, gen), extra_context=extra_context)
+        return reply, messages[turn_start:]
+    except Exception as e:
+        return f"Something went wrong: {e}", []
 
+
+def _speak_reply(turn: _Turn, gen: int, speech_epoch, trace):
+    """Speak turn.reply. -> ("streamed", None), ("file", path) or ("local", None),
+    or None when a newer request superseded this one."""
+    import speech_control
+    interrupt_event = threading.Event()
+    _register_playing(interrupt_event)
+    try:
+        streamed = speak_streaming(
+            turn.reply,
+            should_stop=lambda: (interrupt_event.is_set() or speech_control.cancelled(speech_epoch)
+                                 or not _is_current(gen)),
+            on_start=turn.reveal, trace=trace)
+    finally:
+        _unregister_playing(interrupt_event)
+    if streamed:
         if not _is_current(gen):
-            print(f"(superseded by a newer request while composing -- not speaking: {reply[:60]!r})", flush=True)
-            return
+            trace.write()
+            print("(superseded while speaking -- stopped)", flush=True)
+            return None
+        turn.reveal()  # no-op unless stopped before the first sentence was ready
+        return "streamed", None
+    path = synthesize_inworld(turn.reply)
+    if not _is_current(gen):
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        print("(superseded while synthesizing speech -- not playing)", flush=True)
+        return None
+    if path:
+        trace.mark("tts_first_chunk")
+    turn.reveal()
+    return ("file", path) if path else ("local", None)
 
-        print(f"denisse> {reply}\n", flush=True)
-        # source="voice": Vosk mishearings ("the is not playing anything the")
-        # are answered but not written down. Persisting them is what taught the
-        # model to answer everything with a reflexive tool call and a flat "It
-        # seems like you're trying to say something..." -- see conversation.py.
+
+def _play_file(path, speech_epoch, trace) -> None:
+    import speech_control
+    audio = prepare_audio(path)
+    if audio is None:
+        return
+    interrupt_event = threading.Event()
+    _register_playing(interrupt_event)
+    try:
+        if not speech_control.cancelled(speech_epoch):
+            trace.mark("playback_start")
+        trace.extra["tts"] = "mci"
+        audio.play(interrupt_event=interrupt_event, speech_epoch=speech_epoch)
+    finally:
+        audio.close()
+        _unregister_playing(interrupt_event)
+        trace.write()
+
+
+def _process_command(command: str, gen: int, brain: Brain, tts_engine, on_exchange, on_thinking=None, on_reply=None) -> None:
+    """Runs in its own thread: compose + speak a reply, dropping out
+    quietly at any point if a newer mention of her name has since
+    superseded this request (see _start_new_request/_is_current)."""
+    import speech_control
+    if route_command(command)[0] == "stop":
+        interrupt()
+        return
+    speech_epoch = speech_control.capture()
+    # Vosk's endpointing has already fired by now: speech_end == stt_done.
+    trace = voice_pipeline.LatencyTrace()
+    trace.mark("speech_end")
+    trace.mark("stt_done", trace.marks["speech_end"])
+    trace.extra["source"] = "wake_word"
+    print(f"you> {command}", flush=True)
+    turn = _Turn(on_thinking, on_reply)
+    turn.start_thinking()
+    spoken = None
+    try:  # the finally covers every early return and error on the way to speech
+        turn.reply, turn_tail = _compose(command, gen, brain, tts_engine)
+        if not _is_current(gen):
+            print(f"(superseded by a newer request while composing -- not speaking: {turn.reply[:60]!r})", flush=True)
+            return
+        print(f"denisse> {turn.reply}\n", flush=True)
+        # source="voice": Vosk mishearings are answered but not written down
+        # (they taught the model a reflexive tool call -- see conversation.py).
         if not conversation.record(turn_tail, source="voice"):
             print("(not recorded: transcript looks like a mishearing)", flush=True)
         trace.mark("first_token")  # brain.respond() isn't streamed: the whole reply
-
-        # Local Kokoro: sentence by sentence through one open stream, the
-        # text revealed at first audio. A newer request (generation), the
-        # stop word / stop button (speech_control) and this reply's own
-        # interrupt event all stop it between ~50 ms blocks.
-        interrupt_event = threading.Event()
-        _register_playing(interrupt_event)
-        try:
-            streamed = speak_streaming(
-                reply,
-                should_stop=lambda: (interrupt_event.is_set() or speech_control.cancelled(speech_epoch)
-                                     or not _is_current(gen)),
-                on_start=_reveal, trace=trace)
-        finally:
-            _unregister_playing(interrupt_event)
-        if streamed:
-            if not _is_current(gen):
-                trace.write()
-                print("(superseded while speaking -- stopped)", flush=True)
-                return
-            if not revealed:
-                _reveal()  # stopped before the first sentence was ready
-        else:
-            path = synthesize_inworld(reply)
-            if not _is_current(gen):
-                if path:
-                    try:
-                        os.remove(path)
-                    except OSError:
-                        pass
-                print("(superseded while synthesizing speech -- not playing)", flush=True)
-                return
-            if path:
-                trace.mark("tts_first_chunk")
-            _reveal()
+        spoken = _speak_reply(turn, gen, speech_epoch, trace)
+        if spoken is None:
+            return
     finally:
-        _stop_thinking()
-
-    if streamed:
+        turn.stop_thinking()
+    kind, path = spoken
+    if kind == "streamed":
         trace.write()
-    elif path:
-        audio = prepare_audio(path)
-        if audio is not None:
-            interrupt_event = threading.Event()
-            _register_playing(interrupt_event)
-            try:
-                if not speech_control.cancelled(speech_epoch):
-                    trace.mark("playback_start")
-                trace.extra["tts"] = "mci"
-                audio.play(interrupt_event=interrupt_event, speech_epoch=speech_epoch)
-            finally:
-                audio.close()
-                _unregister_playing(interrupt_event)
-                trace.write()
+    elif kind == "file":
+        _play_file(path, speech_epoch, trace)
     elif tts_engine is not None:
         try:
             from voice_output import speak_local
-            speak_local(tts_engine, reply, speech_epoch=speech_epoch)
+            speak_local(tts_engine, turn.reply, speech_epoch=speech_epoch)
         except Exception:
             pass
-
     if on_exchange:
         try:
-            on_exchange(command, reply)
+            on_exchange(command, turn.reply)
         except Exception:
             pass
 
@@ -620,6 +620,42 @@ def _mode_command(normalized: str):
 
 def _is_exit(command: str) -> bool:
     return _norm(command) in {_norm(p) for p in _CFG["exit_phrases"]}
+
+
+# What each routed action says aloud: the voice.json wake_word key holding the line.
+_ACTION_SAY = {"offline": "say_offline", "online": "say_online",
+               "study": "say_study_on", "stop_study": "say_study_off", "exit": "say_exit"}
+
+
+def route_command(command: str, is_offline: bool = False, study_active=None) -> tuple:
+    """Pure routing of a command that already follows her name: -> (action, arg).
+
+    ("mode", "offline" | "online" | "study" | "stop_study")  flip a mode
+    ("ignore", None)  manually offline: everything else is discarded
+    ("exit", None)    stop listening
+    ("stop", None)    stop speaking
+    ("empty", None)   nothing was said
+    ("reply", command) hand it to the brain
+    The phrases are voice.json data (mode_phrases, exit_phrases, stop_request)
+    and study_mode's patterns; study_active=None reads the live study state.
+    No audio, model or thread is touched."""
+    import speech_control
+    if not (command or "").strip():
+        return "empty", None
+    normalized = command.strip().lower().rstrip(".!")
+    mode = _mode_command(normalized)
+    if mode:
+        return "mode", mode
+    study = study_mode.match_command(normalized, active=study_active)
+    if study:
+        return "mode", study
+    if is_offline:
+        return "ignore", None
+    if _is_exit(command):
+        return "exit", None
+    if speech_control.is_stop_request(command):
+        return "stop", None
+    return "reply", command
 
 
 def run(stop_event=None, on_exchange=None, on_heard=None, is_offline=None, on_mode_command=None, on_thinking=None, on_reply=None) -> None:
@@ -796,37 +832,18 @@ def run(stop_event=None, on_exchange=None, on_heard=None, is_offline=None, on_mo
                     followup_deadline = time.time() + FOLLOW_UP_TIMEOUT
                     continue
 
-            normalized = command.strip().lower().rstrip(".!")
-            mode = _mode_command(normalized)
-            if mode == "offline":
+            action, arg = route_command(command, is_offline())
+            if action == "mode":
                 if on_mode_command:
-                    on_mode_command("offline")
-                voice_mode.speak(tts_engine, _CFG["say_offline"])
+                    on_mode_command(arg)
+                voice_mode.speak(tts_engine, _CFG[_ACTION_SAY[arg]])
                 continue
-            if mode == "online":
-                if on_mode_command:
-                    on_mode_command("online")
-                voice_mode.speak(tts_engine, _CFG["say_online"])
+            if action == "ignore":
+                # Manually offline -- discard everything except the mode
+                # phrases, which always get through so you can say your way back.
                 continue
-            study = study_mode.match_command(normalized)
-            if study == "study":
-                if on_mode_command:
-                    on_mode_command("study")
-                voice_mode.speak(tts_engine, _CFG["say_study_on"])
-                continue
-            if study == "stop_study":
-                if on_mode_command:
-                    on_mode_command("stop_study")
-                voice_mode.speak(tts_engine, _CFG["say_study_off"])
-                continue
-            if is_offline():
-                # Manually offline -- discard everything except the two
-                # phrases above, which always get through so you can
-                # actually say your way back online.
-                continue
-
-            if _is_exit(command):
-                voice_mode.speak(tts_engine, _CFG["say_exit"])
+            if action == "exit":
+                voice_mode.speak(tts_engine, _CFG[_ACTION_SAY["exit"]])
                 if stop_event is not None:
                     stop_event.set()
                 break
