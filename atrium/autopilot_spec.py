@@ -156,7 +156,8 @@ def grill(c, cls: dict, cfg: dict, *, vault: Path | None, repo: Path, gate: list
         text=c.text, source=cfg.get("autopilot_source_names", {}).get(c.source, c.source), where=c.where,
         context=c.context or "-", title=cls.get("title") or "-", files=", ".join(cls.get("files") or []) or "-",
         repo=c.repo or "-", gate="\n".join(gate) or "-", evidence=evidence(c, cls, cfg, vault, repo),
-        max_decisions=int(sc.get("max_decisions", 5)))
+        max_decisions=int(sc.get("max_decisions", 5)),
+        owner_kinds="; ".join(sc.get("owner_kinds") or []) or "-")
     raw = ask(prompt, cfg)
     if not isinstance(raw, dict):
         raise ValueError("planner answer is not an object")
@@ -169,7 +170,9 @@ def grill(c, cls: dict, cfg: dict, *, vault: Path | None, repo: Path, gate: list
         decisions.append({"question": " ".join(str(d["question"]).split()),
                           "answer": " ".join(str(d.get("answer") or "").split()),
                           "source": str(d.get("source") or ""), "quote": " ".join(str(d.get("quote") or "").split()),
-                          "backed": ok, "why": why})
+                          "backed": ok, "why": why,
+                          # only Chuen can make it (config owner_kinds); an engineering call is the lane's to make
+                          "owner": _owner(d, sc)})
     spec = {"goal": " ".join(str(raw.get("goal") or c.text).split()),
             "done_when": " ".join(str(raw.get("done_when") or "").split()),
             "files": _list(raw.get("files"))[:n] or _list(cls.get("files"))[:n],
@@ -177,15 +180,26 @@ def grill(c, cls: dict, cfg: dict, *, vault: Path | None, repo: Path, gate: list
             "risks": _list(raw.get("risks"))[:n],
             "decisions": decisions,
             "question": " ".join(str(raw.get("question") or "").split())}
-    guesses = sum(1 for d in decisions if not d["backed"])
+    guesses = sum(1 for d in decisions if not d["backed"] and d["owner"])
     spec["guesses"] = guesses
     share = guesses / len(decisions) if decisions else 0.0
     spec["waiting"] = (not spec["done_when"] or guesses > int(sc.get("max_guesses", 1))
                        or share > float(sc.get("max_guess_share", 0.5)))
     if spec["waiting"] and not spec["question"]:
-        first = next((d["question"] for d in decisions if not d["backed"]), "")
+        first = next((d["question"] for d in decisions if not d["backed"] and d["owner"]), "")
         spec["question"] = first or str(sc.get("default_question", "{text}?")).format(text=c.text)
     return spec
+
+
+def _owner(d: dict, sc: dict) -> bool:
+    """Whether only Chuen can make this decision. The planner says so per decision (its `owner`
+    field, judged against config owner_kinds); a missing answer falls back to owner_default."""
+    v = d.get("owner")
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+        return v.strip().lower() == "true"
+    return bool(sc.get("owner_default", True))
 
 
 def _cut(s: str, n: int) -> str:
@@ -206,7 +220,8 @@ def render(spec: dict, cfg: dict) -> str:
         out.append(w["decisions"])
         for d in spec["decisions"]:
             tag = (w["backed"].format(source=d["source"], quote=_cut(d["quote"], n)) if d["backed"]
-                   else w["guess_tag"].format(why=d["why"]))
+                   else w["guess_tag"].format(why=d["why"]) if d.get("owner", True)
+                   else w.get("engineering_tag", w["guess_tag"]).format(why=d["why"]))
             out.append(w["decision"].format(question=_cut(d["question"], n), answer=_cut(d["answer"], n) or "-", tag=tag))
     return "\n".join(out)
 

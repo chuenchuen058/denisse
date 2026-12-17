@@ -1607,6 +1607,17 @@ def dirty_clash(branch: str) -> list[str]:
     return sorted(dirty & touched)
 
 
+def run_gated(cmd, wt: Path, log: Path, timeout):
+    """run_bounded for a test gate, holding one gate slot (orchestra/gateslots.py): parallel lanes
+    finishing together no longer run six test suites at once and all time out (17 Dec 2026)."""
+    try:
+        from orchestra import gateslots
+    except ImportError:  # run as a script with orchestra/ on sys.path
+        import gateslots
+    with gateslots.slot(log=lambda m: print(f"{now()} {m}", flush=True)):
+        return run_bounded(cmd, wt, log, timeout)
+
+
 def repo_checks(wt: Path, log_name: str) -> tuple[str, str]:
     """Another repo's own gate (config repos <name>.gate) in the integration tree: what
     run_checks --fast is for this repo. (verdict, detail) like run_gate; 'skipped' if it has none."""
@@ -1617,7 +1628,7 @@ def repo_checks(wt: Path, log_name: str) -> tuple[str, str]:
     gate_log.parent.mkdir(parents=True, exist_ok=True)
     gate_log.write_text("", encoding="utf-8")
     for cmd in cmds:
-        code, output = run_bounded(cmd, wt, gate_log, C["gate_timeout_s"])
+        code, output = run_gated(cmd, wt, gate_log, C["gate_timeout_s"])
         if code is None:
             return "broken", f"`{cmd}` timed out after {C['gate_timeout_s']}s"
         if code in C["broken_gate_codes"]:
@@ -1645,7 +1656,7 @@ def fast_checks(wt: Path, log_name: str = "fast_checks") -> tuple[str, str]:
     fast_log = REPORTS / f"{log_name}.fast.log"
     fast_log.parent.mkdir(parents=True, exist_ok=True)
     fast_log.write_text("", encoding="utf-8")
-    code, output = run_bounded([py, str(script), "--fast"], wt, fast_log, C["gate_timeout_s"])
+    code, output = run_gated([py, str(script), "--fast"], wt, fast_log, C["gate_timeout_s"])
     if code is None:
         return "broken", f"run_checks.py --fast timed out after {C['gate_timeout_s']}s"
     if code != 0:
@@ -2575,7 +2586,7 @@ def run_gate(task: Task, wt: Path) -> tuple[str, str]:
     gate_log.parent.mkdir(parents=True, exist_ok=True)
     gate_log.write_text("", encoding="utf-8")
     for cmd in cmds:
-        code, output = run_bounded(cmd, wt, gate_log, C["gate_timeout_s"])
+        code, output = run_gated(cmd, wt, gate_log, C["gate_timeout_s"])
         if code is None:
             return "broken", f"`{cmd}` timed out after {C['gate_timeout_s']}s"
         if code in C["broken_gate_codes"]:
