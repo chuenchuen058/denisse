@@ -205,6 +205,24 @@ class ReviewRetryTest(unittest.TestCase):
         self.assertNotIn("reviewer", self.state().get("lanes", {}), "no reset to wait for")
         self.assertEqual(self.R.auto_requeue_review_step(), ["emp2"], "retried later, by the auto re-queue")
 
+    def test_review_stops_lets_ok_and_skipped_verdicts_through_and_parks_unavailable(self):
+        task = self.R.Task(Path("x.md"), "x", {}, "", "d")
+        parked = []
+        with mock.patch.object(self.R, "park", lambda t, why, report: parked.append(why)):
+            for verdict in ("ok", "skipped"):
+                self.assertIsNone(self.R._review_stops(task, {}, {}, {"verdict": verdict}, "review/x", Path("r.md"), False))
+            self.assertEqual(self.R._review_stops(task, {}, {}, {"verdict": "unavailable", "reasons": "no output"},
+                                                  "review/x", Path("r.md"), False), "REVIEW-UNAVAILABLE")
+        self.assertEqual(len(parked), 1)
+        self.assertIn(self.R.C["review_unavailable_mark"], parked[0])
+
+    def test_gate_stage_in_a_merge_only_run_skips_the_branch_gate(self):
+        task = self.R.Task(Path("x.md"), "x", {}, "", "d")
+        entry = {}
+        with mock.patch.object(self.R, "run_gate", side_effect=AssertionError("gate must not run")):
+            self.assertIsNone(self.R._gate_stage(task, entry, Path("."), "review/x", Path("r.md"), ["stray"], False, True))
+        self.assertIn("review/x", entry["runner_gate"])
+
 
 if __name__ == "__main__":
     unittest.main()
