@@ -1142,6 +1142,24 @@ class RunnerPartsTest(unittest.TestCase):
         lanes["fake2"] = lanes["fake"]
         (self.repo / ".review" / "lanes.json").write_text(json.dumps(lanes))
 
+    def test_a_draft_does_not_claim_files_but_an_auto_task_does(self):
+        import conflicts
+        self.add("2026-11-09T1300-draft", queue="draft", extra=" `tray.py`")
+        self.add("2026-11-09T1301-auto", queue="auto", extra=" `runner.py`")
+        known = {"tray.py", "runner.py"}
+
+        def busy():
+            with mock.patch.object(conflicts, "known_files", return_value=known),                     mock.patch.object(conflicts, "load_map", return_value={"words": {}}),                     mock.patch.object(self.R, "running_tasks", return_value=set()):
+                return self.R.busy_files()[0]
+        b = busy()
+        self.assertEqual(b["2026-11-09T1300-draft"], set(), "a draft claims nothing, but its slug is still known")
+        self.assertEqual(b["2026-11-09T1301-auto"], {"runner.py"})
+        # the planner's check: an idea on tray.py is not held by the draft, one on runner.py is held by the auto task
+        for path, held in (("tray.py", False), ("runner.py", True)):
+            self.assertEqual(any({path} & theirs for theirs in b.values()), held, path)
+        self.R.C["autopilot_claiming_queues"] = []
+        self.assertEqual(busy()["2026-11-09T1301-auto"], set())
+
     def test_a_bugfix_kind_is_a_valid_header_and_runs_on_bugfix_lane(self):
         self.lanes()
         self.R.C["bugfix_lane"] = "fake2"

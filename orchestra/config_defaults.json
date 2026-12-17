@@ -394,6 +394,8 @@
   "_autopilot_caps": "12 Dec 2026: autopilot_max_per_hour/_per_day count auto tasks only (drafts cost nothing until Chuen approves them); drafts have their own autopilot_max_drafts_per_day.",
   "autopilot_max_per_refill": 10,
   "autopilot_dedupe_days": 14,
+  "autopilot_claiming_queues": ["auto"],
+  "_autopilot_claiming_queues": "Queue: values whose queued tasks claim files against new autopilot ideas (task 2026-12-17T1000). A draft or question waiting on Chuen is not here, so it never holds an idea; a running task always claims its files. [] = only running tasks claim.",
   "autopilot_report_days": 3,
   "autopilot_balance_hours": 24,
   "autopilot_lock_stale_s": 600,
