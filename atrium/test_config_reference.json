@@ -2845,6 +2845,81 @@
     }
    },
    "nothing": "nothing happened since {since}; nothing written",
+   "results": {
+    "bullet": "- ",
+    "commit": "Atrium: results digest week of {week_id}",
+    "commit_pattern": "\\b[0-9a-f]{7,40}\\b",
+    "commits": " · {hashes}",
+    "commits_field": "COMMITS",
+    "done_header": "DONE:",
+    "hash": "`{hash}`",
+    "hash_chars": 7,
+    "hash_join": ", ",
+    "header_pattern": "^[A-Z][A-Z ]*:",
+    "line_chars": 240,
+    "lines_per_task": 6,
+    "marker": "%% results-digest {week_id} %%",
+    "match_fields": [
+     "Goal"
+    ],
+    "new_page": "# Results digest\n\nWhat got measured or shipped each week, with numbers, per project: from the reports of Orchestra tasks that passed and merged. Written by Atrium (python -m atrium digest --results); appended to, never rewritten.\n",
+    "no_numbers": "    - (no numbers in its report)",
+    "number_line": "    - {text}",
+    "number_pattern": "\\d",
+    "on": true,
+    "page": "Atlas/Projects/Results digest.md",
+    "pass_line": "RESULT: PASS",
+    "project_heading": "### {project}",
+    "projects": [
+     {
+      "name": "MMIA",
+      "tasks": "(?i)\\bmmia\\b|ircad|hepatic|liver|segmentation|resection"
+     },
+     {
+      "name": "Robotic tail",
+      "tasks": "(?i)robotic tail|tendon|\\btail\\b|kinematic"
+     },
+     {
+      "name": "BlueBand",
+      "tasks": "(?i)blueband"
+     },
+     {
+      "name": "Steal a Specimen",
+      "tasks": "(?i)specimen|roblox"
+     },
+     {
+      "name": "Atrium hub",
+      "tasks": "(?i)atrium|\\bhub\\b"
+     },
+     {
+      "name": "Orchestra",
+      "tasks": "(?i)orchestra|runner|autopilot|\\bgate|worktree|\\blane"
+     },
+     {
+      "name": "Study (Prof)",
+      "tasks": "(?i)\\btutor\\b|revision|\\bprof\\b|keats|study|physics"
+     },
+     {
+      "name": "Denisse",
+      "tasks": "(?i)denisse|tray|voice|brain|vault"
+     }
+    ],
+    "review": ".review",
+    "task_line": "- **{title}** ({day}){commits}",
+    "title_chars": 110,
+    "unmatched": "Other",
+    "week_format": "%d %b %Y",
+    "week_heading": "## Week of {week}",
+    "words": {
+     "already": "results digest (week of {week}): already in {page}",
+     "dry_header": "(dry run: nothing written)",
+     "dry_join": "\n\n",
+     "none": "results digest (week of {week}): no merged task this week; nothing written",
+     "not_committed": " (not committed: {error})",
+     "off": "results digest: off (digest.results.on)",
+     "saved": "results digest (week of {week}): {n} task(s) in {projects} project(s) -> {page}"
+    }
+   },
    "saved": "saved {note}",
    "section_heading": "### {title}",
    "section_max_lines": 10,
@@ -2910,6 +2985,7 @@
       "Atrium: laptop digest",
       "Atrium: weekly digest",
       "Atrium: autopilot overnight",
+      "Atrium: results digest",
       "Claude hub: chat digest"
      ],
      "title": "Vault",
