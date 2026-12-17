@@ -40,6 +40,9 @@ docs/orchestra_vs_thomas.md):
   followups, repo_plans, next_steps  (task 2026-12-16T0001) one follow-up per PARTIAL / TIMEOUT
             report (its facts and what to do differently), the unticked plan items and "Next steps"
             bullets in the repos' own docs (atrium/autopilot_review.py)
+  goals     when the Inbox runs low, the Claude planner reads Atlas/Goals.md, each project's vault
+            pages and repo docs and writes next steps (a result, a demo, an open question closed)
+            into the Inbox (atrium/autopilot_goals.py, config autopilot_goals); not read directly
 hot_active is off as shipped (16 Dec 2026: hot.md "Active right now" is status, not tasks).
 
 Never idle (task 2026-12-16T0001): when a lane slot with allowance has been free for
@@ -465,6 +468,10 @@ def candidates(*, cfg, review, vault, state, at, only=None, repo: Path | None = 
             out += autopilot_ideas.from_vault_ideas(vault, cfg)
         elif src in (cfg.get("autopilot_vault_lists") or {}):
             out += from_vault_list(vault, cfg, src)
+        elif src == "goals":  # writes its ideas into the Inbox (atrium/autopilot_goals.py, refill)
+            if reasons is not None:
+                reasons[src] = "writes to the Inbox when it runs low (autopilot_goals)"
+            continue
         if reasons is not None and len(out) == before and src not in ("not_done", "odd"):
             needs_vault = src in ("inbox", "plans", "waiting", "sessions", "vault_ideas") or                 src in (cfg.get("autopilot_vault_lists") or {})
             reasons[src] = "no vault folder" if needs_vault and vault is None else "no open item"
@@ -890,14 +897,16 @@ def move_inbox_lines(ledger: dict, cfg: dict, vault: Path | None, review: Path, 
 
 def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: dict, available: dict, power: dict,
            busy: dict, files_of, log, classify=None, create=None, at: dt.datetime | None = None,
-           prefer: dict | None = None, grill=None, lock=None, must: bool = False, ask=None) -> list[Path]:
+           prefer: dict | None = None, grill=None, lock=None, must: bool = False, ask=None,
+           goals_ask=None) -> list[Path]:
     """Write up to the caps' worth of new tasks into <review>/queue. Returns their paths.
     `grill(prompt, cfg) -> dict`: the spec planner's answer (grill_one); None = the local model.
     `lock`: the vault lock for the Inbox note's writes (atrium/autopilot_ideas.py); None = the real one.
     `must` (the runner: a lane slot free with allowance for config autopilot_idle_minutes): when
     the sources give nothing runnable, the improvement review (atrium/autopilot_review.py) runs, and
     if that gives nothing either, one AUTOPILOT line per source says why (never just "nothing
-    new"). `ask` (tests) replaces the review's Claude call."""
+    new"). `ask` (tests) replaces the review's Claude call; `goals_ask(prompt, cfg)` (tests) the
+    goals source's (atrium/autopilot_goals.py: ideas into the Inbox when it runs low)."""
     from atrium import autopilot_review as rv
     at = at or dt.datetime.now().replace(microsecond=0)
     review, repo = Path(review), Path(repo)
@@ -945,6 +954,10 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
     # The Claude planner (classify fallback, improvement review) only while its lane has allowance.
     claude_ok = available.get(cfg["autopilot_claude_lane"], "not a planner lane") is None
     _CLAUDE_CALLS["left"] = int(cfg["autopilot_claude_max_per_refill"])  # each is a synchronous claude -p in the tick
+    from atrium import autopilot_goals
+    if autopilot_goals.step(vault, cfg, ledger, at, home=repo, review=review, lock=lock, log=log,
+                            claude_ok=claude_ok, ask=goals_ask) or ledger.get("goals_at") == at.isoformat():
+        save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
 
     window = dt.timedelta(days=int(cfg["autopilot_dedupe_days"]))
     decided = {e["key"]: e for e in entries if e.get("status") in FINAL
@@ -1053,6 +1066,9 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
             # Whatever else the reading says: a task that would act as Chuen outside a repo or the vault
             # waits for him (13 Nov 2026). The model names that action (config autopilot_outside_action_key).
             cue = acts_as_chuen(cls, cfg)
+            flag = str((cfg.get("autopilot_goals") or {}).get("draft_flag") or "")
+            if not cue and flag and flag in f"{c.raw} {c.text}":  # the goals planner said it sends, spends or publishes
+                cue = str(cfg["autopilot_goals"].get("draft_why") or flag)
             if cue:
                 auto, why_queue = False, (cue if auto else f"{why_queue}; {cue}")
             elif auto and c.source in (cfg.get("autopilot_chuen_sources") or []) and not plainly_repo_code(files, c_repo):
