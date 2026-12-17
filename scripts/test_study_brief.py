@@ -211,6 +211,67 @@ check("an interrupted run picks up where it stopped",
       "Picked up where the last run stopped" in reply, reply[-80:])
 check("...reusing the finished steps", "RESUMED" in open(path[:-3] + " (2).md", encoding="utf-8").read())
 
+# -- the steps of run(), one at a time, on fake inputs ----------------------
+_stepjob = {"file": os.path.join(tmp, "jobs", "steps.json"), "module": "Signals and Systems",
+            "started": now.isoformat(), "status": "running", "done": {}, "errors": {}, "resumed": False}
+_step = sb._make_step(_stepjob)
+check("step runs once and records the result", _step("a", lambda: 5) == 5 and _stepjob["done"]["a"] == 5)
+check("a finished step is reused, not rerun", _step("a", lambda: 6) == 5)
+try:
+    _step("b", lambda: 1 / 0)
+    _failed = False
+except RuntimeError:
+    _failed = True
+check("a step that keeps failing raises and marks the job failed",
+      _failed and _stepjob["status"] == "failed" and "ZeroDivisionError" in _stepjob["errors"]["b"])
+
+_gjob = {"file": os.path.join(tmp, "jobs", "gather.json"), "module": "Signals and Systems",
+         "started": now.isoformat(), "status": "running", "done": {}, "errors": {}, "resumed": False}
+_facts = sb.gather_data(_gjob, sb._make_step(_gjob), "Signals and Systems", today)
+check("gather reads deadline, coursework, weeks, tasks and tutor into the job",
+      _facts["deadline"]["due"] == "2026-11-24" and len(_facts["coursework"]["items"]) == 4
+      and [w["week"] for w in _facts["weeks"]] == [1, 3, 4]
+      and {"deadline", "coursework", "weeks", "tasks", "tutor"} <= set(_gjob["done"]), list(_gjob["done"]))
+try:
+    sb.gather_data({**_gjob, "done": {}}, sb._make_step({**_gjob, "done": {}, "errors": {}}), "No Such Module", today)
+    _nogather = False
+except RuntimeError:
+    _nogather = True
+check("gather with no notes for the module fails plainly", _nogather)
+
+_fake = {"deadline": {"due": "2026-11-24", "path": "x", "brief_unread": False, "weight": ""},
+         "coursework": {"has_questions": True, "feeds": [],
+                        "items": [{"text": "Q1", "done": False, "marks": 10, "topic": "T", "weeks": [2]},
+                                  {"text": "Q2", "done": True, "marks": 5, "topic": "U", "weeks": []}]},
+         "weeks": [{"week": 2, "written": False, "topic": "Gauss"}], "focus": {}}
+_plan = sb.build_plan("Signals and Systems", _fake, [], today)
+check("build_plan: write-up before its question, only unticked items",
+      [t for _, t in _plan][0].startswith("Write up Week 2") and any("Q1" in t for _, t in _plan)
+      and not any("Q2" in t for _, t in _plan), _plan)
+check("build_plan: dates sit between today and the deadline",
+      all(today <= dt.date.fromisoformat(w) <= due for w, _ in _plan if w), _plan)
+_plan2 = sb.build_plan("Signals and Systems", _fake, [{"text": "Write up Week 2 of signals"}], today)
+check("build_plan: a write-up already on his list is not planned again",
+      not any(t.startswith("Write up Week 2") for _, t in _plan2), _plan2)
+
+_wjob = {**_gjob, "done": dict(_gjob["done"], plan=_plan)}
+_wpath = sb.write_brief(_wjob, "Signals and Systems", dt.date(2026, 10, 31))
+check("write_brief writes today's file into Drafts",
+      os.path.dirname(_wpath) == sb.DRAFTS and "2026-10-31" in _wpath and os.path.exists(_wpath))
+check("write_brief output passes verify", sb.verify(_wpath, _wjob, dt.date(2026, 10, 31)) == [])
+open(_wpath, "a", encoding="utf-8").write("\nhis edit\n")
+_wpath2 = sb.write_brief(_wjob, "Signals and Systems", dt.date(2026, 10, 31))
+check("write_brief keeps his edited copy and writes beside it",
+      _wpath2 != _wpath and "his edit" in open(_wpath, encoding="utf-8").read())
+
+_rjob = {"done": {"plan": [("2026-11-02", "Write up Week 2")]}, "resumed": True}
+_say = sb.build_reply(_rjob, "Signals and Systems", _fake, _wpath, today, "Add them?")
+check("build_reply names the file, due date, first step, gap, resume and question",
+      "Denisse" in _say and "Tue 24 Nov" in _say and "write up Week 2" in _say
+      and "Picked up where the last run stopped" in _say and _say.endswith("Add them?"), _say)
+check("build_reply with nothing planned and no question",
+      "Add them?" not in sb.build_reply({"done": {"plan": []}}, "Signals and Systems", _fake, _wpath, today, None))
+
 print()
 print(f"{sum(results)}/{len(results)} passed")
 
