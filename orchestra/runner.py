@@ -2852,6 +2852,152 @@ def indent(text: str) -> str:
     return "\n".join("    " + l for l in text.rstrip().splitlines())
 
 
+def _gate_stage(task: Task, entry: dict, wt: Path, branch: str, report: Path, stray: list[str],
+                hooks_loaded: bool, park_unmerged: bool) -> str | None:
+    """The runner's own gate re-run plus the stray-file and guard-hook checks (all skipped for a
+    merge-only run, where integration's combined-tree gate counts). Parks and returns
+    "PASS-REJECTED" on any problem; None to carry on."""
+    if park_unmerged:
+        entry["runner_gate"] = C["merge_only_gate_skipped"].format(branch=branch)
+        log(f"runner gate {task.slug}: {entry['runner_gate']}")
+        return None
+    problems = []
+    if stray:
+        problems.append(f"files changed in the main checkout during the run: {', '.join(stray)}")
+    if not hooks_loaded:
+        problems.append("the guard hook never fired, so its limits weren't enforced")
+    verdict, detail = run_gate(task, wt)
+    entry["runner_gate"] = f"{verdict}: {detail}"
+    log(f"runner gate {task.slug}: {verdict}: {detail}")
+    if verdict != "pass":
+        problems.append(f"runner's own gate check: {verdict}: {detail}")
+    if problems:
+        park(task, "session said PASS, but " + "; ".join(problems) + f". Branch {branch} kept.", report)
+        return "PASS-REJECTED"
+    return None
+
+
+def _run_review(task: Task, state: dict, branch: str, report: Path, rwt: Path, why_risky: str,
+                base: str | None, head: str | None) -> dict:
+    """Run the reviewer (again on "retry", up to review_infra_retries times) and charge for it."""
+    # "retry" (the reviewer printed nothing) is not a verdict: run the reviewer again up to
+    # review_infra_retries times, then wait like a reviewer that couldn't run.
+    for tries_left in range(int(C["review_infra_retries"]), -1, -1):
+        rv = run_reviewer(task, rwt, branch, report, why_risky, state, base=base, head=head)
+        rv["spent"] = charge(state, task, rv["seconds"], rv.pop("cost_usd", None), lane=rv.get("lane") or task.lane)
+        rv["why"] = why_risky
+        log(f"review {task.slug}: {rv['verdict']} by {rv.get('lane') or 'no lane'} after {rv['seconds']}s "
+            f"({rv['spent']}); reviewer pick: {rv.get('pick', '')}")
+        if rv["verdict"] != "retry" or not tries_left:
+            break
+        log(f"review {task.slug}: no verdict ({rv['reasons']}); trying again")
+    if rv["verdict"] == "retry":
+        rv["verdict"] = "unavailable"
+    if rv.get("limited_until") and rv.get("lane"):
+        # The reviewer lane waits for its reset like a limited task lane: the auto re-queue
+        # (and any task routed to that lane) holds off until then.
+        state.setdefault("lanes", {})[rv["lane"]] = {"limited_until": rv["limited_until"],
+                                                    "since": now().isoformat(), "message": rv.get("message", "")}
+    return rv
+
+
+def _review_diff(task: Task, state: dict, ts: dict, entry: dict, branch: str, report: Path, rwt: Path,
+                 rng: str | None = None, base: str | None = None, head: str | None = None) -> dict:
+    """Risky diffs get a fresh read-only reviewer; the verdict goes into state."""
+    why_risky = risk(branch, rng) if C.get("review_risky", True) else None
+    if not why_risky and fix_round(task):
+        # A fix round is always reviewed again: a fix that shrinks the diff under the risky line
+        # count must not merge the work a reviewer blocked unreviewed (12 Nov 2026 review).
+        why_risky = C["auto_fix_review_why"].format(n=fix_round(task))
+    if why_risky:
+        log(f"review {task.slug}: {why_risky}")
+        rv = _run_review(task, state, branch, report, rwt, why_risky, base, head)
+    else:
+        rv = {"verdict": "skipped", "why": "review_risky is off" if not C.get("review_risky", True)
+              else "not risky"}
+    # The uncut findings stay out of state (they can be long); _review_stops reads rv.
+    ts["review"] = entry["review"] = {k: v for k, v in rv.items() if k != "findings"}
+    return rv
+
+
+def _review_stops(task: Task, ts: dict, entry: dict, rv: dict, branch: str, report: Path,
+                  park_unmerged: bool) -> str | None:
+    """Park for a reviewer that couldn't run or blocked; the result, or None to carry on."""
+    if rv["verdict"] == "unavailable":
+        # Not a judgement on the diff: the reviewer couldn't sign in. Keep the PASS for a
+        # merge-only re-run once the sign-in works.
+        # The park text carries review_unavailable_mark: auto_requeue_review_step finds it by that.
+        park(task, C["review_unavailable_park"].format(reasons=rv["reasons"][:200], mark=C["review_unavailable_mark"],
+                                                       slug=task.slug, branch=branch), report)
+        return "REVIEW-UNAVAILABLE"
+    if rv["verdict"] == "block":
+        review_text = f"# Reviewer: VERDICT: block\nWhy reviewed: {rv['why']}\n\n{review_findings(rv)}\n"
+        # One automatic fix round with the findings as the note (auto_fix_round_max); a
+        # merge-only run, a forbidden area or a wrong premise parks as before (auto_fix_refusal).
+        no_fix = auto_fix_refusal(task, rv, park_unmerged)
+        if no_fix is None:
+            auto_fix_requeue(task, ts, entry, rv, branch, report, review_text)
+            return "AUTO-FIX"
+        PARKED.mkdir(parents=True, exist_ok=True)
+        (PARKED / f"{task.slug}.review.md").write_text(review_text, encoding="utf-8")
+        park(task, f"reviewer blocked it ({rv['reasons'].splitlines()[0][:200] if rv['reasons'] else 'no reason'});"
+                   f" review in {task.slug}.review.md. Branch {branch} kept."
+                   + C["auto_fix_park_note"].format(why=no_fix), report)
+        drop_fix_base(PARKED / task.path.name)
+        return "REVIEW-BLOCKED"
+    return None
+
+
+def _push_merged(task: Task, state: dict, ts: dict, entry: dict, report: Path, integ: dict,
+                 progress: dict) -> None:
+    """Runs once master has been fast-forwarded: record the merge, then push (if configured)."""
+    # Write the merge down before the push, the archive moves and the worktree removal, which
+    # take seconds together. (Mini soak, seed 2, 3 Nov 2026: a tick killed in that window left a
+    # merge on master that state never recorded, and with the task already archived the next
+    # tick's reconcile had nothing to collect.)
+    progress["stage"] = "record"
+    ts["merge"] = "merged"
+    ts["integration"] = entry["integration"] = integ
+    state["done"][task.digest] = now().isoformat()
+    save_state(state)
+    progress["stage"] = "push"
+    refused = push_refused()
+    if refused:  # another repo with push off (config repos): never pushed, and said so
+        ts["push"] = refused
+        log(f"push {task.slug}: {refused}")
+    elif C.get("auto_push") and aftercare_on():
+        try:
+            import aftercare
+            pr: dict = {}
+            try:
+                rep = report.relative_to(REPO).as_posix()
+            except ValueError:  # a report outside the repo: name only, never a local path
+                rep = f".review/reports/{report.name}"
+            ts["push"] = aftercare.push(  # the target repo (aftercare: only its default branch)
+                target().path, C, {"slug": task.slug, "title": task.title, "gate": entry.get("runner_gate", ""),
+                          "report": rep}, pr)
+            if pr:
+                ts["pr"] = entry["pr"] = pr
+        except Exception as e:  # a push problem must never lose the merge
+            ts["push"] = f"push step crashed: {e}"
+        log(f"push {task.slug}: {ts['push']}")
+    progress["stage"] = "archive"
+
+
+def _after_integrate(task: Task, state: dict, branch: str, merge: str, touched: set) -> str:
+    """conflicts.py: learn title words -> files from a merge; after a merge conflict (or a red
+    combined tree where both sides changed the same files) queue one <slug>-merge follow-up.
+    This repo only: its file map and follow-up tasks are this repo's (another repo's conflict
+    stays a merge by hand). Never loses the merge outcome."""
+    try:
+        if target().home:
+            import conflicts
+            merge = conflicts.after_integrate(task, branch, merge, state, touched)
+    except Exception as e:  # recovery must never lose the merge outcome
+        log(f"conflicts: {e!r}")
+    return merge
+
+
 def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch: str, report: Path,
                 stray: list[str], hooks_loaded: bool, progress: dict, park_unmerged: bool = False) -> str:
     """Gate re-run, reviewer, combined-tree integration, archive (a merge-only run: integration's
@@ -2861,83 +3007,9 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
     re-run on the branch alone -- it can be days behind master (9 Nov 2026: four re-queues failed a
     test master had fixed), so only integration's combined-tree gate (branch + current master) counts.
     No lane ran, so the stray-file and guard-hook checks don't apply either."""
-    if park_unmerged:
-        entry["runner_gate"] = C["merge_only_gate_skipped"].format(branch=branch)
-        log(f"runner gate {task.slug}: {entry['runner_gate']}")
-    else:
-        problems = []
-        if stray:
-            problems.append(f"files changed in the main checkout during the run: {', '.join(stray)}")
-        if not hooks_loaded:
-            problems.append("the guard hook never fired, so its limits weren't enforced")
-        verdict, detail = run_gate(task, wt)
-        entry["runner_gate"] = f"{verdict}: {detail}"
-        log(f"runner gate {task.slug}: {verdict}: {detail}")
-        if verdict != "pass":
-            problems.append(f"runner's own gate check: {verdict}: {detail}")
-        if problems:
-            park(task, "session said PASS, but " + "; ".join(problems) + f". Branch {branch} kept.", report)
-            return "PASS-REJECTED"
-
-    def review(rwt: Path, rng: str | None = None, base: str | None = None, head: str | None = None) -> dict:
-        """Risky diffs get a fresh read-only reviewer; the verdict goes into state."""
-        why_risky = risk(branch, rng) if C.get("review_risky", True) else None
-        if not why_risky and fix_round(task):
-            # A fix round is always reviewed again: a fix that shrinks the diff under the risky line
-            # count must not merge the work a reviewer blocked unreviewed (12 Nov 2026 review).
-            why_risky = C["auto_fix_review_why"].format(n=fix_round(task))
-        if why_risky:
-            log(f"review {task.slug}: {why_risky}")
-            # "retry" (the reviewer printed nothing) is not a verdict: run the reviewer again up to
-            # review_infra_retries times, then wait like a reviewer that couldn't run.
-            for tries_left in range(int(C["review_infra_retries"]), -1, -1):
-                rv = run_reviewer(task, rwt, branch, report, why_risky, state, base=base, head=head)
-                rv["spent"] = charge(state, task, rv["seconds"], rv.pop("cost_usd", None), lane=rv.get("lane") or task.lane)
-                rv["why"] = why_risky
-                log(f"review {task.slug}: {rv['verdict']} by {rv.get('lane') or 'no lane'} after {rv['seconds']}s "
-                    f"({rv['spent']}); reviewer pick: {rv.get('pick', '')}")
-                if rv["verdict"] != "retry" or not tries_left:
-                    break
-                log(f"review {task.slug}: no verdict ({rv['reasons']}); trying again")
-            if rv["verdict"] == "retry":
-                rv["verdict"] = "unavailable"
-            if rv.get("limited_until") and rv.get("lane"):
-                # The reviewer lane waits for its reset like a limited task lane: the auto re-queue
-                # (and any task routed to that lane) holds off until then.
-                state.setdefault("lanes", {})[rv["lane"]] = {"limited_until": rv["limited_until"],
-                                                            "since": now().isoformat(), "message": rv.get("message", "")}
-        else:
-            rv = {"verdict": "skipped", "why": "review_risky is off" if not C.get("review_risky", True)
-                  else "not risky"}
-        # The uncut findings stay out of state (they can be long); review_stops reads rv.
-        ts["review"] = entry["review"] = {k: v for k, v in rv.items() if k != "findings"}
-        return rv
-
-    def review_stops(rv: dict) -> str | None:
-        """Park for a reviewer that couldn't run or blocked; the result, or None to carry on."""
-        if rv["verdict"] == "unavailable":
-            # Not a judgement on the diff: the reviewer couldn't sign in. Keep the PASS for a
-            # merge-only re-run once the sign-in works.
-            # The park text carries review_unavailable_mark: auto_requeue_review_step finds it by that.
-            park(task, C["review_unavailable_park"].format(reasons=rv["reasons"][:200], mark=C["review_unavailable_mark"],
-                                                           slug=task.slug, branch=branch), report)
-            return "REVIEW-UNAVAILABLE"
-        if rv["verdict"] == "block":
-            review_text = f"# Reviewer: VERDICT: block\nWhy reviewed: {rv['why']}\n\n{review_findings(rv)}\n"
-            # One automatic fix round with the findings as the note (auto_fix_round_max); a
-            # merge-only run, a forbidden area or a wrong premise parks as before (auto_fix_refusal).
-            no_fix = auto_fix_refusal(task, rv, park_unmerged)
-            if no_fix is None:
-                auto_fix_requeue(task, ts, entry, rv, branch, report, review_text)
-                return "AUTO-FIX"
-            PARKED.mkdir(parents=True, exist_ok=True)
-            (PARKED / f"{task.slug}.review.md").write_text(review_text, encoding="utf-8")
-            park(task, f"reviewer blocked it ({rv['reasons'].splitlines()[0][:200] if rv['reasons'] else 'no reason'});"
-                       f" review in {task.slug}.review.md. Branch {branch} kept."
-                       + C["auto_fix_park_note"].format(why=no_fix), report)
-            drop_fix_base(PARKED / task.path.name)
-            return "REVIEW-BLOCKED"
-        return None
+    rejected = _gate_stage(task, entry, wt, branch, report, stray, hooks_loaded, park_unmerged)
+    if rejected:
+        return rejected
 
     # A lane run: the reviewer reads the branch before integration (today's order). A merge-only
     # run: integration first, and the reviewer only once the merge is clean and its combined-tree
@@ -2949,68 +3021,28 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
 
         def before_land(iwt: Path, base: str, commit: str) -> str | None:
             progress["stage"] = "review"
-            held["stop"] = review_stops(review(iwt, f"{base}..{commit}", base, commit))
+            rv = _review_diff(task, state, ts, entry, branch, report, iwt, f"{base}..{commit}", base, commit)
+            held["stop"] = _review_stops(task, ts, entry, rv, branch, report, park_unmerged)
             progress["stage"] = "integration"
             return held["stop"]
     else:
         progress["stage"] = "review"
-        stopped = review_stops(review(wt))
+        stopped = _review_stops(task, ts, entry, _review_diff(task, state, ts, entry, branch, report, wt),
+                                branch, report, park_unmerged)
         if stopped:
             return stopped
 
     progress["stage"] = "integration"
     ts.pop("push", None)
-
-    def push():
-        # Master has just been fast-forwarded: write that down before the push, the archive moves
-        # and the worktree removal, which take seconds together. (Mini soak, seed 2, 3 Nov 2026: a
-        # tick killed in that window left a merge on master that state never recorded, and with
-        # the task already archived the next tick's reconcile had nothing to collect.)
-        progress["stage"] = "record"
-        ts["merge"] = "merged"
-        ts["integration"] = entry["integration"] = integ
-        state["done"][task.digest] = now().isoformat()
-        save_state(state)
-        progress["stage"] = "push"
-        refused = push_refused()
-        if refused:  # another repo with push off (config repos): never pushed, and said so
-            ts["push"] = refused
-            log(f"push {task.slug}: {refused}")
-        elif C.get("auto_push") and aftercare_on():
-            try:
-                import aftercare
-                pr: dict = {}
-                try:
-                    rep = report.relative_to(REPO).as_posix()
-                except ValueError:  # a report outside the repo: name only, never a local path
-                    rep = f".review/reports/{report.name}"
-                ts["push"] = aftercare.push(  # the target repo (aftercare: only its default branch)
-                    target().path, C, {"slug": task.slug, "title": task.title, "gate": entry.get("runner_gate", ""),
-                              "report": rep}, pr)
-                if pr:
-                    ts["pr"] = entry["pr"] = pr
-            except Exception as e:  # a push problem must never lose the merge
-                ts["push"] = f"push step crashed: {e}"
-            log(f"push {task.slug}: {ts['push']}")
-        progress["stage"] = "archive"
-
     integ: dict = {}
     touched = set(git("diff", "--name-only", f"{target().land_ref}...{branch}", check=False).stdout.split())
-    merge = integrate(task, branch, integ, on_merged=push, before_land=before_land)
+    merge = integrate(task, branch, integ, on_merged=lambda: _push_merged(task, state, ts, entry, report, integ, progress),
+                      before_land=before_land)
     ts["integration"] = entry["integration"] = integ
     if held.get("stop"):  # the reviewer stopped a clean, green merge: parked already
         log(f"merge {branch}: not landed: {held['stop']}")
         return held["stop"]
-    try:
-        # conflicts.py: learn title words -> files from a merge; after a merge conflict (or a red
-        # combined tree where both sides changed the same files) queue one <slug>-merge follow-up.
-        # This repo only: its file map and follow-up tasks are this repo's (another repo's conflict
-        # stays a merge by hand).
-        if target().home:
-            import conflicts
-            merge = conflicts.after_integrate(task, branch, merge, state, touched)
-    except Exception as e:  # recovery must never lose the merge outcome
-        log(f"conflicts: {e!r}")
+    merge = _after_integrate(task, state, branch, merge, touched)
     log(f"merge {branch}: {merge}")
     if merge.startswith("parked:"):
         ts.pop("merge", None)  # the park reason already says it; STATE NOW would list it twice
