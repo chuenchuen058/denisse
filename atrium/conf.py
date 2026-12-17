@@ -35,7 +35,7 @@ def path() -> Path:
 
 def _read() -> dict:
     with open(path(), encoding="utf-8-sig") as f:
-        return json.load(f)
+        return named(json.load(f))
 
 
 def _read_defaults() -> dict:
@@ -46,7 +46,62 @@ def _read_defaults() -> dict:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    return named(data) if isinstance(data, dict) else {}
+
+
+# -- names another part of Denisse owns ------------------------------------------------
+ROOT = Path(__file__).resolve().parents[1]
+_files: dict = {}  # path -> (mtime_ns, parsed JSON or None)
+
+
+def _json_file(p: Path):
+    """A JSON file, parsed once per change (None when missing or unreadable)."""
+    try:
+        stamp = p.stat().st_mtime_ns
+    except OSError:
+        return None
+    hit = _files.get(p)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    try:
+        with open(p, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = None
+    _files[p] = (stamp, data)
+    return data
+
+
+def names() -> dict:
+    """{word: name} from config_defaults.json "names": each a key path into another JSON file
+    in the repo (the study tutor's display name is tutor/tutor.json "name"), else its fallback."""
+    data = _json_file(DEFAULTS)
+    spec = (data.get("names") if isinstance(data, dict) else None) or {}
+    out = {}
+    for word, where in (spec.items() if isinstance(spec, dict) else ()):
+        if _note(word) or not isinstance(where, dict):
+            continue
+        node = _json_file(ROOT / where["file"]) if where.get("file") else None
+        for k in where.get("key") or []:
+            node = node.get(k) if isinstance(node, dict) else None
+        out[word] = node if isinstance(node, str) and node.strip() else str(where.get("fallback", ""))
+    return out
+
+
+def named(v, words: dict | None = None):
+    """v with every "{word}" of names() in its strings (not its keys) replaced."""
+    words = names() if words is None else words
+    if not words:
+        return v
+    if isinstance(v, str):
+        for word, name in words.items():
+            v = v.replace("{" + word + "}", name)
+        return v
+    if isinstance(v, dict):
+        return {k: named(x, words) for k, x in v.items()}
+    if isinstance(v, list):
+        return [named(x, words) for x in v]
+    return v
 
 
 def load() -> dict:

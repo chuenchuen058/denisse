@@ -702,7 +702,7 @@
      "gauge_ms": 1600,
      "tick_ms": 100
     },
-    "title": "Don's dive",
+    "title": "Prof's dive",
     "vars": {
      "deck-w": "680px",
      "ease": "cubic-bezier(.22, 1, .36, 1)",
@@ -755,12 +755,12 @@
      "best": "Best depth {best} m, {date}",
      "busy": {
       "again": "Putting that prompt back",
-      "answer": "Don is marking your answer",
+      "answer": "Prof is marking your answer",
       "expired": "Time is up",
       "load": "Finding today's dive",
-      "mark": "Don is marking again",
-      "next": "Don is writing the next prompt",
-      "start": "Don is drawing the dive"
+      "mark": "Prof is marking again",
+      "next": "Prof is writing the next prompt",
+      "start": "Prof is drawing the dive"
      },
      "count": "{n} of {of}",
      "depth": "{depth} m",
@@ -774,12 +774,12 @@
      "gauge_label": "Depth {depth} m of {max} m",
      "hint": "{key} to answer",
      "intro": {
-      "none": "{count} open prompts, {seconds} seconds each, one answer each. Don marks each one from your notes as you go. A deeper answer scores more, down to {max} m. One scored dive a day.",
+      "none": "{count} open prompts, {seconds} seconds each, one answer each. Prof marks each one from your notes as you go. A deeper answer scores more, down to {max} m. One scored dive a day.",
       "open": "Today's dive is drawn: {count} prompts, {seconds} seconds each.",
       "running": "Today's dive is under way: prompt {n} of {count} is next, {depth} m so far.",
       "unmarked": "{unmarked} answer(s) still to mark, {depth} m so far."
      },
-     "intro_head": "Don's dive",
+     "intro_head": "Prof's dive",
      "left": "{s}",
      "load_failed": "Can't reach the hub: {why}",
      "mark": "Mark again",
@@ -807,7 +807,7 @@
    },
    "page_words": {
     "answer_label": "Your answer",
-    "busy": "{action}: Don is on it",
+    "busy": "{action}: Prof is on it",
     "close": "Close",
     "depth": "{depth} m of {max} m",
     "failed": "The dive did not get through: {why}",
@@ -843,8 +843,8 @@
    "tick_ms": 200,
    "words": {
     "best": "best {best} m ({date})",
-    "busy": "Don is still on the last press; try again in a moment.",
-    "confirm_start": "Start today's dive?\n\n{count} open prompts, {seconds} s each, one answer each. Don marks each one from your notes as you go. One scored dive a day.",
+    "busy": "Prof is still on the last press; try again in a moment.",
+    "confirm_start": "Start today's dive?\n\n{count} open prompts, {seconds} s each, one answer each. Prof marks each one from your notes as you go. One scored dive a day.",
     "mark": "Mark again",
     "no_best": "no best depth yet",
     "off": "The Dive card is off (live.board.dive.on in atrium/config.json).",
@@ -1947,7 +1947,7 @@
    "lock_wait_s": 120,
    "on": false,
    "page_words": {
-    "busy": "{action}: Don is on it",
+    "busy": "{action}: Prof is on it",
     "failed": "That did not get through: {why}"
    },
    "said_s": 60,
@@ -1955,7 +1955,7 @@
     "again": "Again",
     "again_title": "Explain this step again",
     "answer": "Answer: {answer}",
-    "busy": "Don is still on the last press; try again in a moment.",
+    "busy": "Prof is still on the last press; try again in a moment.",
     "example": "Worked example: {problem}",
     "head": "{file}, page {page} of {pages} · {module} · {who}",
     "mark": "part {n}: {state}",
@@ -2634,7 +2634,7 @@
    "never_write": [
     ".obsidian"
    ],
-   "new_note": "---\nname: \"{date} claude hub\"\ndescription: \"Digest of the Claude hub chat (the one chat Chuen uses to run Denisse, Orchestra, Don and UROP) and of the laptop side on {date}, saved as it goes.\"\nupdated: {date}\ntype: chat\nsource: claude-hub\ndate: {date}\ntags: [chat, claude, hub]\n---\n\n# {date} Claude hub\n",
+   "new_note": "---\nname: \"{date} claude hub\"\ndescription: \"Digest of the Claude hub chat (the one chat Chuen uses to run Denisse, Orchestra, Prof and UROP) and of the laptop side on {date}, saved as it goes.\"\nupdated: {date}\ntype: chat\nsource: claude-hub\ndate: {date}\ntags: [chat, claude, hub]\n---\n\n# {date} Claude hub\n",
    "note": "Calendar/Chats/{month}/{date} claude hub.md",
    "time_format": "%H:%M",
    "writers": {
@@ -2923,7 +2923,7 @@
      ],
      "kind": "pages",
      "line": "- [[{stem}]]",
-     "title": "Don's pages changed"
+     "title": "Prof's pages changed"
     },
     {
      "auto": "auto",
@@ -3275,7 +3275,7 @@
     },
     {
      "colour": "#4fd1a5",
-     "label": "Don",
+     "label": "Prof",
      "lane": "local"
     }
    ],
@@ -3304,7 +3304,7 @@
       },
       {
        "pattern": "^CONSULT (?P<task>[^:]+):.*-> (?P<confidence>\\w+) confidence",
-       "text": "Don gave an opinion ({confidence} confidence): {title}"
+       "text": "Prof gave an opinion ({confidence} confidence): {title}"
       },
       {
        "pattern": "^REQUEUED (?P<task>[^:]+):",
@@ -3456,7 +3456,7 @@
      "activity": "Live activity",
      "credits": "Credits per task · today",
      "cursors": "Live · who's editing what",
-     "dive": "Don's dive",
+     "dive": "Prof's dive",
      "do_next": "Do next",
      "funds": "Who's trading what",
      "limits": "Limits & resets",
@@ -3469,7 +3469,7 @@
      "projects": "Active right now",
      "roadmaps": "Projects",
      "sponsors": "KCLMSoc sponsors",
-     "study": "Don's study",
+     "study": "Prof's study",
      "today": "Today",
      "tokens": "Tokens spent",
      "tree": "What to work on",
@@ -3889,7 +3889,7 @@
       },
       {
        "kind": "don",
-       "name": "Don"
+       "name": "Prof"
       },
       {
        "kind": "evals",

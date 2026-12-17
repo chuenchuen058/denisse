@@ -19,8 +19,10 @@ from unittest import mock
 from atrium import conf
 
 ROOT = Path(__file__).resolve().parent.parent
-RAW = json.loads(conf.DEFAULT.read_text(encoding="utf-8"))  # config.json as it is: overrides only
-REAL_DEFAULTS = json.loads(conf.DEFAULTS.read_text(encoding="utf-8"))
+# config.json as it is (overrides only) and the defaults file, each with its "{tutor}" words
+# named as conf names them on every read (config_defaults.json "names")
+RAW = conf.named(json.loads(conf.DEFAULT.read_text(encoding="utf-8")))
+REAL_DEFAULTS = conf.named(json.loads(conf.DEFAULTS.read_text(encoding="utf-8")))
 
 
 def full_config() -> dict:

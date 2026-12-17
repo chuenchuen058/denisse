@@ -15,7 +15,7 @@ import pathlib
 import unittest
 from unittest import mock
 
-from atrium import dive, run_claude
+from atrium import conf, dive, run_claude
 from atrium.test_board import BOARD, section
 from atrium.test_compact import BrowserBase, Fixture, tearDownModule as _close_browser
 from tutor import cards as tcards
@@ -25,7 +25,7 @@ from tutor import rules as trules
 from tutor.test_dive import COVERED, MARKING, fake_model, make_vault
 
 HERE = pathlib.Path(__file__).resolve().parent
-DEFAULTS = json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8"))["live"]["board"]["dive"]
+DEFAULTS = conf.named(json.loads((HERE / "config_defaults.json").read_text(encoding="utf-8")))["live"]["board"]["dive"]
 W, PW = DEFAULTS["words"], DEFAULTS["page_words"]
 TK = tconf.CONFIG["dive"]
 FIRST = TK["tiers"][0]
@@ -189,8 +189,8 @@ class CardTest(DiveBase):
         return tdive.load(self.paths)["days"].get(self.now.date().isoformat())
 
     def test_without_the_model_nothing_starts_and_the_line_says_what_to_open(self):
-        said = TK["say"]["no_model"].format(tutor="Don")
-        self.assertEqual(said, "Open the Ollama app so Don can write and mark your prompts.")
+        said = TK["say"]["no_model"].format(tutor=tconf.tutor_name())
+        self.assertEqual(said, f"Open the Ollama app so {tconf.tutor_name()} can write and mark your prompts.")
         self.model_up = False
         out = self.press("start")
         self.assertEqual((out["ok"], out["said"]), (False, said))
@@ -235,7 +235,7 @@ class CardTest(DiveBase):
         bad = self.press("again", n=2)
         self.assertEqual((bad["ok"], bad["dive"]["current"]["n"]), (False, 1))
         out = self.press("again", n=1)  # the page: its countdown ran out while the tab was hidden
-        self.assertEqual((out["ok"], out["said"]), (True, TK["say"]["again"].format(n=1, tutor="Don")))
+        self.assertEqual((out["ok"], out["said"]), (True, TK["say"]["again"].format(n=1, tutor=tconf.tutor_name())))
         v = out["dive"]
         self.assertEqual((v["current"], v["answered"], v["results"], v["left"]), (None, 0, [], TK["count"]))
         self.assertIn(f'>{W["resume"]}</button>', self.card())
@@ -364,7 +364,7 @@ class BrowserTest(Setup, BrowserBase):
             page.evaluate(HIDE, True)
             page.click("button[data-dive-act=start]")
             page.wait_for_function("t => document.querySelector('[data-dive-said]').textContent === t",
-                                   arg=TK["say"]["again"].format(n=1, tutor="Don"), timeout=10000)
+                                   arg=TK["say"]["again"].format(n=1, tutor=tconf.tutor_name()), timeout=10000)
             s = page.evaluate(STAGE)
             self.assertEqual((s["q"], s["out"], s["buttons"], s["go"]), (None, None, [], True))  # Carry on is back
             p = tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][0]
@@ -380,7 +380,7 @@ class BrowserTest(Setup, BrowserBase):
         page.wait_for_selector(".dv-out.marked")
 
     def test_without_the_model_the_card_says_what_to_open_and_shows_no_prompt(self):
-        said = TK["say"]["no_model"].format(tutor="Don")
+        said = TK["say"]["no_model"].format(tutor=tconf.tutor_name())
         self.press("start")  # a prompt is open from earlier
         self.model_up = False
         page = self.go()
