@@ -197,7 +197,9 @@ function run(exe, args, { cwd, stdin, env }) {
     if (job?.killed) return resolve({ code: -1, out: `job ${job.rec.id} was stopped: ${job.rec.error}`, ms: 0 });
     const start = Date.now();
     const argv = FAKE ? [process.env.AGENT_HUB_FAKE_CMD, exe, ...args] : [exe, ...args];
-    const child = spawn(process.execPath, argv, { cwd, windowsHide: true, env: { ...process.env, ...env } });
+    // A native program (python.exe for Don) runs as itself; the CLI agents are JS files run by node.
+    const native = !FAKE && /\.(exe|cmd|bat)$/i.test(exe);
+    const child = spawn(native ? exe : process.execPath, native ? args : argv, { cwd, windowsHide: true, env: { ...process.env, ...env } });
     job?.children.add(child);
     let out = "";
     const onData = (d) => { out += d; job?.log(d); };

@@ -27,6 +27,7 @@ from atrium.test_compact import BrowserBase, Fixture, tearDownModule as _close_b
 from atrium.test_dive import DEFAULTS, HIDE, Setup, TK
 from atrium.test_look import AA, contrast
 from tutor import cards as tcards
+from tutor import conf as tconf
 from tutor import dive as tdive
 from tutor.test_dive import MARKING, fake_model
 
@@ -414,7 +415,7 @@ class DiveTest(PageBase):
         self.assertEqual(self.look(page)["acts"], ["start"])
 
     def test_without_the_model_the_page_says_what_to_open_and_does_nothing_else(self):
-        said = TK["say"]["no_model"].format(tutor="Don")
+        said = TK["say"]["no_model"].format(tutor=tconf.tutor_name())
         self.model_up = False
         page = self.go()
         page.keyboard.press("Enter")
@@ -440,7 +441,7 @@ class DiveTest(PageBase):
         self.assertIsNone(tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][1]["shown_at"])
 
     def test_a_countdown_that_runs_out_in_a_hidden_tab_is_asked_again(self):
-        said = TK["say"]["again"].format(n=1, tutor="Don")
+        said = TK["say"]["again"].format(n=1, tutor=tconf.tutor_name())
         page = self.go()
         with mock.patch.dict(TK, seconds=1, grace_s=0):
             page.keyboard.press("Enter")

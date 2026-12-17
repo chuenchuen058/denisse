@@ -124,8 +124,19 @@ _SHORT_BEFORE = [
 ]
 # "Short": two or three sentences at most.
 _SHORT_WORDS = 45
-# The study tutor named as a word (tutor/tutor.json "name"), for the tutor_* cases (2026-11-05).
-_TUTOR = ["don ", "don.", "don:", "don,", "don'll", "don's", "don is", "don has", "don says", "don here"]
+# The study tutor named as a word (tutor/tutor.json "name", read here: Chuen renamed it on
+# 17 Dec 2026), for the tutor_* cases (2026-11-05). The endings keep it a word, never inside
+# a longer one ("don't" when it was Don).
+def _tutor_words() -> list[str]:
+    import json
+    import os
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tutor", "tutor.json"),
+              encoding="utf-8-sig") as f:
+        name = json.load(f)["name"].casefold()
+    return [name + end for end in (" ", ".", ":", ",", "'ll", "'s", " is", " has", " says", " here")]
+
+
+_TUTOR = _tutor_words()
 
 CASES = [
     {

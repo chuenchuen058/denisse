@@ -218,7 +218,7 @@ class ConfigTest(unittest.TestCase):
         ask = LP.Ask(slug="t", asked="auto", work="code-edit")
         self.assertNotIn(LP.choose(ask, self.R.C, LP.Live(**base)).lane, ("qwen", "deepseek"))
         later = at + dt.timedelta(hours=2)
-        limited = {l: later for l in ("claude", "codex", "copilot")}
+        limited = {l: later for l in ("claude", "codex", "copilot", "gemini")}  # gemini too: with a higher cap it is affordable
         pick = LP.choose(ask, self.R.C, LP.Live(**base, limited=limited))
         self.assertTrue(pick.available)
         self.assertIn(pick.lane, ("qwen", "deepseek"))

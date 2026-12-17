@@ -193,7 +193,7 @@ class ErrorLogTests(SessionFixture):
         path = errorlog.append(self.paths, [row], TODAY)
         first = self.read(path)
         lines = first.splitlines()
-        self.assertTrue(lines[0] == "---" and "# Don: error log" in lines)
+        self.assertTrue(lines[0] == "---" and f"# {conf.tutor_name()}: error log" in lines)
         self.assertIn("| Date | Module | Week | Problem | Mistake type | Fix |", lines)
         self.assertEqual(lines[-1], "| 2026-12-03 | Signals and Systems | 8 | DTFT of \\| a delta | sign | e^{-jw} not e^{jw} |")
         errorlog.append(self.paths, [dict(row, week=9)], TODAY)
