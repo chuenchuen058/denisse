@@ -692,16 +692,8 @@ def _remember_written(path: str) -> None:
         json.dump(seen, f, indent=2)
 
 
-def run(text: str, now: dt.datetime | None = None) -> str:
-    """Do the whole job for the module named in `text`. Returns what she says."""
-    now = now or dt.datetime.now()
-    today = now.date()
-    module = match_module(text)
-    if not module:
-        return _T["which_module_offer"].format(
-            question=WHICH_MODULE, modules=_join_or([m["name"] for m in known_modules()]))
-    job = _load(module, now)
-
+def _make_step(job: dict):
+    """The step runner for one job: reuse a finished step, retry, else fail."""
     def step(name, fn):
         if name in job["done"]:
             return job["done"][name]  # finished in an earlier, interrupted run
@@ -716,127 +708,146 @@ def run(text: str, now: dt.datetime | None = None) -> str:
         job["status"] = "failed"
         _save(job)
         raise RuntimeError(_T["step_failed"].format(step=name, detail=job["errors"][name].split(": ", 1)[-1]))
+    return step
+
+
+def find_deadline(module: str, today: dt.date) -> dict:
+    hits = [d for d in planner.coursework_deadlines(VAULT)
+            if d["module"] == module and d["due"] >= today]
+    if hits:
+        d = hits[0]
+        return {**d, "due": d["due"].isoformat()}
+    # No dated coursework (2026-11-04: "prep me for electromagnetism"
+    # failed 6/6 on this). The brief is still worth having -- the
+    # week notes, what's written up -- with the date said unknown,
+    # never guessed. The module's folder stands in for the note.
+    folder = _module_dir(module)
+    if not folder:
+        raise LookupError(_T["no_notes"].format(module=module))
+    return {"module": module, "code": _module_code(module), "due": None, "weight": "",
+            "brief_unread": False, "path": "", "folder": folder}
+
+
+def _deadline_module_dir(d: dict) -> str:
+    if not d["path"]:
+        return d["folder"]
+    module_dir = os.path.dirname(d["path"])
+    if os.path.basename(module_dir).lower() == _PATHS["coursework_dir"]:
+        module_dir = os.path.dirname(module_dir)
+    return module_dir
+
+
+def gather_data(job: dict, step, module: str, today: dt.date) -> dict:
+    """Read his notes and tasks (each a resumable step). Returns the facts."""
+    d = step("deadline", lambda: find_deadline(module, today))
+    cw = step("coursework", lambda: read_coursework(d["path"]) if d["path"]
+              else {"items": [], "feeds": [], "has_questions": False})
+    weeks = step("weeks", lambda: read_weeks(_deadline_module_dir(d)))
+    step("tasks", lambda: [{"text": t["text"], "due": str(t.get("due") or "")}
+                           for t in module_tasks(module, d.get("code", ""))])
+    focus = step("tutor", lambda: tutor_focus(module))
+    return {"deadline": d, "coursework": cw, "weeks": weeks, "focus": focus}
+
+
+def build_plan(module: str, facts: dict, listed_tasks: list, today: dt.date) -> list:
+    """The dated work list from the gathered facts: [(iso date or None, text)]."""
+    d, cw, weeks, focus = facts["deadline"], facts["coursework"], facts["weeks"], facts["focus"]
+    due = dt.date.fromisoformat(d["due"]) if d["due"] else None
+    by_week = {w["week"]: w for w in weeks}
+    work, written_up = [], set()
+    listed = " | ".join(t["text"].lower() for t in listed_tasks)
+    skip = re.compile(_P["skip_item"])
+
+    def write_up(w):
+        if re.search(_P["write_up_task"].replace("{week}", re.escape(str(w))), listed):
+            written_up.add(w)  # already on his task list -- don't add it twice
+        if w in by_week and not by_week[w]["written"] and w not in written_up:
+            written_up.add(w)
+            work.append({"text": _T["write_up_step"].format(
+                week=w, topic=by_week[w]["topic"] or _T["write_up_topic"]),
+                "weight": _S["write_up_weight"]})
+
+    if d["brief_unread"]:
+        work.append({"text": _T["read_brief_step"].format(module=module),
+                     "weight": _S["read_brief_weight"]})
+    work.extend(revise_steps(focus))  # weak topics first (the study tutor)
+    if not cw["has_questions"]:
+        # No question table to say which week each part needs: write
+        # up every gap among the weeks the note says feed it, first.
+        # No coursework note at all: every week not written up.
+        for w in (cw["feeds"] if d["path"] else sorted(by_week)):
+            write_up(w)
+    for i in prioritise(cw["items"], focus):
+        if i["done"] or skip.match(i["text"]):
+            continue
+        for w in i.get("weeks", []):
+            write_up(w)
+        label = (_T["question_step"].format(text=i["text"], topic=i["topic"], marks=i["marks"])
+                 if i.get("marks") else i["text"])
+        work.append({"text": label, "weight": i.get("marks", _S["default_weight"])})
+    return [(when.isoformat() if when else None, t) for when, t in schedule(work, today, due)]
+
+
+def write_brief(job: dict, module: str, today: dt.date) -> str:
+    """Write today's brief into Drafts; returns the path actually written."""
+    os.makedirs(DRAFTS, exist_ok=True)
+    path = os.path.join(DRAFTS, _PATHS["draft_name"].format(today=today, module=module))
+    # Today's brief again overwrites itself -- unless he has edited
+    # it since she wrote it. Then his version stays and hers is a copy.
+    if os.path.exists(path) and _hash(path) != _written().get(path):
+        stem, ext = os.path.splitext(path)
+        path = stem + _PATHS["draft_copy_suffix"] + ext
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(_brief_text(job, today, learner_shape(learner_beliefs())))
+    _remember_written(path)
+    return path
+
+
+def _write_and_check(job: dict, step, module: str, today: dt.date):
+    """Write the brief and read it back. Returns (path, failure reply or None)."""
+    path = step("write", lambda: write_brief(job, module, today))
+
+    def check():
+        problems = verify(path, job, today)
+        if problems:
+            raise ValueError(_T["problems"]["sep"].join(problems))
+        return True
 
     try:
-        def find_deadline():
-            hits = [d for d in planner.coursework_deadlines(VAULT)
-                    if d["module"] == module and d["due"] >= today]
-            if hits:
-                d = hits[0]
-                return {**d, "due": d["due"].isoformat()}
-            # No dated coursework (2026-11-04: "prep me for electromagnetism"
-            # failed 6/6 on this). The brief is still worth having -- the
-            # week notes, what's written up -- with the date said unknown,
-            # never guessed. The module's folder stands in for the note.
-            folder = _module_dir(module)
-            if not folder:
-                raise LookupError(_T["no_notes"].format(module=module))
-            return {"module": module, "code": _module_code(module), "due": None, "weight": "",
-                    "brief_unread": False, "path": "", "folder": folder}
-
-        d = step("deadline", find_deadline)
-        due = dt.date.fromisoformat(d["due"]) if d["due"] else None
-        cw = step("coursework", lambda: read_coursework(d["path"]) if d["path"]
-                  else {"items": [], "feeds": [], "has_questions": False})
-        if d["path"]:
-            module_dir = os.path.dirname(d["path"])
-            if os.path.basename(module_dir).lower() == _PATHS["coursework_dir"]:
-                module_dir = os.path.dirname(module_dir)
-        else:
-            module_dir = d["folder"]
-        weeks = step("weeks", lambda: read_weeks(module_dir))
-        step("tasks", lambda: [{"text": t["text"], "due": str(t.get("due") or "")}
-                               for t in module_tasks(module, d.get("code", ""))])
-        focus = step("tutor", lambda: tutor_focus(module))
-
-        def make_plan():
-            by_week = {w["week"]: w for w in weeks}
-            work, written_up = [], set()
-            listed = " | ".join(t["text"].lower() for t in job["done"]["tasks"])
-            skip = re.compile(_P["skip_item"])
-
-            def write_up(w):
-                if re.search(_P["write_up_task"].replace("{week}", re.escape(str(w))), listed):
-                    written_up.add(w)  # already on his task list -- don't add it twice
-                if w in by_week and not by_week[w]["written"] and w not in written_up:
-                    written_up.add(w)
-                    work.append({"text": _T["write_up_step"].format(
-                        week=w, topic=by_week[w]["topic"] or _T["write_up_topic"]),
-                        "weight": _S["write_up_weight"]})
-
-            if d["brief_unread"]:
-                work.append({"text": _T["read_brief_step"].format(module=module),
-                             "weight": _S["read_brief_weight"]})
-            work.extend(revise_steps(focus))  # weak topics first (the study tutor)
-            if not cw["has_questions"]:
-                # No question table to say which week each part needs: write
-                # up every gap among the weeks the note says feed it, first.
-                # No coursework note at all: every week not written up.
-                for w in (cw["feeds"] if d["path"] else sorted(by_week)):
-                    write_up(w)
-            for i in prioritise(cw["items"], focus):
-                if i["done"] or skip.match(i["text"]):
-                    continue
-                for w in i.get("weeks", []):
-                    write_up(w)
-                label = (_T["question_step"].format(text=i["text"], topic=i["topic"], marks=i["marks"])
-                         if i.get("marks") else i["text"])
-                work.append({"text": label, "weight": i.get("marks", _S["default_weight"])})
-            return [(when.isoformat() if when else None, t) for when, t in schedule(work, today, due)]
-
-        job["done"].setdefault("plan", None)
-        if job["done"]["plan"] is None:
-            job["done"]["plan"] = make_plan()
-            _save(job)
-
-        def write():
-            os.makedirs(DRAFTS, exist_ok=True)
-            path = os.path.join(DRAFTS, _PATHS["draft_name"].format(today=today, module=module))
-            # Today's brief again overwrites itself -- unless he has edited
-            # it since she wrote it. Then his version stays and hers is a copy.
-            if os.path.exists(path) and _hash(path) != _written().get(path):
-                stem, ext = os.path.splitext(path)
-                path = stem + _PATHS["draft_copy_suffix"] + ext
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(_brief_text(job, today, learner_shape(learner_beliefs())))
-            _remember_written(path)
-            return path
-
-        path = step("write", write)
-
-        def check():
-            problems = verify(path, job, today)
-            if problems:
-                raise ValueError(_T["problems"]["sep"].join(problems))
-            return True
-
-        try:
-            step("verify", check)
-        except RuntimeError as exc:
-            # One rewrite, then the truth.
-            job["done"].pop("write", None)
-            path = step("write", write)
-            problems = verify(path, job, today)
-            if problems:
-                job["status"] = "failed"
-                _save(job)
-                return _T["failed_check"].format(
-                    module=module, path=path,
-                    problems=_T["problems"]["sep"].join(problems)[:_L["failure_chars"]]) if path else str(exc)
-            job["done"]["verify"] = True
-
-        steps = [{"text": t if module.lower() in t.lower() else _T["task_prefix"].format(module=module, text=t),
-                  "due": _S["task_due"].format(when=dt.date.fromisoformat(w)) if w else ""}
-                 for w, t in job["done"]["plan"]]
-        existing = {t["text"].lower() for t in tasks.list_tasks()}
-        steps = [s for s in steps if s["text"].lower() not in existing]
-        question = planner.offer(steps)
-        job["done"]["offer"] = len(steps)
-        job["status"] = "done"
-        _save(job)
+        step("verify", check)
     except RuntimeError as exc:
-        return _T["could_not_finish"].format(module=module, error=exc)
+        # One rewrite, then the truth.
+        job["done"].pop("write", None)
+        path = step("write", lambda: write_brief(job, module, today))
+        problems = verify(path, job, today)
+        if problems:
+            job["status"] = "failed"
+            _save(job)
+            return path, _T["failed_check"].format(
+                module=module, path=path,
+                problems=_T["problems"]["sep"].join(problems)[:_L["failure_chars"]]) if path else str(exc)
+        job["done"]["verify"] = True
+    return path, None
 
+
+def _offer_steps(job: dict, module: str):
+    """Offer the plan as tasks (minus ones he already has); returns the question."""
+    steps = [{"text": t if module.lower() in t.lower() else _T["task_prefix"].format(module=module, text=t),
+              "due": _S["task_due"].format(when=dt.date.fromisoformat(w)) if w else ""}
+             for w, t in job["done"]["plan"]]
+    existing = {t["text"].lower() for t in tasks.list_tasks()}
+    steps = [s for s in steps if s["text"].lower() not in existing]
+    question = planner.offer(steps)
+    job["done"]["offer"] = len(steps)
+    job["status"] = "done"
+    _save(job)
+    return question
+
+
+def build_reply(job: dict, module: str, facts: dict, path: str, today: dt.date, question) -> str:
+    """What she says back, from the finished job."""
+    d, cw, weeks = facts["deadline"], facts["coursework"], facts["weeks"]
+    due = dt.date.fromisoformat(d["due"]) if d["due"] else None
     todo = [i for i in cw["items"] if not i["done"]]
     plan = job["done"]["plan"]
     rel = os.path.relpath(path, VAULT)
@@ -858,3 +869,28 @@ def run(text: str, now: dt.datetime | None = None) -> str:
     if job.get("resumed"):
         say.append(reply["resumed"])
     return reply["sep"].join(say) + (reply["question"].format(question=question) if question else "")
+
+
+def run(text: str, now: dt.datetime | None = None) -> str:
+    """Do the whole job for the module named in `text`. Returns what she says."""
+    now = now or dt.datetime.now()
+    today = now.date()
+    module = match_module(text)
+    if not module:
+        return _T["which_module_offer"].format(
+            question=WHICH_MODULE, modules=_join_or([m["name"] for m in known_modules()]))
+    job = _load(module, now)
+    step = _make_step(job)
+    try:
+        facts = gather_data(job, step, module, today)
+        job["done"].setdefault("plan", None)
+        if job["done"]["plan"] is None:
+            job["done"]["plan"] = build_plan(module, facts, job["done"]["tasks"], today)
+            _save(job)
+        path, failed = _write_and_check(job, step, module, today)
+        if failed:
+            return failed
+        question = _offer_steps(job, module)
+    except RuntimeError as exc:
+        return _T["could_not_finish"].format(module=module, error=exc)
+    return build_reply(job, module, facts, path, today, question)
