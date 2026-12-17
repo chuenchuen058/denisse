@@ -1,0 +1,30 @@
+{
+  "_note": "Search space and print constraints for the tendon tail. Edit values here; code has no literals. Lengths in mm, angles in degrees.",
+  "model": "planar_constant_pulley",
+  "targets": {
+    "total_length_mm": [250, 300, 350, 400],
+    "min_tip_sweep_deg": 150,
+    "min_tip_reach_ratio": 0.0
+  },
+  "search": {
+    "segment_count": [4, 5, 6, 7, 8, 9, 10, 12],
+    "joint_pulley_radius_mm": [6, 8, 10],
+    "drive_to_joint_pulley_ratio": [1.0, 1.5, 2.0, 2.5, 3.0]
+  },
+  "limits": {
+    "servo_range_deg": 180,
+    "max_joint_angle_deg": 30,
+    "min_segment_length_mm": 20,
+    "max_segment_length_mm": 120,
+    "min_joint_pulley_clearance_mm": 2,
+    "segment_half_width_mm": 12,
+    "max_tendon_pull_mm": 80
+  },
+  "score_weights": {
+    "sweep_utilisation": 1.0,
+    "fewer_segments": 0.3,
+    "smoothness": 0.5,
+    "servo_margin": 0.3
+  },
+  "samples_for_curve": 5
+}
