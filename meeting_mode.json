@@ -14,22 +14,39 @@
     "keep_audio": false
   },
   "notes": {
-    "_about": "Where notes go, under the vault root (DENISSE_VAULT or settings). Names are strftime formats; headings are the note's section titles.",
-    "folder": "Meetings",
-    "file_format": "%Y-%m-%d %H%M",
-    "date_format": "%Y-%m-%d %H:%M",
+    "_about": "The vault note's format (decided for Chuen, 17 Dec 2026): <folder>/<file_format> <title>.md with frontmatter name, description, date, updated, people, tags; body Summary, Decisions, Actions (owner, due) and a link to the transcript, which is its own note in transcript_folder. Folders are under the vault root (DENISSE_VAULT or settings); file_format/date_format are strftime formats. description is used when the model gives none; {title} and {date} are filled in. action_format fills {task}, {owner} and {due}.",
+    "folder": "Calendar/Meetings",
+    "transcript_folder": "Calendar/Meetings/Transcripts",
+    "transcript_suffix": " transcript",
+    "file_format": "%Y-%m-%d",
+    "date_format": "%Y-%m-%d",
+    "consent_format": "%Y-%m-%d %H:%M",
     "default_title": "Meeting",
+    "description": "Notes from the meeting \"{title}\" on {date}.",
     "heading_summary": "Summary",
-    "heading_actions": "Action points",
+    "heading_decisions": "Decisions",
+    "heading_actions": "Actions",
     "heading_transcript": "Transcript",
+    "action_format": "- [ ] {task} (owner: {owner}; due: {due})",
+    "no_owner": "unassigned",
+    "no_due": "no date set",
+    "no_summary": "Nothing was said that could be summarised.",
+    "no_decisions": "None noted.",
     "no_actions": "None noted.",
-    "tag": "meeting"
+    "no_transcript": "Nothing was transcribed.",
+    "tags": [
+      "meeting"
+    ],
+    "transcript_tags": [
+      "meeting",
+      "transcript"
+    ]
   },
   "summary": {
-    "_about": "The local model call that turns the transcript into a summary and action points. job is a local_llm.json job name; model is a models key in config.json; max_chars trims a long transcript before the call.",
+    "_about": "The local model call that turns the transcript into a description, summary, decisions and actions. job is a local_llm.json job name; model is a models key in config.json; max_chars trims a long transcript before the call.",
     "job": "meeting_notes",
     "model": "chat",
     "max_chars": 18000,
-    "prompt": "Below is the transcript of a meeting titled \"{title}\". Reply with JSON only: {\"summary\": \"a short paragraph\", \"action_points\": [\"one action, with who if said\"]}. Use only what was said; do not invent actions.\n\nTranscript:\n{transcript}"
+    "prompt": "Below is the transcript of a meeting titled \"{title}\". Reply with JSON only: {\"description\": \"one sentence on what the meeting was about\", \"summary\": \"a short paragraph\", \"decisions\": [\"one decision that was made\"], \"actions\": [{\"task\": \"one action\", \"owner\": \"who will do it, or empty\", \"due\": \"when, or empty\"}]}. Use only what was said; do not invent decisions, actions, owners or dates.\n\nTranscript:\n{transcript}"
   }
 }

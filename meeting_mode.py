@@ -11,9 +11,13 @@ are all shown through `notify`, so a recording is never silent.
 The three heavy parts are injected so tests record nothing and call no
 model: `recorder` (start()/stop() -> audio path), `transcriber` (audio path ->
 text; default stt_whisper.transcribe_file) and `summariser` (transcript ->
-{"summary", "action_points"}; default a local_llm job). Words, folder names,
-limits and the prompt live in meeting_mode.json (AGENTS.md Rule 0), checked
-against meeting_mode.defaults.json.
+{"description", "summary", "decisions", "actions"}; default a local_llm job).
+Words, folder names, the note format, limits and the prompt live in
+meeting_mode.json (AGENTS.md Rule 0), checked against
+meeting_mode.defaults.json. The note is <folder>/<date> <title>.md with
+frontmatter name, description, date, updated, people, tags and sections
+Summary, Decisions, Actions (owner, due) and a link to the transcript, which
+is its own note so the meeting note stays short.
 
 Not wired into the tray or the brain's tools yet: this is the engine.
 """
@@ -48,19 +52,39 @@ def _safe_name(text: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text).strip(" .") or "meeting"
 
 
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _parse_summary(raw: str) -> dict:
-    """The model's JSON reply -> {"summary", "action_points"}; tolerant of prose around it."""
+    """The model's JSON reply -> {"description", "summary", "decisions", "actions"}.
+
+    Tolerant of prose around the JSON, a missing key, and an action given as
+    plain text instead of {"task", "owner", "due"}.
+    """
     m = re.search(r"\{.*\}", raw or "", re.S)
     try:
         data = json.loads(m.group(0)) if m else {}
     except ValueError:
         data = {}
-    summary = data.get("summary") if isinstance(data, dict) else None
-    actions = data.get("action_points") if isinstance(data, dict) else None
-    if not isinstance(actions, list):
-        actions = []
-    return {"summary": summary.strip() if isinstance(summary, str) else (raw or "").strip(),
-            "action_points": [str(a).strip() for a in actions if str(a).strip()]}
+    if not isinstance(data, dict):
+        data = {}
+    summary = data.get("summary")
+    decisions = data.get("decisions")
+    actions = data.get("actions")
+    out_actions = []
+    for a in actions if isinstance(actions, list) else []:
+        if isinstance(a, dict):
+            item = {"task": _text(a.get("task")), "owner": _text(a.get("owner")), "due": _text(a.get("due"))}
+        else:
+            item = {"task": str(a).strip(), "owner": "", "due": ""}
+        if item["task"]:
+            out_actions.append(item)
+    return {"description": _text(data.get("description")),
+            "summary": summary.strip() if isinstance(summary, str) else ("" if m and data else (raw or "").strip()),
+            "decisions": [str(d).strip() for d in (decisions if isinstance(decisions, list) else [])
+                          if str(d).strip()],
+            "actions": out_actions}
 
 
 def default_summariser(transcript: str, title: str, cfg: dict) -> dict:
@@ -158,8 +182,7 @@ class Meeting:
         audio = self.recorder.stop()
         try:
             transcript = (self.transcriber(audio) or "").strip()
-            result = self.summariser(transcript, self.title) if transcript else {
-                "summary": "", "action_points": []}
+            result = self.summariser(transcript, self.title) if transcript else {}
         finally:
             if audio and not self.cfg["recording"]["keep_audio"]:
                 try:
@@ -175,25 +198,61 @@ class Meeting:
         import settings
         return settings.vault()
 
-    def write_note(self, transcript: str, result: dict) -> Path:
-        n = self.cfg["notes"]
-        when = self.started_at or self.clock()
-        folder = Path(self.vault_dir()) / n["folder"]
-        folder.mkdir(parents=True, exist_ok=True)
-        stem = _safe_name(f"{when.strftime(n['file_format'])} {self.title}")
-        path, i = folder / f"{stem}.md", 2
-        while path.exists():  # never overwrite an earlier note
-            path = folder / f"{stem} ({i}).md"
+    def _free_stem(self, folders, stem: str) -> str:
+        """stem, or "stem (2)", ... so neither the note nor its transcript overwrites an earlier one."""
+        n, candidate, i = self.cfg["notes"], stem, 2
+        while any((f / f"{candidate}{suffix}.md").exists()
+                  for f, suffix in ((folders[0], ""), (folders[1], n["transcript_suffix"]))):
+            candidate = f"{stem} ({i})"
             i += 1
-        actions = result.get("action_points") or []
-        lines = ["---", f"title: {json.dumps(self.title)}",
-                 f"date: {when.strftime(n['date_format'])}", f"tags: [{n['tag']}]"]
-        if self.people:
-            lines.append("participants: " + json.dumps(self.people))
-        lines.append(f"consent_given: {self.consented_at.strftime(n['date_format'])}")
-        lines += ["---", "", f"# {self.title}", "", f"## {n['heading_summary']}", "",
-                  result.get("summary") or "", "", f"## {n['heading_actions']}", ""]
-        lines += [f"- [ ] {a}" for a in actions] or [n["no_actions"]]
-        lines += ["", f"## {n['heading_transcript']}", "", transcript, ""]
+        return candidate
+
+    @staticmethod
+    def _frontmatter(fields: dict) -> list:
+        # json.dumps gives YAML-valid quoted strings and flow lists.
+        return ["---"] + [f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in fields.items()] + ["---"]
+
+    def write_note(self, transcript: str, result: dict) -> Path:
+        """Write <folder>/<date> <title>.md and, if anything was said, its transcript note."""
+        n = self.cfg["notes"]
+        result = result or {}
+        when = self.started_at or self.clock()
+        date = when.strftime(n["date_format"])
+        vault = Path(self.vault_dir())
+        folder, tfolder = vault / n["folder"], vault / n["transcript_folder"]
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = self._free_stem((folder, tfolder),
+                               _safe_name(f"{when.strftime(n['file_format'])} {self.title}"))
+        description = (_text(result.get("description"))
+                       or n["description"].replace("{title}", self.title).replace("{date}", date))
+
+        if transcript:
+            tfolder.mkdir(parents=True, exist_ok=True)
+            tname = f"{stem}{n['transcript_suffix']}"
+            tlines = self._frontmatter({
+                "name": tname, "description": description, "date": date, "updated": date,
+                "people": self.people, "tags": n["transcript_tags"],
+                "consent_given": self.consented_at.strftime(n["consent_format"])})
+            tlines += ["", f"# {tname}", "", f"[[{stem}]]", "", transcript, ""]
+            (tfolder / f"{tname}.md").write_text("\n".join(tlines), encoding="utf-8")
+            transcript_line = f"[[{tname}]]"
+        else:
+            transcript_line = n["no_transcript"]
+
+        decisions = result.get("decisions") or []
+        actions = [n["action_format"].replace("{task}", a["task"])
+                   .replace("{owner}", a.get("owner") or n["no_owner"])
+                   .replace("{due}", a.get("due") or n["no_due"])
+                   for a in result.get("actions") or []]
+        lines = self._frontmatter({"name": stem, "description": description, "date": date,
+                                   "updated": date, "people": self.people, "tags": n["tags"]})
+        lines += ["", f"# {self.title}", "",
+                  f"## {n['heading_summary']}", "", _text(result.get("summary")) or n["no_summary"], "",
+                  f"## {n['heading_decisions']}", ""]
+        lines += [f"- {d}" for d in decisions] or [n["no_decisions"]]
+        lines += ["", f"## {n['heading_actions']}", ""]
+        lines += actions or [n["no_actions"]]
+        lines += ["", f"## {n['heading_transcript']}", "", transcript_line, ""]
+        path = folder / f"{stem}.md"
         path.write_text("\n".join(lines), encoding="utf-8")
         return path
