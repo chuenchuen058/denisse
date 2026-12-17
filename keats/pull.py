@@ -469,6 +469,126 @@ def contract(vault, config):
     return {"errors": errors, "text": o["contract"].format(errors=errors)}
 
 
+def load_manifest(manifest_path):
+    """The vault's KEATS manifest, read and checked: a courses mapping and a captured name list."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    if (not isinstance(manifest.get("courses"), dict) or not manifest["courses"]
+            or not isinstance(manifest.get("captured"), list)
+            or not all(isinstance(n, str) for n in manifest["captured"])):
+        raise ValueError("Manifest needs courses mapping and captured filename list")
+    return manifest
+
+
+class Pull:
+    """One pull's running tally: what it planned, filed, wrote and still owes a week-note link,
+    its first failure and the vault contract's verdict. Shared by the steps of run()."""
+
+    def __init__(self):
+        self.planned, self.added, self.touched, self.owed, self.reserved = [], [], [], [], set()
+        self.failure, self.checked = None, None
+
+
+def plan_target(vault, manifest_path, resource, reserved, config):
+    """(week folder, file path) a resource is filed at: inside the vault, never an existing name."""
+    folder = conf.inside(vault, manifest_path.parent.relative_to(vault) / resource.module, config)
+    week_dir = conf.inside(vault, folder.relative_to(vault) /
+                           config["paths"]["week"].format(week=resource.week), config)
+    target = unique(conf.inside(vault, week_dir.relative_to(vault) /
+                    destination_name(resource, config), config), reserved, config)
+    return week_dir, target
+
+
+def file_download(browser, resource, target, week_dir, profile, config):
+    """Download into a staging folder, check it, and copy it to target (never overwriting)."""
+    # Stage outside Downloads; auto_organize cannot race this file.
+    with tempfile.TemporaryDirectory(dir=profile) as staging:
+        payload = Path(staging) / target.name
+        browser.download(resource.url, payload)
+        if not payload.is_file() or not payload.stat().st_size:
+            raise ValueError("Empty download: " + resource.original)
+        check_magic(payload, resource, config)
+        week_dir.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output, payload.open("rb") as source:
+            try:
+                shutil.copyfileobj(source, output)
+            except Exception:
+                output.close()
+                target.unlink()
+                raise
+
+
+def collect(pull, vault, profile, manifest_path, manifest, captured, config, log, *, dry, week,
+            unattended, browser_factory, say, clock, started):
+    """Discover every course in KEATS, then plan (dry) or file each new eligible resource."""
+    cache = load_cache(profile, config)
+    try:
+        deadline = Deadline(config, clock, started)
+        with browser_factory(config, unattended=unattended, say=say, deadline=deadline) as raw:
+            browser = Budget(raw, deadline)
+            # Discover all courses before writing, so parser/login errors cannot
+            # make a partially scanned run appear complete.
+            resources = list(discover(browser, manifest, config, cache=cache, log=log.line))
+            for resource in resources:
+                if resource.original in captured or not eligible(resource, config):
+                    continue
+                if week is not None and resource.week != week:
+                    continue
+                week_dir, target = plan_target(vault, manifest_path, resource, pull.reserved, config)
+                pull.planned.append(target)
+                if dry:
+                    log.line("planned", path=target.relative_to(vault).as_posix())
+                else:
+                    file_download(browser, resource, target, week_dir, profile, config)
+                    pull.touched.append(target)
+                    pull.added.append(resource.original)
+                    pull.owed.append({"path": target.relative_to(vault).as_posix(),
+                                      "module": resource.module, "week": resource.week,
+                                      "keats_week": resource.keats_week})
+                    log.line("file", path=target.relative_to(vault).as_posix())
+                captured.add(resource.original)
+    finally:
+        save_cache(profile, config, cache)
+
+
+def settle(pull, vault, manifest_path, earlier, week, now, config, log, checker):
+    """After the downloads (not dry): capture the filed files in the manifest with their links owed,
+    write the week-note links (this run's and earlier pulls'), clear what settled, run the contract."""
+    if pull.added or pull.failure is None:
+        # Read again immediately before editing: retain concurrent edits and
+        # unknown manifest metadata; captured remains original names. First, so a
+        # note that cannot be written never leaves filed files uncaptured.
+        latest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        latest["captured"] = list(dict.fromkeys([*latest["captured"], *pull.added]))
+        # The new files' links are owed in the same write that captures them: a
+        # note that then fails (or a crash) is retried by the next pull.
+        set_pending(latest, pull.owed, set(), config)
+        if pull.failure is None and week is None:
+            latest["last_sync"] = now.date().isoformat()
+        atomic_json(manifest_path, latest)
+        pull.touched.append(manifest_path)
+    if earlier:
+        log.line("note_retry", n=len(earlier))
+    have = {e["path"] for e in earlier}
+    settled, wrote, trouble = reconcile(
+        vault, manifest_path, [*earlier, *(e for e in pull.owed if e["path"] not in have)],
+        now, config, log, pull.touched)
+    pull.failure = pull.failure or trouble
+    if settled:
+        try:  # not cleared: the next pull finds the links there and adds none
+            latest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            set_pending(latest, [], settled, config)
+            atomic_json(manifest_path, latest)
+            pull.touched.append(manifest_path)
+        except Exception as exc:
+            pull.failure = pull.failure or exc
+    if pull.added or wrote:
+        pull.checked = checker(vault, config)
+        if pull.checked:
+            log.line("contract", text=pull.checked["text"])
+            if pull.checked["errors"] and (config.get("contract") or {}).get("fail_on_errors"):
+                pull.failure = pull.failure or RuntimeError(pull.checked["text"])
+
+
 def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
         browser_factory=session, recorder=record, notifier=notify, ingester=start_ingest,
         checker=contract, say=print, clock=time.monotonic):
@@ -479,8 +599,7 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
     vault, profile = Path(vault).resolve(), conf.profile(config)
     manifest_path = conf.inside(vault, config["paths"]["manifest"], config)
     o = config["output"]
-    added, planned, touched, reserved, owed, earlier = [], [], [], set(), [], []
-    failure, checked = None, None
+    pull, earlier = Pull(), []
     with exclusive(profile, config):
         log = RunLog(profile, config)
         log.state(state="running", pid=os.getpid(), started=now.isoformat(timespec="seconds"),
@@ -489,116 +608,34 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
                  week=o["week_suffix"].format(week=week) if week is not None else "")
         try:
             try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-                if (not isinstance(manifest.get("courses"), dict) or not manifest["courses"]
-                        or not isinstance(manifest.get("captured"), list)
-                        or not all(isinstance(n, str) for n in manifest["captured"])):
-                    raise ValueError("Manifest needs courses mapping and captured filename list")
-                captured = set(manifest["captured"])
+                manifest = load_manifest(manifest_path)
                 # Links an earlier pull filed the file for but could not write: retried below
                 # even when KEATS cannot be reached (no download needed). week: that week's only.
                 earlier = [e for e in pending_entries(manifest, config)
                            if week is None or e["week"] == week]
-                cache = load_cache(profile, config)
-                try:
-                    deadline = Deadline(config, clock, started)
-                    with browser_factory(config, unattended=unattended, say=say,
-                                         deadline=deadline) as raw:
-                        browser = Budget(raw, deadline)
-                        # Discover all courses before writing, so parser/login errors cannot
-                        # make a partially scanned run appear complete.
-                        resources = list(discover(browser, manifest, config, cache=cache, log=log.line))
-                        for resource in resources:
-                            if resource.original in captured or not eligible(resource, config):
-                                continue
-                            if week is not None and resource.week != week:
-                                continue
-                            folder = conf.inside(vault, manifest_path.parent.relative_to(vault) / resource.module, config)
-                            week_dir = conf.inside(vault, folder.relative_to(vault) /
-                                                   config["paths"]["week"].format(week=resource.week), config)
-                            target = unique(conf.inside(vault, week_dir.relative_to(vault) /
-                                            destination_name(resource, config), config), reserved, config)
-                            planned.append(target)
-                            if dry:
-                                log.line("planned", path=target.relative_to(vault).as_posix())
-                            else:
-                                # Stage outside Downloads; auto_organize cannot race this file.
-                                with tempfile.TemporaryDirectory(dir=profile) as staging:
-                                    payload = Path(staging) / target.name
-                                    browser.download(resource.url, payload)
-                                    if not payload.is_file() or not payload.stat().st_size:
-                                        raise ValueError("Empty download: " + resource.original)
-                                    check_magic(payload, resource, config)
-                                    week_dir.mkdir(parents=True, exist_ok=True)
-                                    with target.open("xb") as output, payload.open("rb") as source:
-                                        try:
-                                            shutil.copyfileobj(source, output)
-                                        except Exception:
-                                            output.close()
-                                            target.unlink()
-                                            raise
-                                touched.append(target)
-                                added.append(resource.original)
-                                owed.append({"path": target.relative_to(vault).as_posix(),
-                                             "module": resource.module, "week": resource.week,
-                                             "keats_week": resource.keats_week})
-                                log.line("file", path=target.relative_to(vault).as_posix())
-                            captured.add(resource.original)
-                finally:
-                    save_cache(profile, config, cache)
+                collect(pull, vault, profile, manifest_path, manifest, set(manifest["captured"]),
+                        config, log, dry=dry, week=week, unattended=unattended,
+                        browser_factory=browser_factory, say=say, clock=clock, started=started)
             except Exception as exc:
-                failure = exc
+                pull.failure = exc
             try:
                 if not dry:
-                    if added or failure is None:
-                        # Read again immediately before editing: retain concurrent edits and
-                        # unknown manifest metadata; captured remains original names. First, so a
-                        # note that cannot be written never leaves filed files uncaptured.
-                        latest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-                        latest["captured"] = list(dict.fromkeys([*latest["captured"], *added]))
-                        # The new files' links are owed in the same write that captures them: a
-                        # note that then fails (or a crash) is retried by the next pull.
-                        set_pending(latest, owed, set(), config)
-                        if failure is None and week is None:
-                            latest["last_sync"] = now.date().isoformat()
-                        atomic_json(manifest_path, latest)
-                        touched.append(manifest_path)
-                    if earlier:
-                        log.line("note_retry", n=len(earlier))
-                    have = {e["path"] for e in earlier}
-                    settled, wrote, trouble = reconcile(
-                        vault, manifest_path, [*earlier, *(e for e in owed if e["path"] not in have)],
-                        now, config, log, touched)
-                    failure = failure or trouble
-                    if settled:
-                        try:  # not cleared: the next pull finds the links there and adds none
-                            latest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-                            set_pending(latest, [], settled, config)
-                            atomic_json(manifest_path, latest)
-                            touched.append(manifest_path)
-                        except Exception as exc:
-                            failure = failure or exc
-                    if added or wrote:
-                        checked = checker(vault, config)
-                        if checked:
-                            log.line("contract", text=checked["text"])
-                            if checked["errors"] and (config.get("contract") or {}).get("fail_on_errors"):
-                                failure = failure or RuntimeError(checked["text"])
+                    settle(pull, vault, manifest_path, earlier, week, now, config, log, checker)
                 seconds = clock() - started
-                count = len(planned) if dry else len(added)
-                if added:
+                count = len(pull.planned) if dry else len(pull.added)
+                if pull.added:
                     try:
-                        notifier(len(added), config)
+                        notifier(len(pull.added), config)
                     except Exception as exc:
-                        failure = failure or exc
+                        pull.failure = pull.failure or exc
                 if not dry:  # a dry run writes nothing in the vault: no handoff line, no commit
-                    recorder(vault, config, now, count, dry, seconds, failure, touched)
+                    recorder(vault, config, now, count, dry, seconds, pull.failure, pull.touched)
             except Exception as exc:
-                if failure:
-                    raise RuntimeError(f"{failure}; finalizing pull also failed: {exc}") from exc
+                if pull.failure:
+                    raise RuntimeError(f"{pull.failure}; finalizing pull also failed: {exc}") from exc
                 raise
-            if failure:
-                raise failure
+            if pull.failure:
+                raise pull.failure
             if not dry and (ingest or config["ingest"]["enabled"]):
                 ingester(vault, profile, [title(m, config) for m in manifest["courses"].values()], config)
         except Exception as exc:
@@ -607,23 +644,26 @@ def run(config, vault, *, dry=False, ingest=False, unattended=False, week=None,
             log.state(state="login" if isinstance(exc, LoginRequired) else "failed", pid=os.getpid(),
                       started=now.isoformat(timespec="seconds"), dry=dry, week=week,
                       finished=dt.datetime.now().isoformat(timespec="seconds"),
-                      count=len(planned) if dry else len(added), said=str(exc),
-                      contract=checked["text"] if checked else None)
+                      count=len(pull.planned) if dry else len(pull.added), said=str(exc),
+                      contract=pull.checked["text"] if pull.checked else None)
             log.close()
             raise
-        result = {"count": count, "seconds": clock() - started,
-                  "dry": dry, "files": [str(p) for p in planned]}
-        summary = o["summary"].format(**{**result, "dry": o["dry_suffix"] if dry else ""})
-        log.line("done", count=count, dry=o["dry_suffix"] if dry else "", seconds=result["seconds"])
-        log.state(state="done", pid=os.getpid(), started=now.isoformat(timespec="seconds"), dry=dry,
-                  week=week, finished=dt.datetime.now().isoformat(timespec="seconds"), count=count,
-                  said=summary, contract=checked["text"] if checked else None)
-        log.close()
-        say(summary)
-        if checked:
-            say("  " + checked["text"])
-        for path in planned:
-            say(o["file"].format(path=path.relative_to(vault).as_posix()))
-        return result
+        return report(pull, vault, count, dry, week, now, config, log, say, clock() - started)
 
 
+def report(pull, vault, count, dry, week, now, config, log, say, seconds):
+    """A finished pull: its last log line and state, the summary said, and the result returned."""
+    o = config["output"]
+    result = {"count": count, "seconds": seconds, "dry": dry, "files": [str(p) for p in pull.planned]}
+    summary = o["summary"].format(**{**result, "dry": o["dry_suffix"] if dry else ""})
+    log.line("done", count=count, dry=o["dry_suffix"] if dry else "", seconds=result["seconds"])
+    log.state(state="done", pid=os.getpid(), started=now.isoformat(timespec="seconds"), dry=dry,
+              week=week, finished=dt.datetime.now().isoformat(timespec="seconds"), count=count,
+              said=summary, contract=pull.checked["text"] if pull.checked else None)
+    log.close()
+    say(summary)
+    if pull.checked:
+        say("  " + pull.checked["text"])
+    for path in pull.planned:
+        say(o["file"].format(path=path.relative_to(vault).as_posix()))
+    return result
