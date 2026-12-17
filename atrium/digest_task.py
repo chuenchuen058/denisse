@@ -1,6 +1,7 @@
 """Entry point for the hourly scheduled task: pythonw <repo>/atrium/digest_task.py
 Puts the repo on sys.path itself (a scheduled task has no useful working directory),
-runs the digest, then the weekly project digests (digest.weekly), then the autopilot's overnight
+runs the digest, then the weekly project digests (digest.weekly), the weekly results digest
+(digest.results, atrium/results.py), then the autopilot's overnight
 summary (digest.morning, once a day), and appends the outcome -- or the error -- to the vault's digest log
 (atrium/config.json "install_digest" -> "log_file"): pythonw has no console to print to."""
 import datetime as dt
@@ -9,7 +10,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from atrium import conf, digest, handoff  # noqa: E402
+from atrium import conf, digest, handoff, results  # noqa: E402
 import no_window  # noqa: E402  pythonw: the hourly run opens no console window for its children
 
 no_window.install()
@@ -31,7 +32,7 @@ def main(argv=None) -> int:
         return 0
     msgs, code = [], 0
     # the weekly digests: once per project and week; the overnight summary: once a day; the rest of the hours say so
-    for step in (digest.run, digest.weekly, digest.morning):
+    for step in (digest.run, digest.weekly, results.run, digest.morning):
         try:
             msgs.append(step())
         except Exception:  # noqa: BLE001 -- logged; the next hour tries again

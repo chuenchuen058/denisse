@@ -9,6 +9,8 @@
   digest --weekly [--week YYYY-MM-DD] [--dry]
                          save each project's digest of the last finished week (or the week of
                          that date), once per project and week
+  digest --results [--week YYYY-MM-DD] [--dry]
+                         save the weekly results digest (what got measured or shipped, with numbers)
   digest --morning [--dry]
                          after a night with idle refills, what Orchestra's autopilot picked
                          and how it went, once a day into the day's chat note
@@ -45,6 +47,7 @@ def main(argv=None) -> int:
     dg.add_argument("--weekly", action="store_true")
     dg.add_argument("--week", default=None, metavar="YYYY-MM-DD")
     dg.add_argument("--morning", action="store_true")
+    dg.add_argument("--results", action="store_true")
     hs = sub.add_parser("hub-save"); hs.add_argument("file")
     sg = sub.add_parser("suggest"); sg.add_argument("--dry-run", action="store_true")
     lv = sub.add_parser("live"); lv.add_argument("--port", type=int, default=None)
@@ -62,6 +65,10 @@ def main(argv=None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         if a.morning:
             print(digest.morning(dry=a.dry))
+        elif a.results:
+            import datetime as dt
+            from . import results
+            print(results.run(dry=a.dry, week=dt.date.fromisoformat(a.week) if a.week else None))
         elif a.weekly or a.week:
             import datetime as dt
             week = dt.date.fromisoformat(a.week) if a.week else None
