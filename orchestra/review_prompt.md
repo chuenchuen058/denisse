@@ -23,7 +23,10 @@ your report goes).
    don't create new tasks, don't touch the queue.
 5. Commit on the current branch with focused commits
    (`git add <files you changed>`, never `git add -A`). Do NOT push and do
-   NOT merge; the runner merges a PASS.
+   NOT merge; the runner merges a PASS. If a commit is refused, leave the
+   files: the runner commits a lane's leftovers itself before its gate. A
+   path the Write tool refuses as a suspicious Windows path (a `~`, as in
+   `26~27`) can be written with a short python script instead.
 
 ## Decide or park
 Wherever you would ask, take the option you'd recommend, do it, and record it
