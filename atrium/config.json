@@ -203,7 +203,7 @@
     "note": "Calendar/Chats/{month}/{date} claude hub.md",
     "_note": "{month} = the month folder of {date} (\"months\"). A day note still at the old flat path (before scripts/tidy_vault_logs.py ran) is appended to where it is.",
     "time_format": "%H:%M",
-    "new_note": "---\nname: \"{date} claude hub\"\ndescription: \"Digest of the Claude hub chat (the one chat Chuen uses to run Denisse, Orchestra, Don and UROP) and of the laptop side on {date}, saved as it goes.\"\nupdated: {date}\ntype: chat\nsource: claude-hub\ndate: {date}\ntags: [chat, claude, hub]\n---\n\n# {date} Claude hub\n",
+    "new_note": "---\nname: \"{date} claude hub\"\ndescription: \"Digest of the Claude hub chat (the one chat Chuen uses to run Denisse, Orchestra, {tutor} and UROP) and of the laptop side on {date}, saved as it goes.\"\nupdated: {date}\ntype: chat\nsource: claude-hub\ndate: {date}\ntags: [chat, claude, hub]\n---\n\n# {date} Claude hub\n",
     "never_write": [".obsidian"],
     "git": ["git"],
     "git_timeout_s": 60,
@@ -307,7 +307,7 @@
        "line": "- `{hash}` {subject}",
        "_skip_prefixes": "Subjects starting with one of these are left out: the digests' own commits, so a digest never reports the last one.",
        "skip_prefixes": ["Atrium: laptop digest", "Atrium: weekly digest", "Atrium: autopilot overnight", "Claude hub: chat digest"]},
-      {"kind": "pages", "title": "Don's pages changed", "counts_as_activity": true,
+      {"kind": "pages", "title": "{tutor}'s pages changed", "counts_as_activity": true,
        "globs": ["Atlas/Academic/Study Progress.md", "Atlas/Academic/SEM 1 Modules/**/*.md"],
        "line": "- [[{stem}]]"},
       {"kind": "queue", "title": "Queue", "counts_as_activity": false, "review": ".review",
@@ -490,7 +490,7 @@
       },
       {
         "lane": "local",
-        "label": "Don",
+        "label": "{tutor}",
         "colour": "#4fd1a5"
       }
     ],
@@ -609,7 +609,7 @@
         "merged": "Merged today", "needs_look": "Needs a look", "up_next": "Up next", "tokens": "Tokens spent",
         "credits": "Credits per task · today", "limits": "Limits & resets", "activity": "Live activity",
         "today": "Today", "projects": "Active right now", "roadmaps": "Projects", "loop": "Claude Code loop", "progress": "Progress",
-        "markets": "Markets", "funds": "Who's trading what", "dive": "Don's dive", "study": "Don's study",
+        "markets": "Markets", "funds": "Who's trading what", "dive": "{tutor}'s dive", "study": "{tutor}'s study",
         "sponsors": "KCLMSoc sponsors"
       },
       "theme": {
@@ -694,7 +694,7 @@
           {"pattern": "^PARKED (?P<task>[^:]+):", "text": "Parked: {title}"},
           {"pattern": "^merge review/(?P<task>[^:]+): merged", "text": "Merged: {title}"},
           {"pattern": "^LIMITED (?P<task>\\S+) lane=(?P<lane>\\w+) until (?P<until>.+)$", "text": "{label} limited until {until}"},
-          {"pattern": "^CONSULT (?P<task>[^:]+):.*-> (?P<confidence>\\w+) confidence", "text": "Don gave an opinion ({confidence} confidence): {title}"},
+          {"pattern": "^CONSULT (?P<task>[^:]+):.*-> (?P<confidence>\\w+) confidence", "text": "{tutor} gave an opinion ({confidence} confidence): {title}"},
           {"pattern": "^REQUEUED (?P<task>[^:]+):", "text": "Requeued: {title}"}
         ]
       },
@@ -787,7 +787,7 @@
         "tiles": [
           {"kind": "ollama", "name": "Ollama"},
           {"kind": "gpu", "name": "GPU"},
-          {"kind": "don", "name": "Don"},
+          {"kind": "don", "name": "{tutor}"},
           {"kind": "evals", "name": "Local evals"},
           {"kind": "digest", "name": "Atrium digest"}
         ],

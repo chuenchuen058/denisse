@@ -1,5 +1,7 @@
 {
   "_note": "Defaults for atrium/config.json keys newer than a copy that ATRIUM_CONFIG (or a test) may point at: atrium/suggest.py lays config.json's \"suggest\" over this one, key by key. config.json holds only what differs from a value here (an override at the same path); change a default here only when the change is meant for every copy.",
+  "_names": "atrium/conf.py names(): a \"{word}\" in any string of config.json or this file is replaced, as either is read, by a name another part of Denisse owns: file (from the repo root), then the key path into its JSON; fallback when that cannot be read. tutor: the study tutor's display name (Chuen, 17 Dec 2026: Prof), so the page says it one way everywhere and never hardcodes it. The patterns that find the tutor's notes (Atlas/Academic/Don, ^Don - ) follow its file_name (tutor.json), not this.",
+  "names": {"tutor": {"file": "tutor/tutor.json", "key": ["name"], "fallback": "the tutor"}},
   "snapshot": {
     "_tail": "How the end of a growing log is read (snapshot.tail: runner.log, the loop's loop.log and session logs, lane logs). Backwards from the end in chunk_bytes steps, never more than max_bytes per look; a line that starts before that window is left out, and when the window holds fewer whole lines than asked the answer says it is partial (the Loop card's words.reason.log_partial, the board's words.cant_tail). cache_files: how many (file, line count) answers are kept; each keeps only its lines. retries: reads again when the file got shorter mid-read (truncated, rotated in place). encoding / errors: Python's decoding (utf-8-sig drops a BOM at the start; replace = undecodable bytes shown as marks; Codex review, 20 Nov 2026). Overrides: atrium/config.json at the same path, only what differs.",
     "tail": {"chunk_bytes": 65536, "max_bytes": 1048576, "cache_files": 32, "retries": 2,
@@ -895,11 +897,11 @@
           "start": "Dive",
           "resume": "Carry on",
           "mark": "Mark again",
-          "confirm_start": "Start today's dive?\n\n{count} open prompts, {seconds} s each, one answer each. Don marks each one from your notes as you go. One scored dive a day.",
+          "confirm_start": "Start today's dive?\n\n{count} open prompts, {seconds} s each, one answer each. {tutor} marks each one from your notes as you go. One scored dive a day.",
           "results": "Today's answers",
           "row_n": "{n}",
           "row": "{topic}: {explanation}",
-          "busy": "Don is still on the last press; try again in a moment.",
+          "busy": "{tutor} is still on the last press; try again in a moment.",
           "off": "The Dive card is off (live.board.dive.on in atrium/config.json).",
           "page_link": "Full screen"
         },
@@ -919,7 +921,7 @@
           "next": "Next prompt",
           "mark": "Mark again",
           "close": "Close",
-          "busy": "{action}: Don is on it",
+          "busy": "{action}: {tutor} is on it",
           "failed": "The dive did not get through: {why}"
         },
         "_page": "The Dive page (Chuen, 26 Nov 2026): the same dive, full screen, served at path while the card is on and this is on (words.page_link on the card leads to it; hub_path leads back). It has no rules of its own: it reads today's dive at data_path (tutor/dive.py status) and presses through http_path above with the page's token, so the card and the page are one dive. file (in live.page_dir) is its HTML; the server writes the settings in where the file has boot_mark; send = which keys of this block dive.js gets. vars: CSS variables (--name) for every size, font and timing of dive.css; themes.<theme>.vars: the colours (theme picks one; dark is the only one drawn, because the text sits on a sea that darkens). themes.<theme>.sea: the water's colour by depth, each stop {at: the share of the deepest possible dive (0 to 1), top, bottom: six-digit hex}, mixed between stops as the gauge sinks. ring: the countdown circle's own geometry (box, r, in SVG units) and the seconds left at which it turns amber, then red. timing: gauge_ms = how long the gauge takes to sink to a new depth (gauge_ease = the power of its ease-out), tick_ms = how often the countdown is redrawn. bubbles: how many rise in the background and the ranges their size (px), rise time (ms), sideways sway (px) and opacity are picked from. creatures: one per tier, shallowest first (a tier past the end of the list gets the last one); each swims across once when an answer earns its tier: says = its line under the mark, box = its SVG viewBox, shapes = its SVG elements (tag and attributes), vars = its own CSS variables (cr-top: how far down the screen, cr-w: its width, cr-ms: how long the crossing takes, cr-bob: how far it bobs, cr-o: its opacity). The drawings are original to this page. Under prefers-reduced-motion nothing moves: screens, marks and creatures only fade and the bubbles stand still. date_format: Intl.DateTimeFormat options for the best depth's date; number_locale: how numbers are grouped. words: every line of the page ({count} {seconds} {max} {n} {of} {depth} {unmarked} {points} {metres} {best} {date} {module} {topic} {answer} {sources} {key} {s} {why}).",
@@ -932,7 +934,7 @@
           "send": ["hub_path", "title", "lang", "number_locale", "date_format", "theme", "themes", "vars", "ring", "timing",
                    "bubbles", "creatures", "words"],
           "hub_path": "/",
-          "title": "Don's dive",
+          "title": "{tutor}'s dive",
           "lang": "en",
           "number_locale": "en-GB",
           "date_format": {"day": "numeric", "month": "short"},
@@ -1040,9 +1042,9 @@
           "words": {
             "back": "Back to the hub",
             "count": "{n} of {of}",
-            "intro_head": "Don's dive",
+            "intro_head": "{tutor}'s dive",
             "intro": {
-              "none": "{count} open prompts, {seconds} seconds each, one answer each. Don marks each one from your notes as you go. A deeper answer scores more, down to {max} m. One scored dive a day.",
+              "none": "{count} open prompts, {seconds} seconds each, one answer each. {tutor} marks each one from your notes as you go. A deeper answer scores more, down to {max} m. One scored dive a day.",
               "open": "Today's dive is drawn: {count} prompts, {seconds} seconds each.",
               "running": "Today's dive is under way: prompt {n} of {count} is next, {depth} m so far.",
               "unmarked": "{unmarked} answer(s) still to mark, {depth} m so far."
@@ -1065,10 +1067,10 @@
             "seconds_label": "{s} seconds left",
             "busy": {
               "load": "Finding today's dive",
-              "start": "Don is drawing the dive",
-              "next": "Don is writing the next prompt",
-              "answer": "Don is marking your answer",
-              "mark": "Don is marking again",
+              "start": "{tutor} is drawing the dive",
+              "next": "{tutor} is writing the next prompt",
+              "answer": "{tutor} is marking your answer",
+              "mark": "{tutor} is marking again",
               "expired": "Time is up",
               "again": "Putting that prompt back"
             },
@@ -1114,11 +1116,11 @@
           "q_n": "Q{n}",
           "mark": "part {n}: {state}",
           "unanswered": "answer it in python -m tutor study",
-          "busy": "Don is still on the last press; try again in a moment.",
+          "busy": "{tutor} is still on the last press; try again in a moment.",
           "off": "The Study card is off (live.board.study.on in atrium/config.json)."
         },
         "page_words": {
-          "busy": "{action}: Don is on it",
+          "busy": "{action}: {tutor} is on it",
           "failed": "That did not get through: {why}"
         }
       },

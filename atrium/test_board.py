@@ -15,7 +15,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
-from atrium import board
+from atrium import board, conf
 from atrium.test_live import SHIPPED, LiveBase, task, w
 
 HERE = Path(__file__).resolve().parent
@@ -289,7 +289,7 @@ class BoardFixtureTest(BoardBase):
         self.assertEqual(lim.count(words["limit_none"]), len(SHIPPED["live"]["agents"]) - 2)
         # 11 live activity: runner.log events, newest first, real ones only
         act = re.findall(r"<li><span class=\"t\">(.*?)</span><span>(.*?)</span></li>", section(page, "activity"))
-        self.assertEqual(act, [("11:41", "Don gave an opinion (high confidence): Heron nest survey"),
+        self.assertEqual(act, [("11:41", f"{conf.names()['tutor']} gave an opinion (high confidence): Heron nest survey"),
                                ("11:40", "Claude started: Heron nest survey"),
                                ("10:05", "Codex limited until 15:00"),
                                ("09:31", "Merged: Zebra crossing repaint"),

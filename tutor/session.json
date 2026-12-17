@@ -34,7 +34,7 @@
   "verdicts": {"right": "right", "partial": "partial", "wrong": "wrong"},
   "chars": {"problem": 600, "part": 400, "answer": 1200, "comment": 300, "fix": 300, "log_problem": 120},
   "errorlog": {
-    "file": "{tutor} - Error log.md",
+    "file": "{tutor_file} - Error log.md",
     "name": "{tutor_slug}-error-log",
     "front": [
       "---",

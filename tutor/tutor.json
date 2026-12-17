@@ -332,15 +332,18 @@
     "learner: what Don files in the learner model (learner/), as measured beliefs with evidence; never an edit to his notes.",
     "git: every vault write is committed through scripts/vault_git.py commit_owned, only the files written, never under never_dirs."
   ],
-  "name": "Don",
+  "name": "Prof",
+  "_note_name": "name is the display name only (Chuen, 17 Dec 2026: 'Prof', strictly Prof, never the long word: that means a real academic). Internal keys stay don: the don agent key, the ask_don MCP tool, the don_* route jobs, the vault folder (don.folder) and file_name.",
+  "file_name": "Don",
+  "_note_file_name": "file_name: what the tutor's vault notes, Anki deck and note type are named by ({tutor_file}) and its slug ({tutor_slug}: card ids, tags, note names, progress block markers, the learner agent). Kept when the display name changes, so the notes, decks and cards already made are found again, not orphaned.",
   "don": {
     "folder": ["Atlas", "Academic", "Don"],
     "data": "data",
     "card_file": "cards-{slug}.json",
     "anki_file": "anki-{slug}.json",
     "tsv_dir": "Anki",
-    "tsv_file": "{tutor} - {module}.tsv",
-    "hub_file": "{tutor}.md",
+    "tsv_file": "{tutor_file} - {module}.tsv",
+    "hub_file": "{tutor_file}.md",
     "hub_name": "{tutor_slug}",
     "hub_front": [
       "---",
@@ -364,10 +367,10 @@
     "hub_module": "- **{module}**: {links}",
     "hub_none": "- Nothing yet: run `python -m tutor ingest`.",
     "hub_study": ["", "Every module at a glance: [[{stem}]] (`python -m tutor progress`)."],
-    "progress_file": "{tutor} - {module} progress.md",
+    "progress_file": "{tutor_file} - {module} progress.md",
     "progress_name": "{tutor_slug}-{slug}-progress",
     "progress_link": "[[{stem}|progress]]",
-    "cards_file": "{tutor} - {module} cards.md",
+    "cards_file": "{tutor_file} - {module} cards.md",
     "cards_name": "{tutor_slug}-{slug}-cards",
     "cards_link": "[[{stem}|cards]]",
     "index_link": "[[{stem}|tutor notes]]",
@@ -564,7 +567,7 @@
         "lease_ttl_s": 7200
       },
       "say": {
-        "no_deck": "{tutor}: cards --note needs --deck NAME (the deck under {tutor} in Anki)",
+        "no_deck": "{tutor}: cards --note needs --deck NAME (the deck under {tutor_file} in Anki)",
         "no_target": "{tutor}: cards needs a MODULE, or --note PATH --deck NAME",
         "no_note": "{tutor}: no readable note at {path}",
         "on_battery": "{tutor}: on battery -- no local-model batch jobs on battery; cards for {deck} not made, run it again on AC",
@@ -628,8 +631,8 @@
     }
   },
   "anki": {
-    "deck": "{tutor}::{module}",
-    "note_type": "{tutor} card",
+    "deck": "{tutor_file}::{module}",
+    "note_type": "{tutor_file} card",
     "fields": ["Front", "Back", "Source", "Topic", "Id"],
     "field_of": {"front": "Front", "back": "Back", "source": "Source", "topic": "Topic", "id": "Id"},
     "source_html": "<a href=\"obsidian://open?vault={vault}&amp;file={file}\">{stem}</a>",
@@ -766,7 +769,7 @@
     "caveat_fallback_failed": "{engine} could not answer ({why}); this is the local model's answer.",
     "sidecar": "consults.json",
     "keep": 100,
-    "note_file": "{tutor} - consults.md",
+    "note_file": "{tutor_file} - consults.md",
     "note_name": "{tutor_slug}-consults",
     "note_front": [
       "---",
@@ -834,7 +837,7 @@
     "delegate_task": "{system}\n\n{user}",
     "lesson_file": "lessons-{slug}.json",
     "lessons_keep": 50,
-    "lessons_note_file": "{tutor} - {module} lessons.md",
+    "lessons_note_file": "{tutor_file} - {module} lessons.md",
     "lessons_name": "{tutor_slug}-{slug}-lessons",
     "lessons_front": [
       "---",
@@ -901,7 +904,7 @@
     "comment_chars": 400,
     "feedback_chars": 1200,
     "delegate_task": "{system}\n\n{user}",
-    "note_file": "{tutor} - {module} exam practice.md",
+    "note_file": "{tutor_file} - {module} exam practice.md",
     "note_name": "{tutor_slug}-{slug}-exam-practice",
     "note_front": [
       "---",
@@ -1065,7 +1068,7 @@
   },
   "_help_rules": "rules (tutor/rules.py): Chuen's own rules note in the Don area (note, his to edit) is read at the start of every python -m tutor job and every chat tool call. Its judgement rules go into the model prompts as the note's own text: prompts maps a prompt (cards = card writing, check = card check, quiz = quiz marking, exam = exam questions and marking, explain = lessons) to the note's ## section headings it gets; a heading that isn't in the note gives the whole note instead, so a renamed section is never dropped silently. Its text is capped at prompt_chars, and the source text a card prompt carries is shortened by as much so the context still fits. No note, or one that can't be read: the defaults, said once. The machinery each rule needs has its own switch (enabled, default on): exam_scope parses the note's Exams table (the column whose header holds each word in columns; weeks like '1-5' or '1, 3'; a date in date_formats, else undated) -- while an exam is ahead (or undated, undated_active), its module's Anki cards from weeks outside its scope are suspended and tagged (tag, after-<exam slug>), quizzes and exam questions stay inside it, and once the date is past (or the row is gone) the cards Don suspended are unsuspended and untagged; cards he suspended himself have no such tag and are never touched. sync_after_cards: cards ends with an anki-sync of that module when AnkiConnect answers, else the module is written to file as unsynced and the next tutor job syncs it first (not before the commands in not_before: their output is read by other programs, or they sync anyway). exam_style_kinds: cards says once per run if a kind in kinds is off in cards.kinds. lock: commands that run the local model in batch take one lock per vault (file, in the system temp folder); a second waits up to wait_s, polling every poll_s, then exits with one line; a lock older than stale_s or whose process is gone is taken over. not_ours_once: a Don file that turns out to be his is said once per file, not every run. handoff: one line per job in commands, into the day's Handoff note through atrium.handoff (agent tag agent). weak_topics: explain and exam questions with no topic take the weakest Anki topic in scope.",
   "rules": {
-    "note": "{tutor} - Rules.md",
+    "note": "{tutor_file} - Rules.md",
     "heading": "^##\\s+(.+?)\\s*#*\\s*$",
     "table_row": "^\\s*\\|(.*)\\|\\s*$",
     "table_rule": "^[\\s|:-]+$",

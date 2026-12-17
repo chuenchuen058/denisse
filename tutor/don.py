@@ -41,7 +41,8 @@ _LR = CONFIG["learner"]
 
 def ctx(module: Module | None = None, **more) -> dict:
     """The names every template may use."""
-    out = {"tutor": conf.tutor_name(), "tutor_slug": conf.tutor_slug(), "data": _D["data"]}
+    out = {"tutor": conf.tutor_name(), "tutor_file": conf.tutor_file_name(), "tutor_slug": conf.tutor_slug(),
+           "data": _D["data"]}
     if module is not None:
         out.update(module=module.title, code=module.code, slug=module.slug)
     out.update(more)

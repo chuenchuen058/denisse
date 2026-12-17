@@ -473,7 +473,7 @@ class NoModelTests(DiveFixture):
         self.said = _K["say"]["no_model"].format(**don.ctx())
 
     def test_the_line_names_the_app_to_open(self):
-        self.assertEqual(self.said, "Open the Ollama app so Don can write and mark your prompts.")
+        self.assertEqual(self.said, f"Open the Ollama app so {don.ctx()['tutor']} can write and mark your prompts.")
 
     def test_no_model_no_set_is_drawn(self):
         with self.assertRaises(dive.DiveError) as said:
