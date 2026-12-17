@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import settings  # noqa: E402  (the vault: DENISSE_VAULT, config.json, or Obsidian's registry)
 
-VAULT = Path(settings.vault())
+VAULT = Path(settings.vault()).resolve()
 WIKILINK = re.compile(r"\[\[([^\]|#\r\n]+)")  # a newline breaks a wikilink
 MDLINK = re.compile(r"\[[^\]]*\]\(([^)]+?\.md)\)")
 FENCE = re.compile(r"```.*?```", re.DOTALL)
@@ -35,7 +35,9 @@ def strip_code(text: str) -> str:
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    notes = [p for p in VAULT.rglob("*.md") if ".obsidian" not in p.parts]
+    # Resolved like the markdown-link targets below, so both name a note the same way (on the
+    # GitHub runner the temp folder has an 8.3 short name and resolve() expands it).
+    notes = [p.resolve() for p in VAULT.rglob("*.md") if ".obsidian" not in p.parts]
     by_stem = defaultdict(list)
     for p in notes:
         by_stem[p.stem.lower()].append(p)
