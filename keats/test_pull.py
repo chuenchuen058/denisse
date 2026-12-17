@@ -608,6 +608,26 @@ class PendingNoteTests(unittest.TestCase):
         self.assertEqual(self.pending(), set())
         self.assertEqual(self.saved()["last_sync"], dt.date.today().isoformat())  # from the first pull
 
+    def test_dry_run_with_links_owed_plans_new_files_and_writes_nothing(self):
+        # pins run()'s dry path end to end: owed links are not retried, nothing downloaded or saved
+        with self.fail_week(1), self.assertRaises(OSError):
+            self.run_pull(week=1)  # week 1 filed with its links owed; week 2 still new in KEATS
+        mocks = (self.recorder, self.checker, self.notifier, self.ingester)
+        downloads, calls, before = len(self.browser.downloaded), [m.call_count for m in mocks], tree(self.vault)
+        self.assertEqual(len(self.pending()), 4)
+        result = self.run_pull(dry=True, ingest=True)
+        self.assertEqual(result["count"], 1)
+        self.assertTrue(result["dry"])
+        [planned] = [Path(p) for p in result["files"]]
+        self.assertEqual(planned.parent, self.week(2))
+        self.assertFalse(planned.exists())
+        self.assertEqual(tree(self.vault), before)
+        self.assertEqual(len(self.browser.downloaded), downloads)
+        self.assertEqual([m.call_count for m in mocks], calls)  # no handoff, contract, toast or ingest
+        self.assertEqual(len(self.pending()), 4)
+        state = OneCommandTests.state(self)
+        self.assertEqual((state["state"], state["dry"], state["count"]), ("done", True, 1))
+
     def test_a_crash_after_capture_leaves_the_links_owed(self):
         # the process stopping between the capture write and the notes (nothing after it runs)
         with patch("keats.pull.reconcile", side_effect=RuntimeError("synthetic crash")), \
