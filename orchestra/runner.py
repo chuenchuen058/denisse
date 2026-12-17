@@ -3465,14 +3465,17 @@ def spend_down_lanes(state: dict) -> dict:
 
 
 def busy_files() -> tuple[dict, object]:
-    """({slug: files it is predicted to edit} for every queued or running task, files_of(text))
-    from conflicts.py's predictor, so the planner never queues two tasks on the same files."""
+    """({slug: files it is predicted to edit}, files_of(text)) from conflicts.py's predictor, so the
+    planner never queues two tasks on the same files. Every queued or running task is a key (the
+    planner dedupes against the slugs), but only a task that can run (Queue value in config
+    autopilot_claiming_queues) or is running claims files: a draft waiting on Chuen has an empty set."""
     import conflicts
     known, m = conflicts.known_files(), conflicts.load_map()
     out = {}
+    claiming = {str(q).lower() for q in C.get("autopilot_claiming_queues") or []}
     for t in load_queue():
         try:
-            out[t.slug] = conflicts.predict(t, known, m)
+            out[t.slug] = conflicts.predict(t, known, m) if t.fields.get("queue", "").lower() in claiming else set()
         except Exception:  # noqa: BLE001 -- one unreadable task must not stop the planner
             continue
     for slug in running_tasks():
