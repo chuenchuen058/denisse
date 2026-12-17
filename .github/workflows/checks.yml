@@ -35,6 +35,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
       - name: Run isolated offline checks
+        env:
+          RUN_CHECKS_RETRIES: '1'  # a module that fails only under load is re-run alone (reported FLAKY)
         run: python scripts/run_checks.py --report logs/checks.json
       - name: Run agent hub Node tests
         if: always()

@@ -1348,20 +1348,31 @@ def _alive(pid, created) -> bool:
     return got == created
 
 
-def read_lock(path: Path, tries: int = 5) -> dict | None:
+def read_lock(path: Path, tries: int | None = None) -> dict | None:
     """The lock's JSON, or None if it can't be read or parsed (then only the age rule applies).
     A lock being rewritten by its owner is empty or partial for an instant (write_text truncates
     first); a tick scanning the slots at that instant saw no task and dispatched the running task
     again (soak test, seed 1, 3 Nov 2026). So an unreadable lock is re-read a few times, 20 ms
     apart, before it counts as unreadable. (An atomic rename is no better here: on Windows the
-    target vanishes for a moment and readers get FileNotFoundError.)"""
+    target vanishes for a moment and readers get FileNotFoundError.) Tries and wait: config
+    lock_read_tries / lock_read_wait_s (17 Dec 2026: 5 x 20 ms was too short on a busy CI runner,
+    test_lock_rewrites_are_never_seen_half_written saw 2 of 51 reads miss the task)."""
+    tries = int(tries or C.get("lock_read_tries", 25))
+    missing_tries = min(tries, int(C.get("lock_read_missing_tries", 5)))  # a slot with no lock stays cheap
+    wait = float(C.get("lock_read_wait_s", 0.02))
+    missing = 0
     for i in range(tries):
         try:
             info = json.loads(path.read_text(encoding="utf-8"))
             return info if isinstance(info, dict) else None
+        except FileNotFoundError:
+            missing += 1
+            if missing >= missing_tries:
+                return None
         except (OSError, ValueError):
-            if i < tries - 1:
-                time.sleep(0.02)
+            pass
+        if i < tries - 1:
+            time.sleep(wait)
     return None
 
 

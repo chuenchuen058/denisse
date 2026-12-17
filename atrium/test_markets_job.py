@@ -254,10 +254,15 @@ class ThreadTest(Base):
                 mock.patch.object(self.live.cursors, "background"), \
                 mock.patch.object(self.live.upkeep.Upkeep, "start", lambda up: up), \
                 mock.patch("builtins.print"):
+            # A thread an earlier test left on record (dead, or stopping) must not be mistaken for
+            # this hub's job: CI failed here 3 times on 17 Dec when the loop below found the old one.
+            markets_job._STARTED.clear()
             t = threading.Thread(target=self.live.serve, daemon=True)
             t.start()
-            for _ in range(100):
-                if markets_job._STARTED.get("thread"):
+            deadline = time.monotonic() + 30  # a slow CI runner can take seconds to build the hub
+            while time.monotonic() < deadline:
+                job = markets_job._STARTED.get("thread")
+                if job is not None and job.is_alive():
                     break
                 time.sleep(0.05)
             job = markets_job._STARTED["thread"]

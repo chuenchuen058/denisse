@@ -42,6 +42,7 @@ SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", "models", "
 # Set for every module by a run without --fast. A test too slow for a plain
 # `unittest discover` gate (orchestra's soak) skips unless it is set.
 SLOW_ENV = "RUN_CHECKS_SLOW"
+RETRIES_ENV = "RUN_CHECKS_RETRIES"  # --retries default; CI sets it so a load-only flake doesn't email Chuen
 MARKER = re.compile(r"^#\s*checks:\s*(slow|quarantine|desktop)\b[ \t]*(.*)$", re.M)
 HOME = Path(os.path.expanduser("~"))
 # Never touched by a test: the real vault, Claude's memory, and the tray's
@@ -190,6 +191,9 @@ def main():
     parser.add_argument("--jobs", "-j", type=int, default=min(8, os.cpu_count() or 2))
     parser.add_argument("--verbose", "-v", action="store_true", help="print every module's output")
     parser.add_argument("--report", type=Path, help="optional JSON summary, without transcripts")
+    parser.add_argument("--retries", type=int, default=int(os.environ.get(RETRIES_ENV) or 0),
+                        help="re-run a failed module alone up to N times; passing then counts as FLAKY "
+                             f"(still listed). Default ${RETRIES_ENV} or 0")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("these suites import the Windows desktop modules; use Python 3.12 on Windows")
@@ -252,6 +256,22 @@ def main():
                     print(r["output"].rstrip()[-6000:], flush=True)
                     for line in r["refusals"]:
                         print(f"[guard] {line}", flush=True)
+        # A module that fails while 8 others load the machine is re-run alone (17 Dec 2026: four
+        # timing tests failed on CI only under load, each failure emailing Chuen). Passing alone
+        # is reported as FLAKY, never hidden; failing every time stays a FAIL.
+        for _ in range(max(0, args.retries)):
+            again = [r for r in rows if not r["passed"] and r["status"] != "TIMEOUT"]
+            if not again:
+                break
+            for old in again:
+                path = ROOT / old["suite"]
+                print(f"\n[run_checks] re-running {old['suite']} alone", flush=True)
+                r = run_one(path, env, sandbox / "guard")
+                if r["passed"]:
+                    r["status"], r["detail"] = "FLAKY", f"failed under load ({old['detail']}), passed alone"
+                    rows[rows.index(old)] = r
+                else:
+                    print(r["output"].rstrip()[-3000:], flush=True)
     wall = round(time.monotonic() - started, 1)
 
     rows.sort(key=lambda r: r["suite"])
