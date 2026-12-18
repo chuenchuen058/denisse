@@ -302,61 +302,80 @@ def collect() -> dict:
         return _collect()
 
 
-def _collect() -> dict:
-    c = _c()
-    words = c["words"]
-    now = dt.datetime.now()
-    failed: dict = {}
-    t = snapshot.tables(c["tables"], failed)
-    state = snapshot._state()
-    titles = _safe(_titles, {})
-    pw = _power()
-    usage = {u["lane"]: u for u in t["usage"]}
-    lanes = state.get("lanes") if isinstance(state.get("lanes"), dict) else {}
-    limits = {lane: _iso(v.get("limited_until") or "") for lane, v in lanes.items() if isinstance(v, dict)}
+def _queued_by_lane(t: dict) -> dict[str, int]:
+    """Queued tasks per lane, not counting a running task (its file stays in queue/)."""
     queued: dict[str, int] = {}
-    held = {r["id"] for r in t["running"] if r["task"]}  # a running task's file stays in queue/
+    held = {r["id"] for r in t["running"] if r["task"]}
     for r in t["tasks"]:
         if r["status"] == "queued" and r["id"] not in held:
             queued[r["lane"]] = queued.get(r["lane"], 0) + 1
-    # what the providers report left (board.allowance_limits): a lane at or below the threshold is
-    # limited until that window resets, on its card, the verdict and the Limits card alike
-    allow = _safe(board.allowance_limits, {}, state, now)
-    agents = []
-    for a in c["agents"]:  # a reset not today shows its day, as on the Limits card (board._until)
-        u = usage.get(a["lane"], {})
-        busy, slots = u.get("busy", 0), u.get("slots", 0)
-        lim, since, note, source = limits.get(a["lane"]), None, "", "runner"
-        if not (lim and lim > now):  # a provider's limit message with its reset (snapshot._usage)
-            lim, source = _iso(u.get("limited_until") or ""), "message"
-        hit = allow.get(a["lane"])
-        if hit and not (lim and lim >= hit["until"]):
-            lim, since, note, source = hit["until"], hit["since"], board.allowance_note(hit), "allowance"
-        # a quota hit with no run since: still limited after the runner's own reset guess passed
-        quota = "" if (lim and lim > now) or busy else board.lane_quota(state, a["lane"], now)
-        limited = u.get("state") == "bad" or bool(lim and lim > now) or bool(quota)
-        n = queued.get(a["lane"], 0)
-        why = (words["why_limited"] if limited else words["why_full"] if slots and busy >= slots
-               else words["why_battery"] if pw.get("ac") is False else words["why_none"]) if n else ""
-        # the runner's record: the usage row marks it (limited_until) or, older rows, doesn't know it
-        if lim and lim > now and (u.get("state") != "bad" or u.get("limited_until")):
-            status = words["until"].format(time=board._until(lim, now))
-        elif quota:
-            status = quota
-        else:
-            status = (u.get("status") or "") if limited else words["working"] if busy else words["free"]
-        agents.append({"lane": a["lane"], "label": a["label"], "colour": a["colour"],
-                       "fill": round(100 * busy / slots) if busy and slots else (100 if busy else 0),
-                       "status": status, "state": "bad" if limited else "busy" if busy else "ok",
-                       "queued": words["queued"].format(n=n) if n else "",
-                       "held": words["held"] if n and limited else "", "why": why,
-                       # explicitly zoned (this laptop's offset), as the usage rows' limited_until
-                       "until": snapshot._iso_local(lim) if lim and lim > now else "", "quota": quota,
-                       # where that limit comes from, and the allowance's own window (Limits card bar)
-                       "limit_source": source if lim and lim > now else "",
-                       "since": snapshot._iso_local(since) if since and lim and lim > now else "",
-                       "limit_note": note if lim and lim > now else ""})
-    icons = c["needs_icons"]
+    return queued
+
+
+def _agent_limit(lane: str, u: dict, limits: dict, allow: dict, now: dt.datetime) -> tuple:
+    """(limited_until, since, note, source) for one lane: the runner's own record, else a provider's
+    limit message with its reset (snapshot._usage), else what the provider reports left
+    (board.allowance_limits) when that runs past it."""
+    lim, since, note, source = limits.get(lane), None, "", "runner"
+    if not (lim and lim > now):
+        lim, source = _iso(u.get("limited_until") or ""), "message"
+    hit = allow.get(lane)
+    if hit and not (lim and lim >= hit["until"]):
+        lim, since, note, source = hit["until"], hit["since"], board.allowance_note(hit), "allowance"
+    return lim, since, note, source
+
+
+def _agent_status(u: dict, lim, quota: str, limited: bool, busy, words: dict, now: dt.datetime) -> str:
+    # the runner's record: the usage row marks it (limited_until) or, older rows, doesn't know it
+    if lim and lim > now and (u.get("state") != "bad" or u.get("limited_until")):
+        return words["until"].format(time=board._until(lim, now))
+    if quota:
+        return quota
+    return (u.get("status") or "") if limited else words["working"] if busy else words["free"]
+
+
+def _agent_row(a: dict, ctx: dict) -> dict:
+    """One agent card's row; ctx: now, words, usage, limits, allow, queued, state, pw."""
+    now, words, state = ctx["now"], ctx["words"], ctx["state"]
+    u = ctx["usage"].get(a["lane"], {})
+    busy, slots = u.get("busy", 0), u.get("slots", 0)
+    lim, since, note, source = _agent_limit(a["lane"], u, ctx["limits"], ctx["allow"], now)
+    # a quota hit with no run since: still limited after the runner's own reset guess passed
+    quota = "" if (lim and lim > now) or busy else board.lane_quota(state, a["lane"], now)
+    limited = u.get("state") == "bad" or bool(lim and lim > now) or bool(quota)
+    n = ctx["queued"].get(a["lane"], 0)
+    why = (words["why_limited"] if limited else words["why_full"] if slots and busy >= slots
+           else words["why_battery"] if ctx["pw"].get("ac") is False else words["why_none"]) if n else ""
+    return {"lane": a["lane"], "label": a["label"], "colour": a["colour"],
+            "fill": round(100 * busy / slots) if busy and slots else (100 if busy else 0),
+            "status": _agent_status(u, lim, quota, limited, busy, words, now),
+            "state": "bad" if limited else "busy" if busy else "ok",
+            "queued": words["queued"].format(n=n) if n else "",
+            "held": words["held"] if n and limited else "", "why": why,
+            # explicitly zoned (this laptop's offset), as the usage rows' limited_until
+            "until": snapshot._iso_local(lim) if lim and lim > now else "", "quota": quota,
+            # where that limit comes from, and the allowance's own window (Limits card bar)
+            "limit_source": source if lim and lim > now else "",
+            "since": snapshot._iso_local(since) if since and lim and lim > now else "",
+            "limit_note": note if lim and lim > now else ""}
+
+
+def _agents(c: dict, t: dict, state: dict, pw: dict, now: dt.datetime) -> list[dict]:
+    """The agent cards; a reset not today shows its day, as on the Limits card (board._until)."""
+    lanes = state.get("lanes") if isinstance(state.get("lanes"), dict) else {}
+    ctx = {"now": now, "words": c["words"], "state": state, "pw": pw,
+           "usage": {u["lane"]: u for u in t["usage"]},
+           "limits": {lane: _iso(v.get("limited_until") or "") for lane, v in lanes.items() if isinstance(v, dict)},
+           "queued": _queued_by_lane(t),
+           # what the providers report left: a lane at or below the threshold is limited until that
+           # window resets, on its card, the verdict and the Limits card alike
+           "allow": _safe(board.allowance_limits, {}, state, now)}
+    return [_agent_row(a, ctx) for a in c["agents"]]
+
+
+def _where_and_needs(c: dict, t: dict, agents: list[dict]) -> tuple[dict, list[dict]]:
+    """Where each agent is working (cursors) and the "needs you" list."""
+    icons, words = c["needs_icons"], c["words"]
     nobody = {"cursors": [], "files": [], "overlaps": [], "more_files": "",
               "cursor_cfg": {k: c["cursors"][k] for k in c["cursors"]["page"]}}
     where = dict(_safe(cursors.collect, None, t["running"], agents, c["refresh_s"], words) or nobody,
@@ -364,11 +383,11 @@ def _collect() -> dict:
     needs = [{"icon": icons.get("overlap", ""), "item": o["text"], "kind": "overlap"} for o in where["overlaps"]]
     needs += [{"icon": icons.get(w["kind"], ""), "item": w["item"], "kind": w["kind"]}
               for w in _safe(snapshot.waiting_items, [], t["tasks"])]
-    needs = needs[:c["needs_max"]]
-    timeline = _safe(_timeline, [], state, t["running"], now, titles)
-    # one count of the day for the rings, Progress and Merged cards (board.day_counts)
-    counts = _safe(lambda: board.day_counts(state, now, board.log_lines(), *board._open_ids(t)),
-                   board.day_counts({}, now))
+    return where, needs[:c["needs_max"]]
+
+
+def _progress(c: dict, t: dict, counts: dict) -> list[dict]:
+    """The progress bars: tasks done today, study weeks, spend against its cap."""
     spend = (t["spend"] or [{}])[0]
     labels = c["board"]["counts"]["labels"]
     values = {"tasks": {"v": counts["tasks_done"], "m": counts["tasks_today"]},
@@ -380,20 +399,39 @@ def _collect() -> dict:
         progress.append({"key": b["key"], "label": b["label"], "colour": b["colour"],
                          "pct": round(min(100, 100 * v["v"] / v["m"]), 1) if v["m"] else 0,
                          "text": labels.get(f'progress_{b["key"]}', b["text"]).format(**v)})
+    return progress
+
+
+def _collect() -> dict:
+    c = _c()
+    now = dt.datetime.now()
+    failed: dict = {}
+    t = snapshot.tables(c["tables"], failed)
+    state = snapshot._state()
+    titles = _safe(_titles, {})
+    pw = _power()
+    agents = _agents(c, t, state, pw, now)
+    where, needs = _where_and_needs(c, t, agents)
+    timeline = _safe(_timeline, [], state, t["running"], now, titles)
+    # one count of the day for the rings, Progress and Merged cards (board.day_counts)
+    counts = _safe(lambda: board.day_counts(state, now, board.log_lines(), *board._open_ids(t)),
+                   board.day_counts({}, now))
+    progress = _progress(c, t, counts)
     markets, insiders, markets_info = _safe(_markets_read, ([], None, {}))
     markets_run = _safe(markets_job.view, None, now)  # the hub's own snapshot job (atrium/markets_job.py)
-    mission = board.build({"now": now, "t": t, "state": state, "agents": agents, "usage": usage, "where": where,
+    mission = board.build({"now": now, "t": t, "state": state, "agents": agents,
+                           "usage": {u["lane"]: u for u in t["usage"]}, "where": where,
                            "timeline": timeline, "progress": progress, "markets": markets, "insiders": insiders,
                            "markets_info": markets_info, "markets_job": markets_run,
                            "gamemode": gamemode_view(), "power": pw,
-                           "live_words": words, "titles": titles, "counts": counts, "failed": failed})
+                           "live_words": c["words"], "titles": titles, "counts": counts, "failed": failed})
     return {"title": c["title"], "subtitle": c["subtitle"], "panels": c["panels"], "headings": c["headings"],
             "board": mission,
             "power": {"ac": pw.get("ac"), "battery_percent": pw.get("battery_percent")},
             "agents": agents, "needs": needs, "timeline": timeline, "progress": progress, "where": where,
             "markets": markets,
             "timeline_cfg": {k: c["timeline"][k] for k in ("start_hour", "end_hour", "pad_hours", "tick_hours")},
-            "words": words}
+            "words": c["words"]}
 
 
 # -- game mode (orchestra/gamemode.py; words: atrium/config.json "gamemode") ----------
@@ -668,6 +706,16 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
 
 
+class _Sent(Exception):
+    """A POST already answered (do_POST has nothing more to send)."""
+
+
+def _gamemode_act(body: dict) -> dict:
+    if not isinstance(body.get("on"), bool):
+        raise ValueError('the body must be {"on": true} or {"on": false}')
+    return switch_gamemode(body["on"])
+
+
 class Handler(BaseHTTPRequestHandler):
     hub: Hub = None  # set by make_server
     protocol_version = "HTTP/1.1"
@@ -784,71 +832,21 @@ class Handler(BaseHTTPRequestHandler):
         all three also need the page's token). Only from this
         page: a loopback Host, a same-origin Origin when one is sent, a JSON body (which a
         cross-site form cannot send without a preflight this server never answers)."""
-        from . import denisse_switch, dive, keats_pull, refresh, run_claude, study, suggest
-        path = self.path.split("?", 1)[0]
-        gmc = board.gamemode_cfg()
-        rc = run_claude.cfg()
-        lb = _safe(loop.buttons, None)
-        kb = _safe(keats_pull.page_cfg, None)
-        db = _safe(dive.page_cfg, None)
-        sb = _safe(study.page_cfg, None)
-        dn = _safe(denisse_switch.cfg, {})
-        rf = _safe(refresh.page_cfg, None)
-        hb = (_safe(backend.cfg, {}).get("restart") or {})
-        if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
-            act = lambda body: backend.request(body, self.server)  # noqa: E731
-        elif rf and path == rf["http_path"]:
-            act = lambda body: refresh.act(body, self.hub)  # noqa: E731 -- the token too; snapshot, rebuild, bump
-        elif rc and path == rc["http_path"]:
-            act = run_claude.launch  # also checks the page's per-run token
-        elif lb and path == lb["http_path"]:
-            act = loop.act  # the token too; starts the config's command or writes a STOP file
-        elif kb and path == kb["http_path"]:
-            act = keats_pull.act  # the token too; runs python -m keats pull with no window
-        elif dn.get("on") and path == dn.get("http_path"):
-            act = denisse_switch.act  # the token too; starts or closes the tray and its orb (atrium/denisse_switch.py)
-        elif db and path == db["http_path"]:
-            act = dive.act  # the token too; Don's daily dive, one prompt and one mark at a time (tutor/dive.py)
-        elif sb and path == sb["http_path"]:
-            act = study.act  # the token too; study mode's Next page / Explain this step again (tutor/study.py)
-        elif path == suggest._c()["http_path"]:
-            act = lambda body: suggest.act(body.get("action"), body.get("id"), dt.datetime.now())  # noqa: E731
-        elif gmc and path == gmc["http_path"]:
-            def act(body):
-                if not isinstance(body.get("on"), bool):
-                    raise ValueError('the body must be {"on": true} or {"on": false}')
-                return switch_gamemode(body["on"])
-        else:
+        from . import suggest
+        act = self._post_action(self.path.split("?", 1)[0])
+        if act is None:
             return self._refuse()
-        c = _c()
-        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
-        origin = self.headers.get("Origin")
-        own = f"http://{self.headers.get('Host')}"
-        if (host not in c["loopback"] or (origin and origin != own)
-                or not (self.headers.get("Content-Type") or "").startswith("application/json")):
+        if not self._post_from_this_page():
             return self._send(403, b"forbidden", "text/plain; charset=utf-8")
         sv = _server()
-        with self.server.counting:  # writes in flight: a restart waits for the others
-            draining = self.server.draining  # a restart was let in: no write after it
-            if not draining:
-                self.server.inflight += 1
-        if draining:
+        if not self._post_enter():
             self.close_connection = True
             return self._send(int(sv["draining_status"]), sv["words"]["draining"].encode("utf-8"),
                               "text/plain; charset=utf-8")
         try:
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                raise ValueError(sv["words"]["bad_length"]) from None
-            cap = int(sv["max_body_bytes"])
-            if n < 0 or n > cap:  # not read: the rest of it would be taken for the next request
-                self.close_connection = True
-                return self._send(int(sv["too_big_status"]),
-                                  sv["words"]["too_big"].format(n=n, cap=cap).encode("utf-8"),
-                                  "text/plain; charset=utf-8")
-            body = json.loads(self.rfile.read(n) or b"{}")
-            out = act(body)
+            out = self._post_run(act, sv)
+        except _Sent:  # the body was refused unread: already answered
+            return
         except suggest.Conflict as e:  # a Done / Snooze not saved: the item stays, the page says why
             return self._send(int(suggest._c()["txn"]["conflict_status"]), str(e).encode("utf-8"),
                               "text/plain; charset=utf-8")
@@ -862,6 +860,71 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.counting:
                 self.server.inflight -= 1
         self._send(200, wire(out).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _post_action(self, path: str):
+        """The function a POST to path runs (body dict -> result), or None for a path with no write."""
+        from . import denisse_switch, dive, keats_pull, refresh, run_claude, study, suggest
+        gmc = board.gamemode_cfg()
+        rc = run_claude.cfg()
+        lb = _safe(loop.buttons, None)
+        kb = _safe(keats_pull.page_cfg, None)
+        db = _safe(dive.page_cfg, None)
+        sb = _safe(study.page_cfg, None)
+        dn = _safe(denisse_switch.cfg, {})
+        rf = _safe(refresh.page_cfg, None)
+        hb = (_safe(backend.cfg, {}).get("restart") or {})
+        if hb.get("on") and path == hb.get("http_path"):  # Restart hub: this server only (atrium/backend.py)
+            return lambda body: backend.request(body, self.server)
+        if rf and path == rf["http_path"]:
+            return lambda body: refresh.act(body, self.hub)  # the token too; snapshot, rebuild, bump
+        if rc and path == rc["http_path"]:
+            return run_claude.launch  # also checks the page's per-run token
+        if lb and path == lb["http_path"]:
+            return loop.act  # the token too; starts the config's command or writes a STOP file
+        if kb and path == kb["http_path"]:
+            return keats_pull.act  # the token too; runs python -m keats pull with no window
+        if dn.get("on") and path == dn.get("http_path"):
+            return denisse_switch.act  # the token too; starts or closes the tray and its orb
+        if db and path == db["http_path"]:
+            return dive.act  # the token too; Don's daily dive, one prompt and one mark at a time
+        if sb and path == sb["http_path"]:
+            return study.act  # the token too; study mode's Next page / Explain this step again
+        if path == suggest._c()["http_path"]:
+            return lambda body: suggest.act(body.get("action"), body.get("id"), dt.datetime.now())
+        if gmc and path == gmc["http_path"]:
+            return _gamemode_act
+        return None
+
+    def _post_from_this_page(self) -> bool:
+        """A loopback Host, a same-origin Origin when one is sent, and a JSON body."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        origin = self.headers.get("Origin")
+        own = f"http://{self.headers.get('Host')}"
+        return not (host not in _c()["loopback"] or (origin and origin != own)
+                    or not (self.headers.get("Content-Type") or "").startswith("application/json"))
+
+    def _post_enter(self) -> bool:
+        """Count this write as in flight (a restart waits for the others); False when a restart
+        was already let in: no write after it."""
+        with self.server.counting:
+            draining = self.server.draining
+            if not draining:
+                self.server.inflight += 1
+        return not draining
+
+    def _post_run(self, act, sv: dict):
+        """Read the capped JSON body and run act on it; the caller's finally leaves the count."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise ValueError(sv["words"]["bad_length"]) from None
+        cap = int(sv["max_body_bytes"])
+        if n < 0 or n > cap:  # not read: the rest of it would be taken for the next request
+            self.close_connection = True
+            self._send(int(sv["too_big_status"]), sv["words"]["too_big"].format(n=n, cap=cap).encode("utf-8"),
+                       "text/plain; charset=utf-8")
+            raise _Sent
+        return act(json.loads(self.rfile.read(n) or b"{}"))
 
     def _events(self):
         c = _c()
