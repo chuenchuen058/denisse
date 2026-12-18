@@ -1414,6 +1414,51 @@ def configure(path=None) -> dict:
 configure()
 
 
+def _evidence_reads(attempt: list) -> list:
+    """The read-only calls in an attempt that found something."""
+    return [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
+            and not _no_evidence(c.get("result", ""))]
+
+
+def _reread_messages(attempt: list, wrong_reply: str) -> list:
+    """Hand back what was already read, and say which answer he rejected."""
+    # A read that found something, and he still said no: the facts
+    # were there, the reading was wrong. Without them the retry
+    # answered "when is the meeting" with the clock (0/5 live).
+    # Nothing is run again.
+    reads = _evidence_reads(attempt)
+    if not (reads and wrong_reply):
+        return []
+    reread = []
+    for c in reads:
+        reread += [{"role": "assistant", "content": "",
+                    "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]}}]},
+                   {"role": "tool", "content": str(c.get("result", ""))}]
+    reread.append({"role": "system", "content": CONFIG["nudges"]["rejected_answer"].format(
+        wrong=wrong_reply[:CONFIG["limits"]["rejected_reply_chars"]])})
+    return reread
+
+
+def _frame_retry(retry: str, wrong_reply: str, seeded: list) -> str:
+    """Check the retried answer against the evidence and the miss, and word it."""
+    text = CONFIG["text"]
+    if seeded and _SAYS_NOTHING.search(retry or ""):
+        # Checked against the evidence: she found it, so "I don't
+        # have anything" is wrong. Quote the source instead.
+        retry = CONFIG["notes"]["say"] + seeded[-1]["content"][:CONFIG["limits"]["notes_quote_chars"]].strip()
+    if wrong_reply and " ".join(retry.lower().split()) == " ".join(wrong_reply.lower().split()):
+        # Checked against the miss: the same answer again is
+        # not a repair, and saying it twice isn't honest.
+        retry = text["same_answer"].format(retry=retry)
+    elif wrong_reply and retry.strip():
+        # A different answer to the same request means the first
+        # one was wrong: own it before correcting it. "omg youre
+        # so dumb" after "15% of 240 is 24" got "36." with no
+        # acknowledgement 6/6 (2026-11-04). Wording: text.corrected.
+        retry = text["corrected"].format(retry=retry.strip())
+    return retry
+
+
 class Brain:
     def __init__(self):
         try:
@@ -1555,134 +1600,119 @@ class Brain:
         text = CONFIG["text"]
         limits = CONFIG["limits"]
         prev_i = _last_real_request(messages)
-        if prev_i is not None:
-            prev = (messages[prev_i].get("content") or "").strip()
-            wrong_reply = next((m.get("content") or "" for m in reversed(messages[prev_i + 1:-1])
-                                if m.get("role") == "assistant"), "")
-            clip, dots = limits["shown_request_chars"], limits["ellipsis"]
-            shown = prev if len(prev) <= clip else prev[:clip - len(dots)].rstrip() + dots
-            you_asked = text["you_asked"].format(shown=shown)
-            attempt = _corrected_attempt(prev, messages, prev_i)
-            # What kind of miss it was decides the repair (2026-10-30;
-            # live baseline: 3/9 recovered, 0/3 blocked said why, and
-            # 0/3 kept from adding the same task twice).
-            done = [c for c in attempt if c["name"] in brain_rules.MUTATING_TOOLS
-                    and not _confirms_nothing(c.get("result", ""))]
-            if done:
-                # An action that already happened. The complaint may be
-                # about the wording or the meaning; redoing it is never
-                # the fix. Say what was done and ask -- no model call.
-                what = "; ".join(str(c.get("result", ""))[:limits["result_preview_chars"]] for c in done)
-                answer = you_asked + text["already_done"].format(what=what)
-                messages.append({"role": "assistant", "content": answer})
-                return answer, messages
-            seeded, checked = [], []
-            terms = _lookup_terms(prev)
-            # The read found something and he rejected the answer: if the
-            # evidence holds other plausible answers, ask which one
-            # instead of answering again (0/5 live before; clarify.py).
-            reads = [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
-                     and not _no_evidence(c.get("result", ""))]
-            asked = self._ask_which(prev, terms, reads, wrong_reply, confirm, messages) \
-                if reads and wrong_reply else None
-            if asked:
-                # Marked so replay() keeps this turn: his answer refers to it.
-                messages.append({"role": "assistant", "content": asked, "clarify": asked.endswith("?")})
-                return asked, messages
-
-            def irrelevant(c):
-                # A lookup that returned something, none of it about his
-                # subject (list_known_facts -> his coffee order, asked
-                # about his gym), found nothing either.
-                res = str(c.get("result", ""))
-                # Substring, not tokens: "Note 'Sponsor meeting':" must
-                # count as mentioning "meeting" (a token match missed it
-                # and the reply then said no note mentioned it).
-                return _no_evidence(res) or (c["name"] in _RECOVERY_SOURCES and terms != "" and
-                                             not any(t in res.lower() for t in terms.split()))
-            if attempt and all(irrelevant(c) for c in attempt) \
-                    and any(c["name"] in _RECOVERY_SOURCES for c in attempt):
-                # A lookup that found nothing: check one other permitted
-                # read-only source for the same subject before the model
-                # tries again. Another spelling of the same call is not
-                # a new source, so tools already tried are skipped.
-                # Permitted = defined, read-only and switched on. Not "what
-                # the router offered": the router trims for the model's
-                # attention, and live it hid search_vault from "do i have
-                # anything saved about the dentist".
-                offered = _permitted_reads()
-                tried = {c["name"] for c in attempt}
-                checked = [(c["name"], str(c.get("result", ""))) for c in attempt]
-                for alt in dict.fromkeys(a for c in attempt for a in _RECOVERY_SOURCES.get(c["name"], ())):
-                    if alt in tried or alt not in offered or not terms:
-                        continue
-                    args = _lookup_args(alt, terms)
-                    res = str(_run_tool(alt, args, confirm, set()))
-                    seeded += [{"role": "assistant", "content": "",
-                                "tool_calls": [{"function": {"name": alt, "arguments": args}}]},
-                               {"role": "tool", "content": res}]
-                    checked.append((alt, res))
-                    if not _no_evidence(res):
-                        break
-                if not seeded or _no_evidence(seeded[-1]["content"]):
-                    messages.extend(seeded)
-                    answer = you_asked + _blocked_reply(terms or CONFIG["lookup"]["fallback_terms"], checked)
-                    messages.append({"role": "assistant", "content": answer})
-                    return answer, messages
-            # 2026-10-30: the retry got the same input as the miss, so it
-            # could make the very call that had just failed. A call
-            # that found nothing is refused if repeated unchanged; one
-            # that worked may run again (the complaint may be the wording).
-            self._retry_avoid = {_call_key(c["name"], c["arguments"])
-                                 for c in attempt if _no_evidence(c.get("result", ""))}
-            # A read that found something, and he still said no: the facts
-            # were there, the reading was wrong. Without them the retry
-            # answered "when is the meeting" with the clock (0/5 live).
-            # Hand back what was already read -- nothing is run again --
-            # and say which answer he rejected.
-            reread = []
-            reads = [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
-                     and not _no_evidence(c.get("result", ""))]
-            if not seeded and reads and wrong_reply:
-                for c in reads:
-                    reread += [{"role": "assistant", "content": "",
-                                "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]}}]},
-                               {"role": "tool", "content": str(c.get("result", ""))}]
-                reread.append({"role": "system", "content": CONFIG["nudges"]["rejected_answer"].format(
-                    wrong=wrong_reply[:limits["rejected_reply_chars"]])})
-            self._retrying = True
-            try:
-                retry, retry_msgs = self.respond([dict(m) for m in messages[:prev_i + 1]] + seeded + reread,
-                                                 confirm=confirm, extra_context=extra_context)
-            finally:
-                self._retrying = False
-                self._retry_avoid = set()
-            retry_msgs = retry_msgs[:prev_i + 1] + retry_msgs[prev_i + 1 + len(reread):] if reread else retry_msgs
-            if seeded and _SAYS_NOTHING.search(retry or ""):
-                # Checked against the evidence: she found it, so "I don't
-                # have anything" is wrong. Quote the source instead.
-                retry = CONFIG["notes"]["say"] + seeded[-1]["content"][:limits["notes_quote_chars"]].strip()
-            # Keep the repair's tool calls in this turn. They used to be
-            # dropped, so the stored repair looked like a bare claim
-            # ("claimed an action with no tool call") and his "thats it"
-            # could never confirm a lesson. replay() still sends prose only.
-            for m in retry_msgs[prev_i + 1:]:
-                if m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")):
-                    messages.append(dict(m))
-            if wrong_reply and " ".join(retry.lower().split()) == " ".join(wrong_reply.lower().split()):
-                # Checked against the miss: the same answer again is
-                # not a repair, and saying it twice isn't honest.
-                retry = text["same_answer"].format(retry=retry)
-            elif wrong_reply and retry.strip():
-                # A different answer to the same request means the first
-                # one was wrong: own it before correcting it. "omg youre
-                # so dumb" after "15% of 240 is 24" got "36." with no
-                # acknowledgement 6/6 (2026-11-04). Wording: text.corrected.
-                retry = text["corrected"].format(retry=retry.strip())
-            answer = (you_asked + retry).strip()
+        if prev_i is None:
+            return None
+        prev = (messages[prev_i].get("content") or "").strip()
+        wrong_reply = next((m.get("content") or "" for m in reversed(messages[prev_i + 1:-1])
+                            if m.get("role") == "assistant"), "")
+        clip, dots = limits["shown_request_chars"], limits["ellipsis"]
+        shown = prev if len(prev) <= clip else prev[:clip - len(dots)].rstrip() + dots
+        you_asked = text["you_asked"].format(shown=shown)
+        attempt = _corrected_attempt(prev, messages, prev_i)
+        # What kind of miss it was decides the repair (2026-10-30;
+        # live baseline: 3/9 recovered, 0/3 blocked said why, and
+        # 0/3 kept from adding the same task twice).
+        done = [c for c in attempt if c["name"] in brain_rules.MUTATING_TOOLS
+                and not _confirms_nothing(c.get("result", ""))]
+        if done:
+            # An action that already happened. The complaint may be
+            # about the wording or the meaning; redoing it is never
+            # the fix. Say what was done and ask -- no model call.
+            what = "; ".join(str(c.get("result", ""))[:limits["result_preview_chars"]] for c in done)
+            answer = you_asked + text["already_done"].format(what=what)
             messages.append({"role": "assistant", "content": answer})
             return answer, messages
-        return None
+        terms = _lookup_terms(prev)
+        # The read found something and he rejected the answer: if the
+        # evidence holds other plausible answers, ask which one
+        # instead of answering again (0/5 live before; clarify.py).
+        reads = _evidence_reads(attempt)
+        asked = self._ask_which(prev, terms, reads, wrong_reply, confirm, messages) \
+            if reads and wrong_reply else None
+        if asked:
+            # Marked so replay() keeps this turn: his answer refers to it.
+            messages.append({"role": "assistant", "content": asked, "clarify": asked.endswith("?")})
+            return asked, messages
+        seeded, checked = self._seed_other_source(attempt, terms, confirm)
+        if checked and (not seeded or _no_evidence(seeded[-1]["content"])):
+            messages.extend(seeded)
+            answer = you_asked + _blocked_reply(terms or CONFIG["lookup"]["fallback_terms"], checked)
+            messages.append({"role": "assistant", "content": answer})
+            return answer, messages
+        reread = [] if seeded else _reread_messages(attempt, wrong_reply)
+        retry, retry_msgs = self._retry_request(messages, prev_i, attempt, seeded, reread,
+                                                confirm, extra_context)
+        retry = _frame_retry(retry, wrong_reply, seeded)
+        # Keep the repair's tool calls in this turn. They used to be
+        # dropped, so the stored repair looked like a bare claim
+        # ("claimed an action with no tool call") and his "thats it"
+        # could never confirm a lesson. replay() still sends prose only.
+        for m in retry_msgs[prev_i + 1:]:
+            if m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")):
+                messages.append(dict(m))
+        answer = (you_asked + retry).strip()
+        messages.append({"role": "assistant", "content": answer})
+        return answer, messages
+
+    def _seed_other_source(self, attempt, terms, confirm):
+        """After a lookup that found nothing, try one other permitted read-only
+        source for the same subject. (seeded messages, checked); both empty when
+        the attempt did not come up empty."""
+
+        seeded, checked = [], []
+
+        def irrelevant(c):
+            # A lookup that returned something, none of it about his
+            # subject (list_known_facts -> his coffee order, asked
+            # about his gym), found nothing either.
+            res = str(c.get("result", ""))
+            # Substring, not tokens: "Note 'Sponsor meeting':" must
+            # count as mentioning "meeting" (a token match missed it
+            # and the reply then said no note mentioned it).
+            return _no_evidence(res) or (c["name"] in _RECOVERY_SOURCES and terms != "" and
+                                         not any(t in res.lower() for t in terms.split()))
+        if not (attempt and all(irrelevant(c) for c in attempt)
+                and any(c["name"] in _RECOVERY_SOURCES for c in attempt)):
+            return seeded, checked
+        # Another spelling of the same call is not a new source, so
+        # tools already tried are skipped. Permitted = defined,
+        # read-only and switched on. Not "what the router offered":
+        # the router trims for the model's attention, and live it hid
+        # search_vault from "do i have anything saved about the dentist".
+        offered = _permitted_reads()
+        tried = {c["name"] for c in attempt}
+        checked = [(c["name"], str(c.get("result", ""))) for c in attempt]
+        for alt in dict.fromkeys(a for c in attempt for a in _RECOVERY_SOURCES.get(c["name"], ())):
+            if alt in tried or alt not in offered or not terms:
+                continue
+            args = _lookup_args(alt, terms)
+            res = str(_run_tool(alt, args, confirm, set()))
+            seeded += [{"role": "assistant", "content": "",
+                        "tool_calls": [{"function": {"name": alt, "arguments": args}}]},
+                       {"role": "tool", "content": res}]
+            checked.append((alt, res))
+            if not _no_evidence(res):
+                break
+        return seeded, checked
+
+    def _retry_request(self, messages, prev_i, attempt, seeded, reread, confirm, extra_context):
+        """Run the request again with the seeded/re-read evidence, refusing a call
+        that just failed. (reply, messages)."""
+        # 2026-10-30: the retry got the same input as the miss, so it
+        # could make the very call that had just failed. A call
+        # that found nothing is refused if repeated unchanged; one
+        # that worked may run again (the complaint may be the wording).
+        self._retry_avoid = {_call_key(c["name"], c["arguments"])
+                             for c in attempt if _no_evidence(c.get("result", ""))}
+        self._retrying = True
+        try:
+            retry, retry_msgs = self.respond([dict(m) for m in messages[:prev_i + 1]] + seeded + reread,
+                                             confirm=confirm, extra_context=extra_context)
+        finally:
+            self._retrying = False
+            self._retry_avoid = set()
+        retry_msgs = retry_msgs[:prev_i + 1] + retry_msgs[prev_i + 1 + len(reread):] if reread else retry_msgs
+        return retry, retry_msgs
 
     def _verify_reply(self, messages):
         """"did you open it?": answer from the evidence of what ran. (answer,
@@ -2027,11 +2057,31 @@ class Brain:
 
     def _check_final_reply(self, t, final_text):
         """The honesty checks: make the reply agree with what the tools returned."""
+        successful_tools, tool_outputs, latest_user = t.successful_tools, t.tool_outputs, t.latest_user
+        final_text = self._check_file_claims(t, final_text)
+        final_text = self._check_state_claims(t, final_text)
+        final_text = self._check_must_mention(t, final_text)
+        final_text = self._check_task_claims(t, final_text)
+        final_text = self._check_vault_claims(t, final_text)
+        if "get_brain_location" in successful_tools:
+            # Current settings are inspectable facts, not a
+            # persona for the model to invent or paraphrase away.
+            final_text = tool_outputs["get_brain_location"]
+        if "get_weather" not in successful_tools:
+            final_text = _strip_unfetched_weather(final_text)
+        if "get_current_time" not in successful_tools:
+            final_text = _correct_unfetched_clock(final_text)
+        # Last, after every check above has compared paths.
+        final_text, hidden = _tidy_reply(final_text, latest_user)
+        if hidden:
+            self._last_paths = hidden
+        return final_text
+
+    def _check_file_claims(self, t, final_text):
+        """Replace file claims the find/open results do not verify."""
         text = CONFIG["text"]
-        limits = CONFIG["limits"]
-        messages, latest_user, file_request = t.messages, t.latest_user, t.file_request
+        messages, file_request = t.messages, t.file_request
         tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
-        blocked_after, intent_text = t.blocked_after, t.intent_text
         if file_request and "read_file" not in successful_tools:
             said_paths = _ANY_PATH.findall(final_text)
             if any(not _known_document_path(p.strip().rstrip('"\'.,;`'), messages, tool_outputs)
@@ -2057,6 +2107,12 @@ class Brain:
             said = final_text.replace("/", "\\").lower()
             if paths and not any(p.replace("/", "\\").lower() in said for p in paths):
                 final_text += text["matching_files"] + "\n".join(paths[:text["matching_files_shown"]])
+        return final_text
+
+    def _check_state_claims(self, t, final_text):
+        """Keep the skills list and study/preference results as the true account."""
+        latest_user = t.latest_user
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
         skills_result = tool_outputs.get("list_skills", "")
         # Only when he asked about skills. Without this check, on
         # 2026-10-29 "plan my internship applications" -> she
@@ -2075,6 +2131,12 @@ class Brain:
                     or _claim_without_its_tool(final_text, successful_tools)
                     or final_text in (FAILED_REPLY, UNCONFIRMED_REPLY)):
                 final_text = _own_words(res)
+        return final_text
+
+    def _check_must_mention(self, t, final_text):
+        """Make the reply say what each tool did, per its policy (reply_must_mention)."""
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
+        blocked_after = t.blocked_after
         # ...and when it did happen, the reply has to say so. The
         # eval (2026-11-03, 3 rounds) had pause_study_session run
         # and the reply be "You've got 25 minutes left in this
@@ -2113,6 +2175,12 @@ class Brain:
                 final_text = f"{own} {final_text.strip()}"
             else:
                 final_text = own
+        return final_text
+
+    def _check_task_claims(self, t, final_text):
+        """Confirm task changes in the store's own words unless the reply says them right."""
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
+        intent_text = t.intent_text
         task_result = tool_outputs.get("list_tasks", "")
         if ("list_tasks" in successful_tools
                 and not successful_tools & {"add_task", "complete_task", "remove_task"}
@@ -2140,6 +2208,12 @@ class Brain:
                              and not _talks_about_tools(final_text)
                              and not final_text.strip().startswith(("Added:", "Marked done:", "Removed:")))):
                 final_text = _task_sentence(name, confirmed if name != "add_task" else result)
+        return final_text
+
+    def _check_vault_claims(self, t, final_text):
+        """Keep the notes evidence (dates, year, access) over a reply that contradicts it."""
+        limits = CONFIG["limits"]
+        latest_user, tool_outputs = t.latest_user, t.tool_outputs
         vault_result = tool_outputs.get("search_vault", "")
         if vault_result.startswith("From your notes (dated context"):
             # Preserve dates and recorded-status caveats as well
@@ -2155,34 +2229,34 @@ class Brain:
             years = set(_DUE_YEAR.findall(vault_result))
             if len(years) == 1 and not years & set(_YEAR.findall(final_text)):
                 final_text += CONFIG["notes"]["specify_year"].format(year=next(iter(years)))
-        if "get_brain_location" in successful_tools:
-            # Current settings are inspectable facts, not a
-            # persona for the model to invent or paraphrase away.
-            final_text = tool_outputs["get_brain_location"]
-        if "get_weather" not in successful_tools:
-            final_text = _strip_unfetched_weather(final_text)
-        if "get_current_time" not in successful_tools:
-            final_text = _correct_unfetched_clock(final_text)
-        # Last, after every check above has compared paths.
-        final_text, hidden = _tidy_reply(final_text, latest_user)
-        if hidden:
-            self._last_paths = hidden
         return final_text
 
     def _plain_reply_step(self, t, msg):
         """The model answered in words. Returns ("done", final_text) when the turn is
         over, ("nudge", None) to go round again, or ("call", call) for a recovered
         or forced tool call to run first."""
-        text = CONFIG["text"]
-        limits = CONFIG["limits"]
-        messages, latest_user, full_messages = t.messages, t.latest_user, t.full_messages
-        last_round, tool_outputs, offered_names = t.last_round, t.tool_outputs, t.offered_names
-        successful_tools, turn_results = t.successful_tools, t.turn_results
-        file_request, file_lookup_request = t.file_request, t.file_lookup_request
-        request_text, request_groups = t.request_text, t.request_groups
         raw_text = _strip_role_prefix(_get(msg, "content", "") or "")
         fake_call = _sniff_fake_tool_call(raw_text)
         final_text = raw_text if fake_call else _unleak_json(raw_text, t.last_tool_result)
+        fake_call = self._forced_lookup_call(t, fake_call)
+        final_text = self._retry_didnt_catch(t, final_text, fake_call)
+        final_text = self._retry_tool_talk(t, final_text, fake_call)
+        final_text = self._retry_looked_text(t, final_text, fake_call)
+        final_text, nudged = self._check_done_claims(t, final_text, fake_call)
+        if nudged:
+            return "nudge", None
+        if fake_call is None:
+            final_text = self._check_final_reply(t, final_text)
+            t.messages.append({"role": "assistant", "content": final_text})
+            return "done", final_text
+        return "call", fake_call
+
+    def _forced_lookup_call(self, t, fake_call):
+        """Recover or force the lookup call (open, file search, notes, weather) a plain reply skipped."""
+        last_round, tool_outputs, offered_names = t.last_round, t.tool_outputs, t.offered_names
+        successful_tools, latest_user = t.successful_tools, t.latest_user
+        file_request, file_lookup_request = t.file_request, t.file_lookup_request
+        request_text, request_groups = t.request_text, t.request_groups
         open_result = tool_outputs.get("open_application", "")
         if (fake_call is None and file_request and not t.completion_attempted and not last_round
                 and _OPEN_DOCUMENT_REQUEST.search(request_text)
@@ -2219,6 +2293,12 @@ class Brain:
         if (fake_call is None and place and not last_round
                 and "get_weather" in offered_names and "get_weather" not in tool_outputs):
             fake_call = {"name": "get_weather", "arguments": {"location": place}}
+        return fake_call
+
+    def _retry_didnt_catch(self, t, final_text, fake_call):
+        """Retry once, history left out, when the reply said it didn't catch the message."""
+        latest_user, full_messages = t.latest_user, t.full_messages
+        turn_results = t.turn_results
         if (fake_call is None and not t.catch_retried and not turn_results
                 and _DIDNT_CATCH.search(final_text) and _clear_message(latest_user)):
             t.catch_retried = True
@@ -2236,6 +2316,11 @@ class Brain:
                 (_get(_get(retry, "message"), "content", "") or "").strip())
             if retry_text and not _DIDNT_CATCH.search(retry_text):
                 final_text = retry_text
+        return final_text
+
+    def _retry_tool_talk(self, t, final_text, fake_call):
+        """Retry or strip tool narration in the reply, then swap in the headlines if news was fetched."""
+        full_messages = t.full_messages
         if fake_call is None and _TOOL_NARRATION.match(final_text):
             # One retry, no tools, with the nudge as a system note
             # for this call only -- never added to `messages`, so it
@@ -2257,6 +2342,12 @@ class Brain:
             final_text = _strip_tool_talk(final_text)
         if t.news_result and fake_call is None and not _has_news_content(final_text, t.news_result):
             final_text = _speak_headlines(t.news_result) or final_text
+        return final_text
+
+    def _retry_looked_text(self, t, final_text, fake_call):
+        """Retry once when the reply only described the text she had just read."""
+        full_messages = t.full_messages
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
         looked = (_looked_text(tool_outputs.get("look_at_this", ""))
                   if "look_at_this" in successful_tools else "")
         if fake_call is None and looked and not _uses_looked_text(final_text, looked):
@@ -2276,6 +2367,13 @@ class Brain:
                 (_get(_get(retry, "message"), "content", "") or "").strip())
             if retry_text and _uses_looked_text(retry_text, looked):
                 final_text = retry_text
+        return final_text
+
+    def _check_done_claims(self, t, final_text, fake_call):
+        """Nudge or replace a claim of success the tools do not back. (final_text, nudged)."""
+        limits = CONFIG["limits"]
+        last_round, turn_results = t.last_round, t.turn_results
+        successful_tools, full_messages = t.successful_tools, t.full_messages
         # A clock lookup or calculation is not evidence that an
         # action happened. A failed timer call isn't evidence either.
         unconfirmed = not (successful_tools & tool_router.MUTATING_TOOLS)
@@ -2295,7 +2393,7 @@ class Brain:
                     nudge = honesty["unconfirmed_claim_nudge"].format(
                         results="; ".join(r[:limits["result_preview_chars"]] for r in turn_results))
                 full_messages.append({"role": "system", "content": nudge})
-                return "nudge", None
+                return final_text, True
             if turn_results and all(_confirms_nothing(r) for r in turn_results):
                 # Still claiming success over nothing but errors: say
                 # what the tool said, the one thing here that's true.
@@ -2304,11 +2402,8 @@ class Brain:
                 # The retry is best effort, never a licence to let
                 # the same unsupported 'Done' escape a second time.
                 final_text = UNCONFIRMED_REPLY
-        if fake_call is None:
-            final_text = self._check_final_reply(t, final_text)
-            messages.append({"role": "assistant", "content": final_text})
-            return "done", final_text
-        return "call", fake_call
+        return final_text, False
+
 
     def respond(self, messages: list, confirm=None, extra_context: str = "") -> tuple[str, list]:
         """
