@@ -42,6 +42,9 @@ SIZES = {"laptop": (1280, 665), "phone-wide": (844, 390), "phone-tall": (390, 84
 STALL_MS = 60_000  # a stall the whole-dive test sits through without it counting as "nobody could see it"
 # what dive.js sets by itself as it runs: the water, the gauge, each bubble, the ring, a row's turn
 SET_BY_SCRIPT = {"sea-top", "sea-bottom", "depth", "x", "y", "s", "ms", "delay", "sway", "o", "gone", "i"}
+# the page's countdown clock (dive.js reads only Date.now for it) held still, then let go
+HOLD_CLOCK = "() => { const t = Date.now(); window.realNow = Date.now; Date.now = () => t; }"
+FREE_CLOCK = "() => { Date.now = window.realNow; }"
 
 
 def tearDownModule():
@@ -317,6 +320,7 @@ class DiveTest(PageBase):
                 self.shot(page, "02-prompt")
             if n == timed_out:
                 page.keyboard.type("half an ans")
+                page.evaluate(FREE_CLOCK)  # typed: now its second runs out
                 try:
                     page.wait_for_selector(".mk-tier[data-state=expired]", timeout=15000)
                 except Exception as e:  # say what the page showed instead (the "again" line, a failed press...)
@@ -349,6 +353,11 @@ class DiveTest(PageBase):
             press = "final" if last else "next"
             self.assertEqual((s["acts"], s["focus"]), ([press], press))
             if n + 1 == timed_out:  # the next prompt's countdown is a second long: it runs out by itself
+                # ... once the half answer is typed. A starved browser can take that second before the
+                # keys land: the mark is up, "next" has the focus and the space in the typing presses it,
+                # so prompt 5 opens at its full seconds (gate, 18 Dec 2026). The page's clock is held
+                # still until the typing is in.
+                page.evaluate(HOLD_CLOCK)
                 with mock.patch.dict(TK, seconds=1, grace_s=0):
                     page.keyboard.press("Enter")
                     page.wait_for_selector(f"input.ans[data-n='{timed_out}']")
