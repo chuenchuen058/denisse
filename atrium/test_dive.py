@@ -29,6 +29,7 @@ DEFAULTS = conf.named(json.loads((HERE / "config_defaults.json").read_text(encod
 W, PW = DEFAULTS["words"], DEFAULTS["page_words"]
 TK = tconf.CONFIG["dive"]
 FIRST = TK["tiers"][0]
+STALL_MS = 60_000  # a stall the countdown test sits through without it counting as "nobody could see it"
 
 
 def tearDownModule():
@@ -344,6 +345,10 @@ class BrowserTest(Setup, BrowserBase):
         self.assertLessEqual(s["right"], s["inner"])
 
     def test_a_countdown_that_runs_out_scores_nothing(self):
+        # A browser starved by the parallel gate can miss ticks for over away.gap_ms; app.js then takes
+        # the run-out prompt for one nobody saw and sends "again" (tested on its own below), and the
+        # expired mark never comes (gate, 18 Dec 2026; as test_dive_page.test_a_whole_dive).
+        self.on(tick_ms=50, away={"gap_ms": STALL_MS})
         with mock.patch.dict(TK, seconds=1, grace_s=0):
             page = self.go(390)  # and on a phone-wide page
             page.click("button[data-dive-act=start]")
