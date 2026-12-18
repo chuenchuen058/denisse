@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -63,6 +64,11 @@ class CursorsTest(unittest.TestCase):
         self.review.mkdir(), self.vault.mkdir()
         self.cfg = copy.deepcopy(SHIPPED)
         self.cfg["live"].update(port=0, refresh_s=3600)
+        # The shipped git_timeout_s (5 s) is the live page's; a read past it counts as "no files"
+        # by design. Under a loaded gate (8+ modules at once) one git call took longer and these
+        # checks saw no files at all (master red at 222414cc, reproduced at -j 24, 18 Dec 2026).
+        # What is collected is what is tested here, not how long git may take.
+        self.cfg["live"]["cursors"]["git_timeout_s"] = 120
         self.cfg["live"]["board"]["roadmaps"]["projects"] = []  # the Projects card: no real repo read here
         self.cfg["live"]["board"]["loop"]["projects"] = []  # the Loop card: no real loop log or worktree list
         for src in self.cfg["live"]["board"]["tokens"]["sources"]:  # the tokens card: no real session logs
@@ -111,6 +117,14 @@ class CursorsTest(unittest.TestCase):
 
     def where(self):
         return self.live.collect()["where"]
+
+    def cursors_run(self):
+        """subprocess.run as atrium/cursors.py alone sees it, wrapped to count its calls. Patching
+        the shared subprocess module counted every other thread's run as well (a page build's
+        background work), so a loaded gate saw a call without env= (KeyError) that was not ours."""
+        own = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith("__")})
+        own.run = mock.Mock(wraps=subprocess.run)
+        return mock.patch.object(self.cur, "subprocess", own)
 
     # -------------------------------------------------------------------------------
     def test_touched_files_are_collected_per_lane(self):
@@ -187,7 +201,8 @@ class CursorsTest(unittest.TestCase):
     def test_files_are_cached_for_the_refresh_interval(self):
         self.lane("claude", "t-a", edit=["README.md"])
         self.where()
-        with mock.patch.object(self.cur.subprocess, "run", wraps=subprocess.run) as run:
+        with self.cursors_run() as sp:
+            run = sp.run
             self.where()
             self.assertEqual(run.call_count, 0)  # inside refresh_s: no git at all
             self.cfg["live"]["refresh_s"] = 0
@@ -198,7 +213,8 @@ class CursorsTest(unittest.TestCase):
     def test_git_runs_without_inherited_git_vars_and_without_locks(self):
         self.lane("claude", "t-a", edit=["README.md"])
         with mock.patch.dict(os.environ, {"GIT_DIR": str(self.tmp / "elsewhere")}), \
-                mock.patch.object(self.cur.subprocess, "run", wraps=subprocess.run) as run:
+                self.cursors_run() as sp:
+            run = sp.run
             self.assertEqual([f["path"] for f in self.where()["files"]], ["README.md"])
         for call in run.call_args_list:
             env = call.kwargs["env"]

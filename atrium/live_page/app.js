@@ -1208,6 +1208,14 @@ function diveLeft() {
     else diveSend("answer", {n: cur.n, answer: dvTyped, expired: true}, k.words.time_up);
   }
 }
+// Whether what diveShow just drew may take the focus: nothing has it, or the card's own button that
+// was pressed still has it (disabled while busy, then hidden or redrawn; the browser moves focus off
+// it only at its next frame, so under load it was still there and the answer box stayed unfocused:
+// typed text went to the page's keys, and the focus key in an answer hid the card; 18 Dec 2026).
+function diveMayFocus(stage) {
+  const a = document.activeElement, card = stage.closest("[data-dive]");
+  return !a || a === document.body || !a.isConnected || !!(card && card.contains(a) && a.matches("button"));
+}
 function diveShow() {
   const k = D && D.dive;
   for (const s of document.querySelectorAll("[data-dive-said]"))
@@ -1233,8 +1241,7 @@ function diveShow() {
         bar.append(mk("i")); time.append(bar, mk("span", "cd")); time.lastChild.dataset.diveLeft = "";
         stage.append(mk("div", "mh", fill(k.words.meta, {n: cur.n, of, module: cur.module, topic: cur.topic})),
                      mk("div", "dv-q", cur.prompt), row, time);
-        const a = document.activeElement;
-        if (!a || a === document.body) box.focus({preventScroll: true});
+        if (diveMayFocus(stage)) box.focus({preventScroll: true});
       } else if (res) {
         const go = mk("span", "lbtn"), b = mk("button", "");
         const next = dv.unmarked ? "mark" : dv.left > 0 ? "next" : "close";
@@ -1247,8 +1254,7 @@ function diveShow() {
         const from = (res.sources || []).map(s => s.replace(/^\[\[(?:[^|\]]*\|)?([^\]]*)\]\]$/, "$1"));
         if (from.length) stage.append(mk("div", "dv-a", fill(k.words.sources, {sources: from.join(k.words.sources_join)})));
         stage.append(mk("div", "dv-a", fill(k.words.depth, {depth: dv.depth_m, max: dv.max_m})), go);
-        const a = document.activeElement;
-        if (!a || a === document.body) b.focus({preventScroll: true});
+        if (diveMayFocus(stage)) b.focus({preventScroll: true});
       }
     }
     if (cur && !dvClock) dvClock = setInterval(() => guard(diveLeft), k.tick_ms);
