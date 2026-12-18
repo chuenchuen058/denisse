@@ -214,5 +214,60 @@ class EndToEnd(unittest.TestCase):
             mb.main(["--models", "llama3.1:8b", "--rounds", "0"])
 
 
+def _case(cid, passes, runs, failures=()):
+    return {"id": cid, "passes": passes, "runs": runs, "failures": list(failures),
+            "seconds": [1.0] * runs, "pass_k": passes == runs}
+
+
+def _summary(model, cases, **kw):
+    s = {"model": model, "rounds": 3, "cases": len(cases),
+         "pass_k": sum(c["pass_k"] for c in cases),
+         "pass_any": sum(c["passes"] > 0 for c in cases), "mean_seconds": 2.5,
+         "vram_gb": 5.8, "processor": "100% GPU", "spilled": False,
+         "gpu": {"used_mib": 6000, "total_mib": 8151},
+         "per_case": {c["id"]: c for c in cases}}
+    s.update(kw)
+    return s
+
+
+GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
+
+
+class RenderGolden(unittest.TestCase):
+    """render() output is pinned to text captured before it was split into helpers."""
+
+    def _render(self, summaries):
+        old = (mb.CANDIDATES, mb.MODEL_SPECIFIC_CASES)
+        mb.CANDIDATES = [("cand:7b", "4.0 GB", "a note"), ("other:8b", "5 GB", "n2")]
+        mb.MODEL_SPECIFIC_CASES = {"case_a": "expects the baseline name"}
+        try:
+            return mb.render(summaries, "2026-01-02 03:04", "raw/x.json")
+        finally:
+            mb.CANDIDATES, mb.MODEL_SPECIFIC_CASES = old
+
+    def _check(self, name, summaries):
+        got = self._render(summaries)
+        want = (GOLDEN_DIR / name).read_text(encoding="utf-8")
+        self.assertEqual(got, want)
+
+    def test_two_models_with_spill_and_over_budget(self):
+        base = _summary("llama3.1:8b", [_case("case_a", 3, 3), _case("b", 3, 3), _case("c", 1, 3, ["f1"])])
+        other = _summary("qwen:7b", [_case("case_a", 1, 3, ["no name", "x" * 300]), _case("b", 3, 3),
+                                     _case("c", 3, 3)],
+                         vram_gb=9.1, spilled=True, processor="23%/77% CPU/GPU", gpu=None)
+        self._check("render_two_models.md", [base, other])
+
+    def test_single_model(self):
+        base = _summary("llama3.1:8b", [_case("a", 3, 3), _case("b", 0, 3, ["miss one", "miss two"])],
+                        vram_gb=None)
+        self._check("render_single.md", [base])
+
+    def test_single_model_all_pass(self):
+        self._check("render_single_clean.md", [_summary("m", [_case("a", 2, 2)])])
+
+    def test_no_models(self):
+        self._check("render_empty.md", [])
+
+
 if __name__ == "__main__":
     unittest.main()
