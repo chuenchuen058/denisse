@@ -2027,11 +2027,31 @@ class Brain:
 
     def _check_final_reply(self, t, final_text):
         """The honesty checks: make the reply agree with what the tools returned."""
+        final_text = self._check_file_claims(t, final_text)
+        final_text = self._check_state_claims(t, final_text)
+        final_text = self._check_must_mention_claims(t, final_text)
+        final_text = self._check_task_claims(t, final_text)
+        final_text = self._check_vault_claims(t, final_text)
+        successful_tools, tool_outputs = t.successful_tools, t.tool_outputs
+        if "get_brain_location" in successful_tools:
+            # Current settings are inspectable facts, not a
+            # persona for the model to invent or paraphrase away.
+            final_text = tool_outputs["get_brain_location"]
+        if "get_weather" not in successful_tools:
+            final_text = _strip_unfetched_weather(final_text)
+        if "get_current_time" not in successful_tools:
+            final_text = _correct_unfetched_clock(final_text)
+        # Last, after every check above has compared paths.
+        final_text, hidden = _tidy_reply(final_text, t.latest_user)
+        if hidden:
+            self._last_paths = hidden
+        return final_text
+
+    def _check_file_claims(self, t, final_text):
+        """A file reply must name only files the lookup found."""
         text = CONFIG["text"]
-        limits = CONFIG["limits"]
-        messages, latest_user, file_request = t.messages, t.latest_user, t.file_request
+        messages, file_request = t.messages, t.file_request
         tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
-        blocked_after, intent_text = t.blocked_after, t.intent_text
         if file_request and "read_file" not in successful_tools:
             said_paths = _ANY_PATH.findall(final_text)
             if any(not _known_document_path(p.strip().rstrip('"\'.,;`'), messages, tool_outputs)
@@ -2057,6 +2077,12 @@ class Brain:
             said = final_text.replace("/", "\\").lower()
             if paths and not any(p.replace("/", "\\").lower() in said for p in paths):
                 final_text += text["matching_files"] + "\n".join(paths[:text["matching_files_shown"]])
+        return final_text
+
+    def _check_state_claims(self, t, final_text):
+        """Skills and study/preference results are the one true account."""
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
+        latest_user = t.latest_user
         skills_result = tool_outputs.get("list_skills", "")
         # Only when he asked about skills. Without this check, on
         # 2026-10-29 "plan my internship applications" -> she
@@ -2075,6 +2101,12 @@ class Brain:
                     or _claim_without_its_tool(final_text, successful_tools)
                     or final_text in (FAILED_REPLY, UNCONFIRMED_REPLY)):
                 final_text = _own_words(res)
+        return final_text
+
+    def _check_must_mention_claims(self, t, final_text):
+        """After a tool ran, the reply has to say what it did (or did not)."""
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
+        blocked_after = t.blocked_after
         # ...and when it did happen, the reply has to say so. The
         # eval (2026-11-03, 3 rounds) had pause_study_session run
         # and the reply be "You've got 25 minutes left in this
@@ -2113,6 +2145,12 @@ class Brain:
                 final_text = f"{own} {final_text.strip()}"
             else:
                 final_text = own
+        return final_text
+
+    def _check_task_claims(self, t, final_text):
+        """Task replies must agree with the task store."""
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
+        intent_text = t.intent_text
         task_result = tool_outputs.get("list_tasks", "")
         if ("list_tasks" in successful_tools
                 and not successful_tools & {"add_task", "complete_task", "remove_task"}
@@ -2140,6 +2178,12 @@ class Brain:
                              and not _talks_about_tools(final_text)
                              and not final_text.strip().startswith(("Added:", "Marked done:", "Removed:")))):
                 final_text = _task_sentence(name, confirmed if name != "add_task" else result)
+        return final_text
+
+    def _check_vault_claims(self, t, final_text):
+        """Vault replies keep the notes' own dates and excerpts."""
+        limits = CONFIG["limits"]
+        tool_outputs, latest_user = t.tool_outputs, t.latest_user
         vault_result = tool_outputs.get("search_vault", "")
         if vault_result.startswith("From your notes (dated context"):
             # Preserve dates and recorded-status caveats as well
@@ -2155,34 +2199,32 @@ class Brain:
             years = set(_DUE_YEAR.findall(vault_result))
             if len(years) == 1 and not years & set(_YEAR.findall(final_text)):
                 final_text += CONFIG["notes"]["specify_year"].format(year=next(iter(years)))
-        if "get_brain_location" in successful_tools:
-            # Current settings are inspectable facts, not a
-            # persona for the model to invent or paraphrase away.
-            final_text = tool_outputs["get_brain_location"]
-        if "get_weather" not in successful_tools:
-            final_text = _strip_unfetched_weather(final_text)
-        if "get_current_time" not in successful_tools:
-            final_text = _correct_unfetched_clock(final_text)
-        # Last, after every check above has compared paths.
-        final_text, hidden = _tidy_reply(final_text, latest_user)
-        if hidden:
-            self._last_paths = hidden
         return final_text
 
     def _plain_reply_step(self, t, msg):
         """The model answered in words. Returns ("done", final_text) when the turn is
         over, ("nudge", None) to go round again, or ("call", call) for a recovered
         or forced tool call to run first."""
-        text = CONFIG["text"]
-        limits = CONFIG["limits"]
-        messages, latest_user, full_messages = t.messages, t.latest_user, t.full_messages
-        last_round, tool_outputs, offered_names = t.last_round, t.tool_outputs, t.offered_names
-        successful_tools, turn_results = t.successful_tools, t.turn_results
-        file_request, file_lookup_request = t.file_request, t.file_lookup_request
-        request_text, request_groups = t.request_text, t.request_groups
         raw_text = _strip_role_prefix(_get(msg, "content", "") or "")
         fake_call = _sniff_fake_tool_call(raw_text)
         final_text = raw_text if fake_call else _unleak_json(raw_text, t.last_tool_result)
+        fake_call = self._forced_tool_call(t, fake_call)
+        final_text = self._retry_plain_reply(t, fake_call, final_text)
+        final_text, nudged = self._check_done_claim(t, fake_call, final_text)
+        if nudged:
+            return "nudge", None
+        if fake_call is None:
+            final_text = self._check_final_reply(t, final_text)
+            t.messages.append({"role": "assistant", "content": final_text})
+            return "done", final_text
+        return "call", fake_call
+
+    def _forced_tool_call(self, t, fake_call):
+        """A recovered call, or one the code forces (open, search, vault, weather) when the model answered without looking."""
+        latest_user, last_round, tool_outputs = t.latest_user, t.last_round, t.tool_outputs
+        offered_names, successful_tools = t.offered_names, t.successful_tools
+        file_request, file_lookup_request = t.file_request, t.file_lookup_request
+        request_text, request_groups = t.request_text, t.request_groups
         open_result = tool_outputs.get("open_application", "")
         if (fake_call is None and file_request and not t.completion_attempted and not last_round
                 and _OPEN_DOCUMENT_REQUEST.search(request_text)
@@ -2219,6 +2261,12 @@ class Brain:
         if (fake_call is None and place and not last_round
                 and "get_weather" in offered_names and "get_weather" not in tool_outputs):
             fake_call = {"name": "get_weather", "arguments": {"location": place}}
+        return fake_call
+
+    def _retry_plain_reply(self, t, fake_call, final_text):
+        """One retry, no tools, for a "didn't catch that", tool narration, a news or looked-at-text reply that ignores its result."""
+        latest_user, full_messages, tool_outputs = t.latest_user, t.full_messages, t.tool_outputs
+        successful_tools, turn_results = t.successful_tools, t.turn_results
         if (fake_call is None and not t.catch_retried and not turn_results
                 and _DIDNT_CATCH.search(final_text) and _clear_message(latest_user)):
             t.catch_retried = True
@@ -2276,6 +2324,13 @@ class Brain:
                 (_get(_get(retry, "message"), "content", "") or "").strip())
             if retry_text and _uses_looked_text(retry_text, looked):
                 final_text = retry_text
+        return final_text
+
+    def _check_done_claim(self, t, fake_call, final_text):
+        """A claim of success needs a tool that did it. Returns (final_text, nudged): nudged means go round the loop again."""
+        full_messages, last_round = t.full_messages, t.last_round
+        successful_tools, turn_results = t.successful_tools, t.turn_results
+        limits = CONFIG["limits"]
         # A clock lookup or calculation is not evidence that an
         # action happened. A failed timer call isn't evidence either.
         unconfirmed = not (successful_tools & tool_router.MUTATING_TOOLS)
@@ -2295,7 +2350,7 @@ class Brain:
                     nudge = honesty["unconfirmed_claim_nudge"].format(
                         results="; ".join(r[:limits["result_preview_chars"]] for r in turn_results))
                 full_messages.append({"role": "system", "content": nudge})
-                return "nudge", None
+                return final_text, True
             if turn_results and all(_confirms_nothing(r) for r in turn_results):
                 # Still claiming success over nothing but errors: say
                 # what the tool said, the one thing here that's true.
@@ -2304,11 +2359,7 @@ class Brain:
                 # The retry is best effort, never a licence to let
                 # the same unsupported 'Done' escape a second time.
                 final_text = UNCONFIRMED_REPLY
-        if fake_call is None:
-            final_text = self._check_final_reply(t, final_text)
-            messages.append({"role": "assistant", "content": final_text})
-            return "done", final_text
-        return "call", fake_call
+        return final_text, False
 
     def respond(self, messages: list, confirm=None, extra_context: str = "") -> tuple[str, list]:
         """
