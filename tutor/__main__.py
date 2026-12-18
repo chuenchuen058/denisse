@@ -245,114 +245,135 @@ def _note_cards(a, paths, anki_client, calls, checks, power, lease) -> int:
     return 1 if out["failed"] and not out["cards"] else 0
 
 
-def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
-    if a.cmd == "consult":
-        # The specialist's opinion for another agent: synchronous, recorded in the vault,
-        # never a failure for the caller -- an answer it couldn't give is said in the result.
-        from . import consult
-        if a.notes_only:  # the quick path: no model, nothing recorded (it is not an opinion)
-            result = consult.from_notes(paths, " ".join(a.question), a.module)
-            print(json.dumps(result, ensure_ascii=False) if a.json else consult.render(result))
-            return 0 if consult.answered(result) else 1
+def _say_err(line):
+    print(line, file=sys.stderr)
+
+
+def _consult(a, paths, calls):
+    """The specialist's opinion for another agent: synchronous, recorded in the vault,
+    never a failure for the caller -- an answer it couldn't give is said in the result."""
+    from . import consult
+    if a.notes_only:  # the quick path: no model, nothing recorded (it is not an opinion)
+        result = consult.from_notes(paths, " ".join(a.question), a.module)
+    else:
         result = consult.consult(paths, " ".join(a.question), a.module, calls=calls)
         if consult.answered(result):
             try:
-                rec = consult.record(paths, result, say=lambda s: print(s, file=sys.stderr))
-                don.commit(paths, rec["touched"], "consult", say=lambda s: print(s, file=sys.stderr))
+                rec = consult.record(paths, result, say=_say_err)
+                don.commit(paths, rec["touched"], "consult", say=_say_err)
             except Exception as exc:  # noqa: BLE001 -- the opinion stands even when the vault write doesn't
                 print(CONFIG["say"]["not_committed"].format(why=exc), file=sys.stderr)
-        print(json.dumps(result, ensure_ascii=False) if a.json else consult.render(result))
-        return 0 if consult.answered(result) else 1
-    if a.cmd == "session":
-        # A study session: interactive, marked answer by answer; slips go to the error log.
-        from . import session
-        module = _module(paths, a.module)
-        if module is None:
-            return 1
-        return session.run_cli(paths, module, a.week, calls=calls)
-    if a.cmd == "classroom":
-        # A classroom lesson: steps, classmates' questions, a check marked after each step.
-        from . import classroom
-        module = _module(paths, a.module)
-        if module is None:
-            return 1
-        return classroom.run_cli(paths, module, a.week, " ".join(a.topic or []), calls=calls)
-    if a.cmd == "mock":
-        from . import mock
-        return mock.run_cli(paths, a.module, a.minutes, a.status, calls=calls)
-    if a.cmd == "drill":
-        from . import drill
-        return drill.run_cli(paths, a.module, a.week, a.submit, calls=calls)
-    if a.cmd == "study":
-        # Study mode: the page he is on, explained from his notes; its own file in the Don area.
-        from . import study
-        return study.run_cli(paths, a.module, a.file, a.page, a.follow, calls=calls, core=learner_core)
-    if a.cmd == "dive":
-        # The daily dive: interactive, marked answer by answer; its own file in the Don area.
-        from . import dive
-        return dive.run_cli(paths, a.module, status_only=a.status, calls=calls, core=learner_core)
-    if a.cmd in CHAT_COMMANDS:
-        # The chat tools, from the command line: the same functions Denisse calls,
-        # a Claude job waited for rather than handed to the tray.
-        from . import chat
-        chat.PATHS, chat.BACKGROUND = paths, False
-        if calls:
-            chat.CALLS = calls
-        text = " ".join(getattr(a, "text", []) or [])
-        fn = {"explain": lambda: chat.explain(text, a.module), "quiz": lambda: chat.quiz(a.module, text),
-              "weak": lambda: chat.weak_topics(a.module), "exam": lambda: chat.exam_question(a.module, text),
-              "mark": lambda: chat.mark_answer(text, a.module)}[a.cmd]
-        print(fn())
-        return 0
-    if a.cmd == "ingest":
-        moved = [] if a.dry else don.migrate(paths)
-        if moved:
-            don.commit(paths, moved, "migrate")
-        out = ingest.run(paths, call=(calls or {}).get("local"), apply=not a.dry)
-        don.commit(paths, out["touched"], "ingest")
-        if not a.dry:
-            rules.handoff(paths, "ingest", notes=len(out["notes"]), incomplete=len(out["incomplete"]),
-                          unchanged=len(out["unchanged"]), failed=len(out["failed"]))
-        return 1 if out["failed"] else 0
-    if a.cmd == "topics":
-        module = _module(paths, a.module)
-        if module is None:
-            return 1
-        topic_map = topics.load(paths, module)
-        if topic_map is None:
-            print(CONFIG["say"]["no_topics"].format(module=module.title))
-            return 1
-        print(json.dumps(topic_map, indent=2, ensure_ascii=False))
-        return 0
+    print(json.dumps(result, ensure_ascii=False) if a.json else consult.render(result))
+    return 0 if consult.answered(result) else 1
+
+
+def _session(a, paths, calls):
+    """A study session: interactive, marked answer by answer; slips go to the error log."""
+    from . import session
+    module = _module(paths, a.module)
+    return 1 if module is None else session.run_cli(paths, module, a.week, calls=calls)
+
+
+def _classroom(a, paths, calls):
+    """A classroom lesson: steps, classmates' questions, a check marked after each step."""
+    from . import classroom
+    module = _module(paths, a.module)
+    if module is None:
+        return 1
+    return classroom.run_cli(paths, module, a.week, " ".join(a.topic or []), calls=calls)
+
+
+def _mock(a, paths, calls):
+    from . import mock
+    return mock.run_cli(paths, a.module, a.minutes, a.status, calls=calls)
+
+
+def _drill(a, paths, calls):
+    from . import drill
+    return drill.run_cli(paths, a.module, a.week, a.submit, calls=calls)
+
+
+def _study(a, paths, calls, learner_core):
+    """Study mode: the page he is on, explained from his notes; its own file in the Don area."""
+    from . import study
+    return study.run_cli(paths, a.module, a.file, a.page, a.follow, calls=calls, core=learner_core)
+
+
+def _dive(a, paths, calls, learner_core):
+    """The daily dive: interactive, marked answer by answer; its own file in the Don area."""
+    from . import dive
+    return dive.run_cli(paths, a.module, status_only=a.status, calls=calls, core=learner_core)
+
+
+def _chat(a, paths, calls):
+    """The chat tools, from the command line: the same functions Denisse calls,
+    a Claude job waited for rather than handed to the tray."""
+    from . import chat
+    chat.PATHS, chat.BACKGROUND = paths, False
+    if calls:
+        chat.CALLS = calls
+    text = " ".join(getattr(a, "text", []) or [])
+    fn = {"explain": lambda: chat.explain(text, a.module), "quiz": lambda: chat.quiz(a.module, text),
+          "weak": lambda: chat.weak_topics(a.module), "exam": lambda: chat.exam_question(a.module, text),
+          "mark": lambda: chat.mark_answer(text, a.module)}[a.cmd]
+    print(fn())
+    return 0
+
+
+def _migrate(paths):
     moved = don.migrate(paths)
     if moved:
         don.commit(paths, moved, "migrate")
-    if a.cmd == "cards":
-        module = _module(paths, a.module)
-        if module is None:
-            return 1
-        rules.check_kinds()
-        out = cards.run(paths, module, calls=calls, checks=checks)
-        synced, touched = {}, list(out["touched"])
-        if rules.on("sync_after_cards") and out["cards"]:
-            synced = _sync(paths, [module], anki_client, learner_core, commit=False)
-            touched += [f for f in synced["touched"] if f not in touched]
-        don.commit(paths, touched, "cards", module)  # one job, one commit
-        rules.handoff(paths, "cards", module=module.title, cards=len(out["cards"]), made=len(out["made"]),
-                      held=len(out["held"]), synced=_anki_word(module.slug, synced) if synced
-                      else CONFIG["rules"]["handoff"]["not_synced"])
-        return 1 if out["failed"] and not out["cards"] else 0
-    modules = None
-    if a.module:
-        module = _module(paths, a.module)
-        if module is None:
-            return 1
-        modules = [module]
-    if a.cmd == "progress":
-        out = progress.run(paths, modules, learner_core=learner_core)
-        don.commit(paths, out["touched"], "progress")
-        rules.handoff(paths, "progress", n=len(out["records"]))
-        return 0
+
+
+def _ingest(a, paths, calls):
+    if not a.dry:
+        _migrate(paths)
+    out = ingest.run(paths, call=(calls or {}).get("local"), apply=not a.dry)
+    don.commit(paths, out["touched"], "ingest")
+    if not a.dry:
+        rules.handoff(paths, "ingest", notes=len(out["notes"]), incomplete=len(out["incomplete"]),
+                      unchanged=len(out["unchanged"]), failed=len(out["failed"]))
+    return 1 if out["failed"] else 0
+
+
+def _topics(a, paths):
+    module = _module(paths, a.module)
+    if module is None:
+        return 1
+    topic_map = topics.load(paths, module)
+    if topic_map is None:
+        print(CONFIG["say"]["no_topics"].format(module=module.title))
+        return 1
+    print(json.dumps(topic_map, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _cards(a, paths, anki_client, calls, learner_core, checks):
+    module = _module(paths, a.module)
+    if module is None:
+        return 1
+    rules.check_kinds()
+    out = cards.run(paths, module, calls=calls, checks=checks)
+    synced, touched = {}, list(out["touched"])
+    if rules.on("sync_after_cards") and out["cards"]:
+        synced = _sync(paths, [module], anki_client, learner_core, commit=False)
+        touched += [f for f in synced["touched"] if f not in touched]
+    don.commit(paths, touched, "cards", module)  # one job, one commit
+    rules.handoff(paths, "cards", module=module.title, cards=len(out["cards"]), made=len(out["made"]),
+                  held=len(out["held"]), synced=_anki_word(module.slug, synced) if synced
+                  else CONFIG["rules"]["handoff"]["not_synced"])
+    return 1 if out["failed"] and not out["cards"] else 0
+
+
+def _progress(paths, modules, learner_core):
+    out = progress.run(paths, modules, learner_core=learner_core)
+    don.commit(paths, out["touched"], "progress")
+    rules.handoff(paths, "progress", n=len(out["records"]))
+    return 0
+
+
+def _anki_sync(paths, modules, anki_client, learner_core):
     out = _sync(paths, modules, anki_client, learner_core)
     h = CONFIG["rules"]["handoff"]
     rules.handoff(paths, "anki-sync",
@@ -364,6 +385,32 @@ def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
                   synced=h["anki_off"] if not CONFIG["anki"]["connect"]["enabled"]
                   else h["synced"] if out["reachable"] else h["unsynced"])
     return 0
+
+
+def _run(a, paths, anki_client, calls, learner_core, checks) -> int:
+    """Dispatch one subcommand to its helper; the rest (cards, progress, anki-sync)
+    migrate the Don area first, and progress / anki-sync may be scoped to a module."""
+    early = {"consult": lambda: _consult(a, paths, calls), "session": lambda: _session(a, paths, calls),
+             "classroom": lambda: _classroom(a, paths, calls), "mock": lambda: _mock(a, paths, calls),
+             "drill": lambda: _drill(a, paths, calls), "study": lambda: _study(a, paths, calls, learner_core),
+             "dive": lambda: _dive(a, paths, calls, learner_core), "ingest": lambda: _ingest(a, paths, calls),
+             "topics": lambda: _topics(a, paths)}
+    if a.cmd in early:
+        return early[a.cmd]()
+    if a.cmd in CHAT_COMMANDS:
+        return _chat(a, paths, calls)
+    _migrate(paths)
+    if a.cmd == "cards":
+        return _cards(a, paths, anki_client, calls, learner_core, checks)
+    modules = None
+    if a.module:
+        module = _module(paths, a.module)
+        if module is None:
+            return 1
+        modules = [module]
+    if a.cmd == "progress":
+        return _progress(paths, modules, learner_core)
+    return _anki_sync(paths, modules, anki_client, learner_core)
 
 
 if __name__ == "__main__":
