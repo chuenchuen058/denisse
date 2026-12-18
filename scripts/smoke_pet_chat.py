@@ -18,6 +18,24 @@ from floating_orb import _make_orb_frame
 from reminder_card import ThinkingBubble, _work_area
 
 
+SCALES = (1, 1.25, 1.5, 2)
+MIN_CHECKS = 80
+POINTS_PER_INCH = 72
+DPI = 96
+
+
+def tk_scaling(scale):
+    return DPI * scale / POINTS_PER_INCH
+
+
+def exit_code(errors, checks, minimum=MIN_CHECKS):
+    return 1 if errors or len(checks) < minimum else 0
+
+
+def summary_line(checks, errors):
+    return f'{len(checks)} Tk checks passed; callback errors: {errors}'
+
+
 def main():
     root = tk.Tk()
     root.withdraw()
@@ -40,7 +58,7 @@ def main():
     tray._floating_orb = orb
     output = Path('logs'); output.mkdir(exist_ok=True)
     popup = None
-    scales = iter((1, 1.25, 1.5, 2))
+    scales = iter(SCALES)
 
     def check(ok, name):
         if not ok:
@@ -57,7 +75,7 @@ def main():
         except StopIteration:
             root.quit()
             return
-        root.tk.call('tk', 'scaling', 96 * scale / 72)
+        root.tk.call('tk', 'scaling', tk_scaling(scale))
         del history[2:]  # each scale gets an independent synthetic exchange
         tray.DPI_SCALE = scale
         orb.total_px = round(88 * scale)
@@ -150,8 +168,8 @@ def main():
         root.after(20_000, root.quit)
         root.mainloop()
     root.destroy()
-    print(f'{len(checks)} Tk checks passed; callback errors: {errors}')
-    return 1 if errors or len(checks) < 80 else 0
+    print(summary_line(checks, errors))
+    return exit_code(errors, checks)
 
 
 if __name__ == '__main__':
