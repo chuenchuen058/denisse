@@ -179,9 +179,9 @@ def _apply(cfg: dict) -> None:
     global STATUS_OK, STATUS_WARN, STATUS_BAD, ACCENT_HEX, ACCENT_BRIGHT, HEADER_BG
     global BUBBLE_OUT_OUTLINE, BUBBLE_OUT_FILL, BUBBLE_OUT_FG, BUBBLE_IN_OUTLINE, BUBBLE_IN_FILL, BUBBLE_IN_FG
     global BUBBLE_CHAMFER, PANEL_BG, DISC_FILL, BUBBLE_PAD_X, BUBBLE_PAD_Y, BUBBLE_GAP, SEND_BTN_SIZE
-    global _FONT_STACK, FONT_FAMILY, REMINDER_HOUR, NEWS_POLL_SECONDS, THINKING_MAX_MS
-    global CHAT_WIDTH, CHAT_HEIGHT, HEARD_DISPLAY_MS, REVEAL_WAIT_S, SUPERSAMPLE
-    col, chat, timing = cfg["colours"], cfg["chat"], cfg["timing"]
+    global _FONT_STACK, FONT_FAMILY
+    global CHAT_WIDTH, CHAT_HEIGHT, SUPERSAMPLE
+    col, chat = cfg["colours"], cfg["chat"]
     DASHBOARD_URL = cfg["dashboard_url"].format(port=mission_control.PORT)
 
     # The accent is the orb's (ui_theme.json palette), so the tray icon,
@@ -223,7 +223,11 @@ def _apply(cfg: dict) -> None:
     # is installed the first time a ChatPopup is built (needs a live Tk root).
     _FONT_STACK = tuple(cfg["fonts"]["stack"])
     FONT_FAMILY = cfg["fonts"]["fallback"]  # overwritten by _resolve_font_family()
+    _apply_timing(cfg["timing"])
 
+
+def _apply_timing(timing: dict) -> None:
+    global REMINDER_HOUR, NEWS_POLL_SECONDS, THINKING_MAX_MS, HEARD_DISPLAY_MS, REVEAL_WAIT_S
     # Task reminders fire on the first check at or after this hour, once per
     # task per day.
     REMINDER_HOUR = _env_number("DENISSE_REMINDER_HOUR", timing["reminder_hour"])
@@ -1238,6 +1242,13 @@ class ChatPopup:
         self._anchor_geometry = None
         self._follow_anchor()
         self.win.bind("<Escape>", lambda e: self.close())
+        self._build_header(chat, fonts, pad)
+        self._build_input_row(chat, fonts, pad)
+        self._build_chat_canvas(chat, fonts, pad)
+        self._build_side_glow(chat, w, h)
+        self._init_state()
+
+    def _build_header(self, chat, fonts, pad):
 
         # -- header: name + online/offline status. No filled bar (Tron panels
         # are dark glass, not color blocks) -- just a glowing hairline
@@ -1281,6 +1292,7 @@ class ChatPopup:
         self._header_sep_img = _glow_line_image(_px(CHAT_WIDTH), _hex_to_rgb(ACCENT_HEX))
         tk.Label(self.win, image=self._header_sep_img, bg=POPUP_BG, bd=0).pack(side="top")
 
+    def _build_input_row(self, chat, fonts, pad):
         # -- bottom-anchored input row, packed BEFORE the chat canvas so it
         # always keeps its space regardless of how tall the message list gets --
         input_row = tk.Frame(self.win, bg=POPUP_BG)
@@ -1329,6 +1341,7 @@ class ChatPopup:
         )
         self.typing_label.pack(side="bottom", fill="x", padx=_px(pad["typing_x"]))
 
+    def _build_chat_canvas(self, chat, fonts, pad):
         # -- chat area: a Canvas of hand-drawn rounded bubbles, no scrollbar --
         self.canvas = tk.Canvas(self.win, bg=POPUP_BG, highlightthickness=0, bd=0)
         self.canvas.pack(fill="both", expand=True, padx=_px(pad["canvas_x"]),
@@ -1340,6 +1353,7 @@ class ChatPopup:
         self._y = _px(chat["bubble_margin"])
         self._bubble_images = []  # keep PhotoImage refs alive (Tk won't otherwise)
 
+    def _build_side_glow(self, chat, w, h):
         # -- side glow: a soft purple "light worm" traveling up the left
         # edge and down the right edge, on a loop -- placed (not packed) so
         # it overlays the existing layout as a thin strip rather than
@@ -1358,6 +1372,7 @@ class ChatPopup:
         self._glow_anim_job = None
         self._animate_side_glow(h)
 
+    def _init_state(self):
         # Recent prose only, not the whole stored history -- see
         # conversation.py for why replaying raw tool traffic flattened
         # Denisse's replies.
@@ -1585,6 +1600,21 @@ class ChatPopup:
         if not text:
             return "break"
 
+        if self._handle_local_command(text):
+            return "break"
+
+        if self.busy or self.brain is None:
+            return "break"
+        if _is_manually_offline():
+            self.entry.delete(0, "end")
+            self._add_system(_text("chat", "still_offline", online=_online_phrase()))
+            return "break"
+        self._start_turn(text)
+        return "break"
+
+    def _handle_local_command(self, text):
+        """Mode / study / reminder commands the tray answers itself; True if
+        one was handled."""
         # Mode commands work regardless of busy/brain state -- offline mode
         # in particular has to be reliable even if Ollama is unreachable or
         # a reply is still composing, not just when everything's healthy.
@@ -1593,12 +1623,12 @@ class ChatPopup:
             self.entry.delete(0, "end")
             _go_offline()
             self._add_system(_text("chat", "went_offline", online=_online_phrase()))
-            return "break"
+            return True
         if mode == "online":
             self.entry.delete(0, "end")
             _go_online()
             self._add_system(_text("chat", "back_online"))
-            return "break"
+            return True
 
         # On the 'tray' route (tray.json commands.route): straight to the
         # clock / off disk, no model call -- works even while a reply is
@@ -1618,22 +1648,17 @@ class ChatPopup:
                 _start_study_mode()
             else:
                 _stop_study_mode()
-            return "break"
+            return True
 
         if _is_reminder_command(text) and _tray_handles("reminders", brain_ready):
             self.entry.delete(0, "end")
             if not self.busy:
                 self.close()
             _show_reminder_card()
-            return "break"
+            return True
+        return False
 
-        if self.busy or self.brain is None:
-            return "break"
-        if _is_manually_offline():
-            self.entry.delete(0, "end")
-            self._add_system(_text("chat", "still_offline", online=_online_phrase()))
-            return "break"
-
+    def _start_turn(self, text):
         self.entry.delete(0, "end")
         self._add_bubble("you", text)
         _stop_speaking()  # a new request cuts off earlier chat/voice playback
@@ -1653,7 +1678,6 @@ class ChatPopup:
         _set_thinking("chat", True)
 
         threading.Thread(target=self._respond_worker, daemon=True).start()
-        return "break"
 
     def _respond_worker(self):
         try:
@@ -2000,10 +2024,24 @@ def main():
     root.withdraw()  # only the popup shows -- no persistent main window
     _resolve_font_family()
     _resolve_dpi_scale()
+    _setup_background_audio()
+    hotkey_label = _setup_hotkeys()
+    _setup_tray_icon(hotkey_label)
+    _setup_delegate()
+    _setup_orb_and_study()
+    _setup_reminders_and_watchers()
+    _tray_icon.run_detached()  # icon runs on its own thread; tkinter owns the main thread
+    root.mainloop()
+
+
+def _setup_background_audio():
     # Absorb Windows' one-time audio-subsystem cold-start cost now, in the
     # background, instead of on the first real reply (see voice_output.py).
     threading.Thread(target=warm_up_audio, daemon=True).start()
 
+
+def _setup_hotkeys():
+    """Start the global hotkeys; returns the summon key's label ("" if off)."""
     # System-wide summon key (DENISSE_HOTKEY, default Ctrl+Alt+D; "off"
     # disables). A combo another app owns is logged and skipped.
     global _global_hotkey
@@ -2020,7 +2058,10 @@ def main():
             _on_explain_hotkey, lambda fn: root.after(0, fn))
     except Exception:
         _explain_hotkey = None
+    return hotkey_label
 
+
+def _setup_tray_icon(hotkey_label):
     menu = _build_menu(hotkey_label)
     global _tray_icon
     text = CONFIG["text"]
@@ -2032,6 +2073,8 @@ def main():
     if news.briefing_enabled():
         _start_news_briefing()
 
+
+def _setup_delegate():
     # A job handed to Claude (delegate.py) finishes in the background a
     # minute or two later. Say so out of the orb, notify, and keep it in her
     # history so "where's that cover letter?" has an answer.
@@ -2051,6 +2094,8 @@ def main():
 
     delegate.on_done = _delegate_done
 
+
+def _setup_orb_and_study():
     global _floating_orb, _orb_controls
     _floating_orb = FloatingOrb(root, on_activate=_open_chat)
     _orb_controls = OrbControls(
@@ -2092,6 +2137,9 @@ def main():
                                         _study_mode.badge if _study_mode is not None else None) if b is not None],
     )
 
+
+
+def _setup_reminders_and_watchers():
     # Nudge shortly after login, then keep checking so it also fires on a
     # machine that just stays on. Delayed so it doesn't fight the tray icon
     # and orb for the first seconds of startup.
@@ -2112,9 +2160,6 @@ def main():
     sr = CONFIG["stop_request"]
     stop_request.watch(stop_request.path(sr, BASE_DIR), float(sr["poll_s"]),
                        lambda: root.after(0, lambda: _quit(_tray_icon, None)))
-
-    _tray_icon.run_detached()  # icon runs on its own thread; tkinter owns the main thread
-    root.mainloop()
 
 
 if __name__ == "__main__":
