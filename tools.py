@@ -230,6 +230,100 @@ def _default_search_dirs() -> dict:
     return {name: path for name, path in dirs.items() if os.path.isdir(path)}
 
 
+def _resolve_roots(location: str, search_dirs: dict, cfg: dict):
+    """(roots, None) for the folders to search, or (None, message) when the
+    location is unknown."""
+    if not location:
+        return search_dirs, None
+    prefix = cfg["onedrive_prefix"].lower()
+    loc_key = location.strip().lower()
+    # "documents" has to reach "onedrive documents" too, or narrowing
+    # the search puts you back in the empty redirected stub.
+    named = {k: v for k, v in search_dirs.items()
+             if k == loc_key or k == f"{prefix} {loc_key}"
+             or k.startswith(f"{prefix} {loc_key} ")}
+    if named:
+        return named, None
+    if os.path.isdir(location):
+        return {location: location}, None
+    known = ", ".join(sorted(search_dirs)) if search_dirs else cfg["no_known_folders"]
+    return None, _say("find_files", "unknown_location", location=location, known=known)
+
+
+def _filename_matcher(query: str, cfg: dict):
+    """A predicate on a file name: a wildcard query ('*.pdf') is a
+    case-insensitive glob; anything else matches as a substring or when every
+    meaningful word of the query appears in the name, in any order."""
+    import fnmatch
+
+    query_lower = query.lower()
+    if any(ch in query for ch in "*?["):
+        return lambda fname: fnmatch.fnmatch(fname.lower(), query_lower)
+
+    # Natural-language queries (the model tends to pass whatever the user
+    # said, like "my japan flight pdf") won't literally appear as one
+    # contiguous substring in a real filename like "Japan_flight.pdf" --
+    # normalize both sides (split on anything that isn't a letter/digit)
+    # and require every meaningful query word to show up, in any order,
+    # rather than an exact phrase match.
+    filler = set(cfg["filler_words"])
+
+    def _tokens(s: str) -> list:
+        return [w for w in re.split(r"[^a-z0-9]+", s.lower()) if w]
+
+    query_tokens = [t for t in _tokens(query) if t not in filler] or _tokens(query)
+    return lambda fname: query_lower in fname.lower() or all(
+        tok in " ".join(_tokens(fname)) for tok in query_tokens)
+
+
+def _collect_matches(roots: dict, matches_name, cfg: dict) -> list:
+    """(mtime, path) for every matching file under the roots, skipping hidden
+    and configured folders and stopping after max_files_scanned files."""
+    skip_dirs = {d.lower() for d in cfg["skip_dir_names"]}
+    max_scanned = cfg["max_files_scanned"]
+    matches = []
+    scanned = 0
+    for root_path in roots.values():
+        for dirpath, dirnames, filenames in os.walk(root_path):
+            dirnames[:] = [
+                d for d in dirnames
+                if not d.startswith(".") and d.lower() not in skip_dirs
+            ]
+            for fname in filenames:
+                scanned += 1
+                if scanned > max_scanned:
+                    break
+                if matches_name(fname):
+                    full_path = os.path.join(dirpath, fname)
+                    try:
+                        mtime = os.path.getmtime(full_path)
+                    except OSError:
+                        mtime = 0
+                    matches.append((mtime, full_path))
+            if scanned > max_scanned:
+                break
+        if scanned > max_scanned:
+            break
+    return matches
+
+
+def _format_matches(matches: list, query: str, roots: dict, max_results: int) -> str:
+    """The reply text: newest first, capped at max_results, with a note of
+    how many more there were."""
+    # brain.py and brain.json read these two lines back ("Found 1 match",
+    # "No files matching ... found in"), so they stay fixed here.
+    if not matches:
+        return f"No files matching '{query}' found in {', '.join(roots)}."
+
+    matches.sort(reverse=True)
+    shown = matches[:max_results]
+    lines = [f"Found {len(matches)} match(es), showing {len(shown)} (newest first):"]
+    lines += [path for _, path in shown]
+    if len(matches) > max_results:
+        lines.append(_say("find_files", "more", more=len(matches) - max_results))
+    return "\n".join(lines)
+
+
 def find_files(query: str, location: str = "") -> str:
     """Search for a file by name -- use this whenever asked to find,
     locate, or search for something instead of guessing a path or
@@ -245,96 +339,19 @@ def find_files(query: str, location: str = "") -> str:
     full path directly. Leave empty to search everywhere Denisse knows
     to look.
     """
-    import fnmatch
-
     cfg = config()["find_files"]
     query = (query or "").strip()
     if not query:
         return _error("find_files", "empty_query")
 
-    search_dirs = _default_search_dirs()
-    prefix = cfg["onedrive_prefix"].lower()
-    if location:
-        loc_key = location.strip().lower()
-        # "documents" has to reach "onedrive documents" too, or narrowing
-        # the search puts you back in the empty redirected stub.
-        named = {k: v for k, v in search_dirs.items()
-                 if k == loc_key or k == f"{prefix} {loc_key}"
-                 or k.startswith(f"{prefix} {loc_key} ")}
-        if named:
-            roots = named
-        elif os.path.isdir(location):
-            roots = {location: location}
-        else:
-            known = ", ".join(sorted(search_dirs)) if search_dirs else cfg["no_known_folders"]
-            return _say("find_files", "unknown_location", location=location, known=known)
-    else:
-        roots = search_dirs
-
+    roots, problem = _resolve_roots(location, _default_search_dirs(), cfg)
+    if problem:
+        return problem
     if not roots:
         return _error("find_files", "no_folders")
 
-    is_pattern = any(ch in query for ch in "*?[")
-    query_lower = query.lower()
-
-    # Natural-language queries (the model tends to pass whatever the user
-    # said, like "my japan flight pdf") won't literally appear as one
-    # contiguous substring in a real filename like "Japan_flight.pdf" --
-    # normalize both sides (split on anything that isn't a letter/digit)
-    # and require every meaningful query word to show up, in any order,
-    # rather than an exact phrase match.
-    filler = set(cfg["filler_words"])
-    skip_dirs = {d.lower() for d in cfg["skip_dir_names"]}
-    max_scanned, max_results = cfg["max_files_scanned"], cfg["max_results"]
-
-    def _tokens(s: str) -> list:
-        return [w for w in re.split(r"[^a-z0-9]+", s.lower()) if w]
-
-    query_tokens = [t for t in _tokens(query) if t not in filler] or _tokens(query)
-
-    matches = []
-    scanned = 0
-    for root_name, root_path in roots.items():
-        for dirpath, dirnames, filenames in os.walk(root_path):
-            dirnames[:] = [
-                d for d in dirnames
-                if not d.startswith(".") and d.lower() not in skip_dirs
-            ]
-            for fname in filenames:
-                scanned += 1
-                if scanned > max_scanned:
-                    break
-                if is_pattern:
-                    name_matches = fnmatch.fnmatch(fname.lower(), query_lower)
-                else:
-                    fname_normalized = " ".join(_tokens(fname))
-                    name_matches = query_lower in fname.lower() or all(
-                        tok in fname_normalized for tok in query_tokens
-                    )
-                if name_matches:
-                    full_path = os.path.join(dirpath, fname)
-                    try:
-                        mtime = os.path.getmtime(full_path)
-                    except OSError:
-                        mtime = 0
-                    matches.append((mtime, full_path))
-            if scanned > max_scanned:
-                break
-        if scanned > max_scanned:
-            break
-
-    # brain.py and brain.json read these two lines back ("Found 1 match",
-    # "No files matching ... found in"), so they stay fixed here.
-    if not matches:
-        return f"No files matching '{query}' found in {', '.join(roots)}."
-
-    matches.sort(reverse=True)
-    shown = matches[:max_results]
-    lines = [f"Found {len(matches)} match(es), showing {len(shown)} (newest first):"]
-    lines += [path for _, path in shown]
-    if len(matches) > max_results:
-        lines.append(_say("find_files", "more", more=len(matches) - max_results))
-    return "\n".join(lines)
+    matches = _collect_matches(roots, _filename_matcher(query, cfg), cfg)
+    return _format_matches(matches, query, roots, cfg["max_results"])
 
 
 def read_file(path: str, max_chars: int = 0) -> str:
