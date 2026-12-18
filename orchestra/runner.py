@@ -4325,11 +4325,18 @@ def _record_crash(state: dict, task: Task, e: BaseException) -> None:
 
 
 def _tick_game_mode(dry_run: bool) -> str:
-    """Game mode (first: Chuen is playing, so no git, no lanes, no reconcile, no autopilot)."""
+    """Game mode: dispatch nothing new (no lanes, no autopilot), but a lane that was running when it
+    went on still finishes, and one whose tick died is collected (gate, merge) rather than waiting
+    all night. With config gamemode.halt_running the old rule holds: ON stopped them, nothing to collect."""
     if dry_run:
         print(f"would run: nothing ({gamemode.CFG['tick_result']})")
-    else:  # only a .review file and a log line: game mode left on for long still gets noticed
-        watchdog_step(None)
+        return gamemode.CFG["tick_result"]
+    watchdog_step(None)  # a .review file and a log line: game mode left on for long still gets noticed
+    if not gamemode.CFG.get("halt_running"):
+        try:
+            reconcile(load_state())
+        except Exception as e:  # noqa: BLE001 -- a collect failure must not crash the game-mode tick
+            log(f"gamemode: collecting finished lanes failed: {e!r}")
     return gamemode.CFG["tick_result"]
 
 

@@ -232,9 +232,14 @@ def on(R=None, now: dt.datetime | None = None) -> dict:
     if not st["was_paused"]:
         campaign.pause(review, now)
         lines.append("Orchestra paused")
-    halted, parked = campaign.halt_runs(R, CFG["paused_result"], CFG["paused_status"], CFG["paused_status"])
-    st["paused"] = parked
-    lines += halted
+    if CFG.get("halt_running"):
+        halted, parked = campaign.halt_runs(R, CFG["paused_result"], CFG["paused_status"], CFG["paused_status"])
+        st["paused"] = parked
+        lines += halted
+    else:  # new dispatch is paused; lanes already running finish and are collected
+        n = len(R.running_tasks())
+        st["running"] = n
+        lines.append(f"{n} running task(s) left to finish")
     _save(review, st)
     if CFG["unload_ollama"]:
         try:
@@ -301,7 +306,7 @@ def off(R=None, now: dt.datetime | None = None) -> dict:
     out = {"on": False, "last": {k: st.get(k) for k in ("since", "paused", "ollama", "tasks_disabled")},
            "off_at": iso(now), "lines": lines}
     _save(review, out)
-    _log(R, f"OFF: {'; '.join(lines) or 'nothing to undo'}")
+    _log(R, f"OFF: resumed: {'; '.join(lines) or 'nothing to undo'}")
     _refresh_state_now()
     return out
 
