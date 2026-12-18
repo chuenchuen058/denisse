@@ -436,5 +436,58 @@ class OnlyATime(unittest.TestCase):
             self.assertFalse(tp.only_a_time(text), text)
 
 
+class SplitHelpers(unittest.TestCase):
+    """The helpers parse() and _extract() are built from, called directly."""
+
+    def bits(self, phrase):
+        b, left = tp._extract(tp._clean(phrase))
+        return b, left
+
+    def test_extract_a_relative_day_and_clock(self):
+        b, left = self.bits("tomorrow at 3pm")
+        self.assertEqual((b.day_word, b.day_offset, b.hour, b.meridiem), ("tomorrow", 1, 3, "pm"))
+        self.assertEqual(left, "")
+
+    def test_extract_a_weekday(self):
+        b, _ = self.bits("next friday")
+        self.assertEqual(b.weekday, tp.WEEKDAYS.index("friday"))
+        self.assertIsNotNone(b.wd_mod)
+
+    def test_extract_a_clock_time(self):
+        b, _ = self.bits("15:30")
+        self.assertEqual((b.hour, b.minute, b.explicit_24h), (15, 30, True))
+
+    def test_extract_a_date(self):
+        b, _ = self.bits("2026-12-25")
+        self.assertEqual((b.year, b.month, b.dom), (2026, 12, 25))
+
+    def test_extract_unparseable_leaves_words_over(self):
+        b, left = self.bits("banana split")
+        self.assertIsNone(b.hour)
+        self.assertEqual(left, "banana split")
+
+    def test_time_of_day_helper(self):
+        self.assertEqual(tp._time_of_day(tp._Bits(hour=9, meridiem="am"))[:2], (tp.time(9, 0), True))
+        self.assertEqual(tp._time_of_day(tp._Bits())[:2], (tp.END_OF_DAY, False))
+        self.assertEqual(tp._time_of_day(tp._Bits(hour=30)), (None, True, None))
+
+    def test_day_helpers_resolve_each_kind_of_day(self):
+        ref = tp._aware(TUE)
+        today = ref.date()
+        clock = tp.time(15, 0)
+        self.assertEqual(tp._weekday_day(tp._Bits(weekday=4), today, ref, clock, True)[0].isoformat(), "2026-11-06")
+        self.assertEqual(tp._day_word_day(tp._Bits(day_word="tomorrow", day_offset=1), today, ref, clock)[0].isoformat(),
+                         "2026-11-04")
+        self.assertEqual(tp._next_dom(12, today, clock, ref)[0].isoformat(), "2026-11-12")
+        self.assertEqual(tp._bare_time_day(tp._Bits(hour=9, meridiem="am"), today, ref, tp.time(9, 0))[0].isoformat(), "2026-11-04")
+
+    def test_parse_still_answers_end_to_end(self):
+        self.assertEqual(resolved("tomorrow at 3pm"), "2026-11-04 15:00")
+        self.assertEqual(resolved("friday"), "2026-11-06 23:59")
+        self.assertEqual(resolved("at 4pm"), "2026-11-03 16:00")
+        self.assertEqual(resolved("in 20 mins"), "2026-11-03 10:20")
+        self.assertIsNone(tp.parse("banana split", TUE).when)
+
+
 if __name__ == "__main__":
     unittest.main()
