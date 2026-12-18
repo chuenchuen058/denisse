@@ -2030,6 +2030,75 @@ def _reviewer_prompt(task: Task, wt: Path, branch: str, report: Path, why: str,
     return f"{prompt_bounds[0]}\n{prompt}\n{prompt_bounds[1]}\n", prompt_bounds
 
 
+def _run_reviewer_lane(exe: str, argv: list, prompt: str, wt: Path, log_path: Path,
+                       timeout: int) -> tuple[bool, int]:
+    """Start the reviewer lane on `prompt`, wait up to `timeout`s, kill it if it overruns.
+    Returns (timed_out, seconds)."""
+    if Path(argv[0]).stem.lower() == "claude":
+        (wt / ".review").mkdir(exist_ok=True)
+        argv += ["--settings", str(hook_settings(wt))]
+    # A reviewer CLI that reads no stdin (agy) gets the prompt as a file in the worktree's .review/
+    # (git-ignored, so never part of the diff it reviews); the others keep stdin.
+    argv, prompt_file = prompt_into_argv(argv, prompt, wt / ".review", "reviewer")
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
+           and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
+    env.update(ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(target().path), ORCHESTRA_REVIEW="1")
+    start = time.time()
+    with log_path.open("w", encoding="utf-8") as out:
+        proc, _job = spawn_lane([exe, *argv[1:]], cwd=wt, env=env,
+                                stdin=subprocess.DEVNULL if prompt_file else subprocess.PIPE, stdout=out,
+                                stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        if prompt_file is None:
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=timeout)
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            timed_out = True
+        close_job(proc)
+    return timed_out, int(time.time() - start)
+
+
+def _reviewer_verdict(meta: dict, log_path: Path, prompt_bounds: tuple, timed_out: bool,
+                      timeout: int) -> dict:
+    """Turn the reviewer's finished log into the result dict; `meta` (seconds, cost_usd, lane,
+    pick) is merged into whichever result is returned."""
+    rlane = meta["lane"]
+    if timed_out:  # not a judgement on the diff; waits for a --merge-only re-run (another
+        # review_timeout_s now would not fit the tick's time budget, see _timeout_ceiling_s)
+        return {"verdict": "unavailable", "reasons": f"reviewer timed out after {timeout}s", **meta}
+    text = log_path.read_text(encoding="utf-8", errors="replace")
+    verdict, findings = parse_verdict(text, prompt_bounds=prompt_bounds, full=True)
+    reasons = findings if verdict is None else findings[:int(C["review_findings_max_chars"])]
+    if verdict is None and detect_auth(rlane, log_path):
+        return {"verdict": "unavailable", "reasons": auth_hit(detect_auth(rlane, log_path), rlane), **meta}
+    # The lane's own patterns, then every lane's: on 10 Nov 01:53 claude's "You've hit your 5-hour
+    # limit" matched none of claude's, and the PASS was parked as "no VERDICT line".
+    hit = verdict is None and (detect_limit(rlane, log_path) or detect_limit(rlane, log_path, any_lane=True))
+    if hit:
+        # 4 Nov 00:30: the reviewer hit the 5-hour limit and a good PASS was parked as "blocked".
+        # 10 Nov 01:53: the reset time was not kept, so nothing waited for it. limited_until is
+        # when the message says to come back, else limit_default_min, as for a limited lane.
+        until = (parse_limit_until(hit) or period_until(hit)
+                 or now() + dt.timedelta(minutes=C["limit_default_min"]))
+        return {"verdict": "unavailable", "reasons": f"reviewer {rlane} limited until {until:%Y-%m-%d %H:%M}: {hit}"[:300],
+                "limited_until": until.isoformat(), "message": hit[:300], **meta}
+    if verdict is None and not reasons.strip():  # no output at all: the review didn't happen
+        return {"verdict": "retry", "reasons": "reviewer gave no output", **meta}
+    if verdict is None:
+        return {"verdict": "block", "reasons": "reviewer gave no VERDICT line: " + reasons[-300:], **meta}
+    # answered: the reviewer itself gave this verdict and its findings (not a timeout or a missing
+    # VERDICT line); only such a block can get an automatic fix round (auto_fix_round_max).
+    # findings: the whole review, uncut, for the fix round's refusal checks and note (12 Nov 2026:
+    # a forbidden-area finding past the 2,000-character cut of `reasons` went unseen).
+    return {"verdict": verdict, "reasons": reasons, **meta, "answered": True, "findings": findings}
+
+
 def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, state: dict | None = None,
                  base: str | None = None, head: str | None = None) -> dict:
     """A fresh read-only reviewer lane on the actual diff. Returns {verdict, reasons, seconds,
@@ -2053,71 +2122,12 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
                 "seconds": 0, "cost_usd": None, "lane": rlane, "pick": rp["why"]}
     base, diff = _reviewer_diff(branch, base, head)
     prompt, prompt_bounds = _reviewer_prompt(task, wt, branch, report, why, base, diff)
-    if Path(argv[0]).stem.lower() == "claude":
-        (wt / ".review").mkdir(exist_ok=True)
-        argv += ["--settings", str(hook_settings(wt))]
-    # A reviewer CLI that reads no stdin (agy) gets the prompt as a file in the worktree's .review/
-    # (git-ignored, so never part of the diff it reviews); the others keep stdin.
-    argv, prompt_file = prompt_into_argv(argv, prompt, wt / ".review", "reviewer")
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
-           and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
-    env.update(ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(target().path), ORCHESTRA_REVIEW="1")
     log_path = REPORTS / f"{task.slug}.review.log"
     timeout = int(C["review_timeout_s"])
-    start = time.time()
-    with log_path.open("w", encoding="utf-8") as out:
-        proc, _job = spawn_lane([exe, *argv[1:]], cwd=wt, env=env,
-                                stdin=subprocess.DEVNULL if prompt_file else subprocess.PIPE, stdout=out,
-                                stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-        if prompt_file is None:
-            try:
-                proc.stdin.write(prompt)
-                proc.stdin.close()
-            except OSError:
-                pass
-        try:
-            proc.wait(timeout=timeout)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)
-            timed_out = True
-        close_job(proc)
-    seconds = int(time.time() - start)
-    text = log_path.read_text(encoding="utf-8", errors="replace")
-    cost = lane_result(log_path).get("cost_usd")
-    if timed_out:  # not a judgement on the diff; waits for a --merge-only re-run (another
-        # review_timeout_s now would not fit the tick's time budget, see _timeout_ceiling_s)
-        return {"verdict": "unavailable", "reasons": f"reviewer timed out after {timeout}s", "seconds": seconds,
-                "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    verdict, findings = parse_verdict(text, prompt_bounds=prompt_bounds, full=True)
-    reasons = findings if verdict is None else findings[:int(C["review_findings_max_chars"])]
-    if verdict is None and detect_auth(rlane, log_path):
-        return {"verdict": "unavailable", "reasons": auth_hit(detect_auth(rlane, log_path), rlane),
-                "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    # The lane's own patterns, then every lane's: on 10 Nov 01:53 claude's "You've hit your 5-hour
-    # limit" matched none of claude's, and the PASS was parked as "no VERDICT line".
-    hit = verdict is None and (detect_limit(rlane, log_path) or detect_limit(rlane, log_path, any_lane=True))
-    if hit:
-        # 4 Nov 00:30: the reviewer hit the 5-hour limit and a good PASS was parked as "blocked".
-        # 10 Nov 01:53: the reset time was not kept, so nothing waited for it. limited_until is
-        # when the message says to come back, else limit_default_min, as for a limited lane.
-        until = (parse_limit_until(hit) or period_until(hit)
-             or now() + dt.timedelta(minutes=C["limit_default_min"]))
-        return {"verdict": "unavailable", "reasons": f"reviewer {rlane} limited until {until:%Y-%m-%d %H:%M}: {hit}"[:300],
-                "limited_until": until.isoformat(), "message": hit[:300],
-                "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    if verdict is None and not reasons.strip():  # no output at all: the review didn't happen
-        return {"verdict": "retry", "reasons": "reviewer gave no output", "seconds": seconds,
-                "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    if verdict is None:
-        return {"verdict": "block", "reasons": "reviewer gave no VERDICT line: " + reasons[-300:],
-                "seconds": seconds, "cost_usd": cost, "lane": rlane, "pick": rp["why"]}
-    # answered: the reviewer itself gave this verdict and its findings (not a timeout or a missing
-    # VERDICT line); only such a block can get an automatic fix round (auto_fix_round_max).
-    # findings: the whole review, uncut, for the fix round's refusal checks and note (12 Nov 2026:
-    # a forbidden-area finding past the 2,000-character cut of `reasons` went unseen).
-    return {"verdict": verdict, "reasons": reasons, "seconds": seconds, "cost_usd": cost, "lane": rlane,
-            "pick": rp["why"], "answered": True, "findings": findings}
+    timed_out, seconds = _run_reviewer_lane(exe, argv, prompt, wt, log_path, timeout)
+    meta = {"seconds": seconds, "cost_usd": lane_result(log_path).get("cost_usd"), "lane": rlane,
+            "pick": rp["why"]}
+    return _reviewer_verdict(meta, log_path, prompt_bounds, timed_out, timeout)
 
 
 # ---------------------------------------------------------------- automatic fix round
@@ -4526,8 +4536,69 @@ def _run_task(task: Task, state: dict, ts: dict, fb: str, mtxt: str, timeout: in
     return result
 
 
+def _tick_preflight(state: dict, parallel: bool) -> set:
+    """Before any dispatch: hooks, hub page, watchdog, then reconcile killed lanes. Returns the orphans."""
+    global _BASE
+    install_pre_push()
+    if atrium_live_enabled():  # before the battery return: starting the hub page is cheap and read-only
+        atrium_live_step()
+    watchdog_step(state)  # before every early return below: an idle or paused Orchestra is always noticed
+    if parallel:
+        _BASE = json.loads(json.dumps(state))
+    # Reconcile before dispatching: a killed tick's orphaned lane or leftover report.
+    # Allowed on battery: collecting a finished lane is short and saves its work.
+    orphans = {s for s, r in reconcile(state).items() if r == "orphan running"}
+    park_unknown_repos(orphans)  # a Repo: name not in config repos: parked with the reason, never run here
+    return orphans
+
+
+def _tick_pick_locked(tasks: list, state: dict, parallel: bool, grant, on_batt, batt_grant) -> tuple:
+    """Under the dispatch lock: re-read state and pick the task. Returns (early, task, state);
+    `early` is the tick's return value when there is nothing to run."""
+    global _BASE
+    running = running_tasks()
+    # Then re-read the state, under the lock: the tick that just freed a slot saved its
+    # entry (LIMITED, NO_REPORT, ...) after this one loaded its copy. Dispatching from the
+    # stale copy overwrote that task record wholesale (save_state merges per task) and ran
+    # the task on the very lane it had just found limited (soak test, seed 1, 3 Nov 2026).
+    # Everything this tick changed so far (reconcile) was saved already, so nothing is lost.
+    state = load_state()
+    if parallel:
+        _BASE = json.loads(json.dumps(state))
+    tasks, batt_ok, live, pst, early = _locked_candidates(tasks, state, running, grant,
+                                                          on_batt, batt_grant)
+    if early:
+        save_state(state)
+        return early, None, state
+    task = pick(tasks, state)
+    if not task:
+        save_state(state)
+        return "idle", None, state
+    if grant or (on_batt and not batt_ok(task)):
+        import power
+        log(power.consume(REVIEW, C, live, task.slug, pst.get("battery_percent"), now()))
+    return None, task, state
+
+
+def _tick_run_claimed(task, state: dict, ts: dict, mtxt, timeout, run) -> str:
+    """A claimed task: arm the watchdog, then merge it (merge-only) or run its lane."""
+    start_watchdog(timeout + C["tick_watchdog_extra_s"])
+    fb = _fallback_note(task, state)
+    record_pick(task)
+    if is_merge_only(task):  # before fresh_worktree: that would replace the branch to merge
+        result = merge_only(task, state, ts)
+        save_state(state)
+        write_vault_note(task, ts, result)
+        return result
+    if task.fields.get("route-why"):
+        fb += f" ({task.fields['route-why']}; header lane {task.fields['lane-routed']})"
+    elif not fb:
+        fb = f" ({allowance_note(task)})"
+    return _run_task(task, state, ts, fb, mtxt, timeout, run)
+
+
 def _tick(dry_run: bool = False) -> str:
-    global _BASE, TARGET
+    global TARGET
     if gamemode.is_on(REVIEW):
         return _tick_game_mode(dry_run)
     _tick_prepare(dry_run)
@@ -4535,17 +4606,8 @@ def _tick(dry_run: bool = False) -> str:
     tasks = route(load_queue(), state)  # off a limited lane onto its fallback, if allowed
     if dry_run:
         return _tick_dry_run(tasks, state)
-    install_pre_push()
-    if atrium_live_enabled():  # before the battery return: starting the hub page is cheap and read-only
-        atrium_live_step()
-    watchdog_step(state)  # before every early return below: an idle or paused Orchestra is always noticed
     parallel = bool(C.get("parallel_lanes") and aftercare_on())
-    if parallel:
-        _BASE = json.loads(json.dumps(state))
-    # Reconcile before dispatching: a killed tick's orphaned lane or leftover report.
-    # Allowed on battery: collecting a finished lane is short and saves its work.
-    orphans = {s for s, r in reconcile(state).items() if r == "orphan running"}
-    park_unknown_repos(orphans)  # a Repo: name not in config repos: parked with the reason, never run here
+    orphans = _tick_preflight(state, parallel)
     # Off the default branch (someone ran `git switch` in the main checkout): start no lane. A
     # finished lane was collected above; integrate() parked it unmerged, branch kept.
     if default_branch.dispatch_block(REPO, REVIEW, C, log):
@@ -4568,41 +4630,11 @@ def _tick(dry_run: bool = False) -> str:
         # ticks starting together each scanned before the other had written its task, took
         # different slots and both picked the same top task (race seen in review, soak 3 Nov 2026).
         with _dispatch_lock():
-            running = running_tasks()
-            # Then re-read the state, under the lock: the tick that just freed a slot saved its
-            # entry (LIMITED, NO_REPORT, ...) after this one loaded its copy. Dispatching from the
-            # stale copy overwrote that task record wholesale (save_state merges per task) and ran
-            # the task on the very lane it had just found limited (soak test, seed 1, 3 Nov 2026).
-            # Everything this tick changed so far (reconcile) was saved already, so nothing is lost.
-            state = load_state()
-            if parallel:
-                _BASE = json.loads(json.dumps(state))
-            tasks, batt_ok, live, pst, early = _locked_candidates(tasks, state, running, grant,
-                                                                  on_batt, batt_grant)
+            early, task, state = _tick_pick_locked(tasks, state, parallel, grant, on_batt, batt_grant)
             if early:
-                save_state(state)
                 return early
-            task = pick(tasks, state)
-            if not task:
-                save_state(state)
-                return "idle"
-            if grant or (on_batt and not batt_ok(task)):
-                import power
-                log(power.consume(REVIEW, C, live, task.slug, pst.get("battery_percent"), now()))
             timeout, ts, mtxt, run = _claim_attempt(task, state)
-        start_watchdog(timeout + C["tick_watchdog_extra_s"])
-        fb = _fallback_note(task, state)
-        record_pick(task)
-        if is_merge_only(task):  # before fresh_worktree: that would replace the branch to merge
-            result = merge_only(task, state, ts)
-            save_state(state)
-            write_vault_note(task, ts, result)
-            return result
-        if task.fields.get("route-why"):
-            fb += f" ({task.fields['route-why']}; header lane {task.fields['lane-routed']})"
-        elif not fb:
-            fb = f" ({allowance_note(task)})"
-        return _run_task(task, state, ts, fb, mtxt, timeout, run)
+        return _tick_run_claimed(task, state, ts, mtxt, timeout, run)
     except Exception as e:
         if task is not None:  # dispatched, then the runner itself failed: count it, don't just re-dispatch
             _record_crash(state, task, e)
