@@ -702,10 +702,8 @@ def _progress(x: dict) -> str:
 
 
 # -- the board --------------------------------------------------------------------
-def build(x: dict) -> dict:
-    """The board for live.collect()'s data. x: now, t (snapshot tables), state, agents, usage,
-    where, timeline, progress, markets, power, live_words, titles."""
-    b = _b()
+def _start(x: dict, b: dict) -> tuple[dict, str]:
+    """x with the words, the log and the per-build reads every card shares; and whether the log was cut."""
     log, got = log_tail()
     x = dict(x, words=b["words"], log=log)
     from . import loop  # atrium/loop.py imports this module
@@ -716,6 +714,11 @@ def build(x: dict) -> dict:
         x["idle"], x["idle_paused"] = idle_reason(x)
     except Exception:  # noqa: BLE001 -- no reason to give: the cards fall back to the empty word
         x["idle"], x["idle_paused"] = "", False
+    return x, got
+
+
+def _problems(x: dict, b: dict, got) -> dict:
+    """The lines each card says about its own sources, by card id."""
     problems = source_problems(b)
     for table, why in (x.get("failed") or {}).items():
         for cid in (b.get("table_cards") or {}).get(table, []):
@@ -726,14 +729,21 @@ def build(x: dict) -> dict:
     if cut:
         for cid in rl.get("cards") or []:
             problems.setdefault(cid, []).append(cut)
+    return problems
 
+
+def _guarded(b: dict):
     def guard(make, *args):
         """One card's html; its own failure is a line on that card, never the page's."""
         try:
             return make(*args)
         except Exception as exc:  # noqa: BLE001 -- the rest of the board still renders
             return f'<div class="none cant">{e(b["words"].get("cant_build", "{why}").format(why=type(exc).__name__))}</div>'
+    return guard
 
+
+def _top(x: dict, b: dict) -> tuple[list, dict, str]:
+    """The running timers, then the verdict and the header."""
     try:
         runs = _running(x)
     except Exception:  # noqa: BLE001 -- no timers, but every card still renders
@@ -743,7 +753,41 @@ def build(x: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         verdict = {"level": "bad", "text": b["words"].get("cant_build", "{why}").format(why=type(exc).__name__), "pill": ""}
         header = f'<div><h1 data-section="title">{e(b["title"])}</h1><div class="none cant">{e(verdict["text"])}</div></div>'
+    return runs, verdict, header
 
+
+def _do_next_card(x: dict, b: dict, problems: dict):
+    """The Do next card's builder; reads the suggestions once into x["do_next"]."""
+    # the Do next card's inputs, each guarded: a bad parked reason or a dead model check
+    # costs the card those inputs (and says so), never the build (Codex review, 20 Nov 2026)
+    try:
+        up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None
+    except Exception:  # noqa: BLE001 -- read as the model being down
+        up = False
+    try:
+        needs = [n for n in snapshot.waiting_items(x["t"].get("tasks", [])) if n.get("kind") != "note"]
+    except Exception as exc:  # noqa: BLE001
+        needs = []
+        if b["words"].get("cant_needs"):
+            problems.setdefault("do_next", []).append(b["words"]["cant_needs"].format(why=type(exc).__name__))
+
+    # the suggestions are read once: the Do next card shows them, the Today card lists the
+    # ones with a due date (Codex review, 20 Nov 2026); a failure is the Do next card's line
+    from . import suggest  # the Do next card: atrium/suggest.py
+    try:
+        x["do_next"], do_err = suggest.current(x["now"], needs, model_up=up), None
+    except Exception as exc:  # noqa: BLE001 -- raised again inside the card's guard
+        x["do_next"], do_err = None, exc
+
+    def _do_next(x, err=do_err):
+        if err is not None:
+            raise err
+        return suggest.card(x["do_next"])
+    return _do_next
+
+
+def _plain_cards(x: dict, b: dict, problems: dict) -> dict:
+    """The cards that are one function of x, by id."""
     plain = {"tree": _tree, "local": _local, "merged": _merged, "up_next": _up_next, "tokens": _tokens,
              "credits": _credits, "limits": _limits, "activity": _activity, "today": _today,
              "projects": _projects, "roadmaps": _roadmaps, "loop": _loop, "progress": _progress, "markets": _markets, "funds": _funds,
@@ -753,49 +797,13 @@ def build(x: dict) -> dict:
     if _study_on():  # off: a "study" entry in cards draws nothing
         plain["study"] = _study
     if any(card["id"] == "do_next" for card in b["cards"]):
-        # the Do next card's inputs, each guarded: a bad parked reason or a dead model check
-        # costs the card those inputs (and says so), never the build (Codex review, 20 Nov 2026)
-        try:
-            up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None
-        except Exception:  # noqa: BLE001 -- read as the model being down
-            up = False
-        try:
-            needs = [n for n in snapshot.waiting_items(x["t"].get("tasks", [])) if n.get("kind") != "note"]
-        except Exception as exc:  # noqa: BLE001
-            needs = []
-            if b["words"].get("cant_needs"):
-                problems.setdefault("do_next", []).append(b["words"]["cant_needs"].format(why=type(exc).__name__))
+        plain["do_next"] = _do_next_card(x, b, problems)
+    return plain
 
-        # the suggestions are read once: the Do next card shows them, the Today card lists the
-        # ones with a due date (Codex review, 20 Nov 2026); a failure is the Do next card's line
-        from . import suggest  # the Do next card: atrium/suggest.py
-        try:
-            x["do_next"], do_err = suggest.current(x["now"], needs, model_up=up), None
-        except Exception as exc:  # noqa: BLE001 -- raised again inside the card's guard
-            x["do_next"], do_err = None, exc
 
-        def _do_next(x, err=do_err):
-            if err is not None:
-                raise err
-            return suggest.card(x["do_next"])
-        plain["do_next"] = _do_next
-    # each card's own sources and their age, apart from the header's build time (atrium/freshness.py)
-    from . import freshness
-    try:
-        fc = freshness.cfg()
-        seen = freshness.gather(x, b, fc)
-    except Exception:  # noqa: BLE001 -- no source lines: the cards themselves still render
-        fc, seen = {}, {}
-    try:  # Orchestra paused: its old sources said once, under the header, not on every card
-        header += freshness.paused_notice(seen, x["now"], x.get("idle") or "", fc) if seen else ""
-    except Exception:  # noqa: BLE001 -- no notice; the cards' own lines still say paused
-        pass
-
-    def src(cid):
-        try:
-            return freshness.card_line(cid, seen, x["now"], fc, b.get("source_why") or {}) if seen else ""
-        except Exception:  # noqa: BLE001 -- that card without its line
-            return ""
+def _cards(x: dict, b: dict, problems: dict, plain: dict, runs: list, guard, src) -> list:
+    """Every card of the board, in the config's order, each with its problems and source line."""
+    from . import loop
     cards = []
     for card in b["cards"]:
         cid, cls = card["id"], card.get("class", "")
@@ -825,7 +833,11 @@ def build(x: dict) -> dict:
         elif cid in plain:
             cards.append({"key": cid, "section": cid, "cls": f"card-{cid} {cls}".strip(), "style": "",
                           "html": h3 + _note(note) + guard(plain[cid], x) + src(cid)})
-    theme = b["theme"]
+    return cards
+
+
+def _page_cfg(x: dict) -> tuple[dict, dict, dict, dict]:
+    """The page's look, compact, focus and layout blocks; a broken one costs the page that block, never its data."""
     try:
         look = look_cfg()
     except Exception:  # noqa: BLE001 -- a broken look block costs the page its sizes, never its data
@@ -844,6 +856,42 @@ def build(x: dict) -> dict:
         layout = {k: lay[k] for k in LAYOUT_PAGE_KEYS if k in lay} if lay.get("on") else {}
     except Exception:  # noqa: BLE001 -- a broken layout block: the grid as it was, never no data
         layout = {}
+    return look, compact, focus, layout
+
+
+def build(x: dict) -> dict:
+    """The board for live.collect()'s data. x: now, t (snapshot tables), state, agents, usage,
+    where, timeline, progress, markets, power, live_words, titles."""
+    b = _b()
+    x, got = _start(x, b)
+    problems, guard = _problems(x, b, got), _guarded(b)
+    runs, verdict, header = _top(x, b)
+    plain = _plain_cards(x, b, problems)
+    # each card's own sources and their age, apart from the header's build time (atrium/freshness.py)
+    from . import freshness
+    try:
+        fc = freshness.cfg()
+        seen = freshness.gather(x, b, fc)
+    except Exception:  # noqa: BLE001 -- no source lines: the cards themselves still render
+        fc, seen = {}, {}
+    try:  # Orchestra paused: its old sources said once, under the header, not on every card
+        header += freshness.paused_notice(seen, x["now"], x.get("idle") or "", fc) if seen else ""
+    except Exception:  # noqa: BLE001 -- no notice; the cards' own lines still say paused
+        pass
+
+    def src(cid):
+        try:
+            return freshness.card_line(cid, seen, x["now"], fc, b.get("source_why") or {}) if seen else ""
+        except Exception:  # noqa: BLE001 -- that card without its line
+            return ""
+    cards = _cards(x, b, problems, plain, runs, guard, src)
+    look, compact, focus, layout = _page_cfg(x)
+    return _page(x, b, verdict, header, runs, guard, cards, look, compact, focus, layout)
+
+
+def _page(x, b, verdict, header, runs, guard, cards, look, compact, focus, layout) -> dict:
+    """The dict live.collect() hands the page."""
+    theme = b["theme"]
     return {"compact": compact, "focus": focus, "layout": layout, "title": b["title"], "verdict": verdict, "header": header, "running_n": len(runs),
             "rings": guard(_rings, x), "cards": cards,
             "look": {"vars": look.get("vars") or {}, "bars": look.get("bars", "")}, "legend": guard(legend, look),

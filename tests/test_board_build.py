@@ -8,6 +8,7 @@ change to the board, regenerate it:  python tests/test_board_build.py --update
 """
 import copy
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -21,6 +22,19 @@ from atrium import board  # noqa: E402
 from atrium.test_board import BoardBase, fixture  # noqa: E402
 
 SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "board_build.json"
+# a source line ("state.json: written 18 Dec 00:03 · under a minute ago · read 12:00") carries the real
+# mtime of a temp file, which is the only part of the page the fixed clock does not fix
+WRITTEN = re.compile(r"written [^<]*?(?= · read|</span>)")
+
+
+def steady(node):
+    if isinstance(node, str):
+        return WRITTEN.sub("written <mtime>", node)
+    if isinstance(node, list):
+        return [steady(v) for v in node]
+    if isinstance(node, dict):
+        return {k: steady(v) for k, v in node.items()}
+    return node
 
 
 class BoardBuildSnapshot(BoardBase):
@@ -39,7 +53,7 @@ class BoardBuildSnapshot(BoardBase):
         self.addCleanup(p.stop)
 
     def built(self) -> dict:
-        return json.loads(json.dumps(self.live.collect()["board"], sort_keys=True, default=str))
+        return steady(json.loads(json.dumps(self.live.collect()["board"], sort_keys=True, default=str)))
 
     def test_build_matches_the_snapshot(self):
         got = self.built()
