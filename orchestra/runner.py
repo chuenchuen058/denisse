@@ -1718,6 +1718,101 @@ def merge_diff_digest(base: str, commit: str) -> str:
     return hashlib.sha256(git("diff", "--binary", base, commit).stdout.encode("utf-8")).hexdigest()
 
 
+def _recover_merged(task: Task, branch: str, rec: dict, on_merged) -> str:
+    """integrate() when the branch has nothing ahead of master: 'no commits', or, when its merge is
+    already on master, record that merge and run `on_merged` (push) -> 'merged'."""
+    found = merged_already(branch)
+    if not found:
+        return "no commits"
+    # A tick killed between its fast-forward and its state save (soak test, seed 2, 3 Nov 2026)
+    # left the tested merge on master with nothing in state and no push; the recovered run then
+    # saw "no commits". Carry on from that merge: record it and push it.
+    rec.update(base=git("rev-parse", f"{found}^1").stdout.strip(), commit=found, tries=0,
+               checks=["recovered: this merge was already on master (a tick died after its fast-forward); "
+                       "its combined-tree checks ran before that fast-forward"])
+    log(f"integration {task.slug}: merge {found[:8]} already on master; recovering")
+    with _FileLock(REVIEW / "merge.lock", wait=600, stale=900):
+        if on_merged:
+            on_merged()
+    return "merged"
+
+
+def _off_default_park(task: Task, t) -> str | None:
+    """The park outcome when the main checkout is off the default branch (home repo only), else None.
+    Another repo names its landing branch, so which branch its checkout is on can't misdirect it."""
+    off = default_branch.off_default(REPO, C) if t.home else None
+    return default_branch.park_reason(off, task.slug) if off else None
+
+
+def _clash_outcome(branch: str) -> str | None:
+    """The merge-by-hand outcome when the main checkout has uncommitted changes the merge touches."""
+    clash = dirty_clash(branch)
+    return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand" if clash else None
+
+
+def _never_commit_park(branch: str, t) -> str | None:
+    """The park outcome when the branch touches a file its repo never commits (config repos
+    never_commit: scan data and the like), refused whatever the gate says; else None."""
+    if not t.never_commit:
+        return None
+    banned = repos.never_commit_hits(git("diff", "--name-only", f"{t.land_ref}...{branch}", check=False).stdout.split(),
+                                     t.never_commit)
+    if not banned:
+        return None
+    return C["repo_never_commit_park"].format(repo=t.name, files=", ".join(banned[:10]), land_on=t.land_on)
+
+
+def _refusal_before_testing(task: Task, branch: str, t) -> str | None:
+    """Why integrate() must not even build the combined tree, or None. Checked in this order."""
+    return _off_default_park(task, t) or _never_commit_park(branch, t) or _clash_outcome(branch)
+
+
+def _test_and_judge(task: Task, wt: Path, base: str, commit: str | None, detail: str, rec: dict,
+                    before_land, judged: str | None) -> tuple[str | None, str | None]:
+    """Run the combined-tree checks, then `before_land` unless it already cleared this very diff:
+    an approval covers a diff, not a branch (12 Nov 2026 review: a stacked change already on
+    master can be reverted there meanwhile, and the rebuilt merge would quietly restore it).
+    Returns (stop outcome or None, the diff before_land has cleared)."""
+    if commit is None:
+        return detail, judged
+    ok, rec["checks"] = check_combined(task, wt)
+    log(f"integration {task.slug} on {base[:8]}: {'pass' if ok else 'FAIL'}: {'; '.join(rec['checks'])}")
+    if not ok:
+        return ("parked: the combined tree (this branch merged onto current master "
+                f"{base[:8]}) fails: {rec['checks'][-1]}"), judged  # the failing check is the last
+    if before_land is None:
+        return None, judged
+    digest = merge_diff_digest(base, commit)
+    if digest == judged:
+        return None, judged
+    if judged is not None:
+        log(f"integration {task.slug}: the rebuilt merge on {base[:8]} changes master "
+            f"differently from the one reviewed; judging it again")
+    stop = before_land(wt, base, commit)
+    return (stop, judged) if stop is not None else (None, digest)
+
+
+def _land_if_unmoved(task: Task, branch: str, t, base: str, commit: str, rec: dict, on_merged) -> str | None:
+    """Under the merge lock (two lanes may finish together), fast-forward master to the tested
+    `commit`. None when master moved since `base` (the caller redoes the merge); else the outcome."""
+    with _FileLock(REVIEW / "merge.lock", wait=600, stale=900):
+        if git("rev-parse", t.land_ref).stdout.strip() != base:
+            log(f"integration {task.slug}: {t.land_on or 'master'} moved while testing (was {base[:8]})")
+            return None
+        # a clash or a branch switch while it was tested
+        stop = _clash_outcome(branch) or _off_default_park(task, t)
+        if stop:
+            return stop
+        how = land(commit, base)
+        if how is not None:
+            return how
+        if t.home:
+            master_health.after_merge(sys.modules[__name__], commit, rec["checks"])  # tested: no second run
+        if on_merged:
+            on_merged()
+        return "merged"
+
+
 def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=None) -> str:
     """Test branch + current master together, then fast-forward master to that tested commit.
     Fills `rec` (stored in state) with base, commit, checks and tries. Returns the merge
@@ -1725,43 +1820,19 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
     `on_merged` runs inside the merge lock right after a fast-forward (the aftercare push).
     `before_land(wt, base, commit)` (a merge-only run's reviewer) runs once, in the integration
     tree, only after the merge was clean and its checks passed; a non-None return stops here,
-    nothing lands, and that is integrate's outcome. A redo after master moved re-runs it (risk
-    check and reviewer) unless the rebuilt merge changes master in exactly the way the judged one
-    did: an approval covers a diff, not a branch (12 Nov 2026 review: a stacked change already on
-    master can be reverted there meanwhile, and the rebuilt merge would quietly restore it)."""
-    judged = None  # the diff before_land last cleared, as merge_diff_digest
+    nothing lands, and that is integrate's outcome (a redo's re-judging: see _test_and_judge)."""
     t = target()  # another repo (config repos): its land_on, not the main checkout's HEAD
     ahead = git("rev-list", "--count", f"{t.land_ref}..{branch}", check=False).stdout.strip()
     if ahead in ("", "0"):
-        found = merged_already(branch)
-        if not found:
-            return "no commits"
-        # A tick killed between its fast-forward and its state save (soak test, seed 2, 3 Nov 2026)
-        # left the tested merge on master with nothing in state and no push; the recovered run then
-        # saw "no commits". Carry on from that merge: record it and push it.
-        rec.update(base=git("rev-parse", f"{found}^1").stdout.strip(), commit=found, tries=0,
-                   checks=["recovered: this merge was already on master (a tick died after its fast-forward); "
-                           "its combined-tree checks ran before that fast-forward"])
-        log(f"integration {task.slug}: merge {found[:8]} already on master; recovering")
-        with _FileLock(REVIEW / "merge.lock", wait=600, stale=900):
-            if on_merged:
-                on_merged()
-        return "merged"
-    # Another repo names its landing branch, so which branch its checkout is on can't misdirect it.
-    off = default_branch.off_default(REPO, C) if t.home else None  # before the combined-tree run
-    if off:
-        return default_branch.park_reason(off, task.slug)
-    banned = repos.never_commit_hits(git("diff", "--name-only", f"{t.land_ref}...{branch}", check=False).stdout.split(),
-                                     t.never_commit) if t.never_commit else []
-    if banned:  # scan data and the like (config repos never_commit): refused, whatever the gate says
-        return C["repo_never_commit_park"].format(repo=t.name, files=", ".join(banned[:10]), land_on=t.land_on)
-    clash = dirty_clash(branch)
-    if clash:
-        return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand"
+        return _recover_merged(task, branch, rec, on_merged)
+    stop = _refusal_before_testing(task, branch, t)
+    if stop:
+        return stop
     rec["tries"] = 0
     if not t.home:
         rec["repo"] = t.name
         rec["land_on"] = t.land_on
+    judged = None  # the diff before_land last cleared, as merge_diff_digest
     for _ in range(2):  # master moved while testing -> redo once, then park
         rec["tries"] += 1
         base = git("rev-parse", t.land_ref).stdout.strip()
@@ -1772,43 +1843,14 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
             return f"parked: could not build the integration tree: {(getattr(e, 'stderr', '') or str(e)).strip()[:200]}"
         rec["commit"] = commit
         try:
-            if commit is None:
-                return detail
-            ok, rec["checks"] = check_combined(task, wt)
-            log(f"integration {task.slug} on {base[:8]}: {'pass' if ok else 'FAIL'}: {'; '.join(rec['checks'])}")
-            if not ok:
-                return ("parked: the combined tree (this branch merged onto current master "
-                        f"{base[:8]}) fails: {rec['checks'][-1]}")  # the failing check is the last
-            if before_land is not None:
-                digest = merge_diff_digest(base, commit)
-                if digest != judged:
-                    if judged is not None:
-                        log(f"integration {task.slug}: the rebuilt merge on {base[:8]} changes master "
-                            f"differently from the one reviewed; judging it again")
-                    stop = before_land(wt, base, commit)
-                    if stop is not None:
-                        return stop
-                    judged = digest
+            stop, judged = _test_and_judge(task, wt, base, commit, detail, rec, before_land, judged)
         finally:
             remove_worktree(wt, "", delete_branch=False)
-        with _FileLock(REVIEW / "merge.lock", wait=600, stale=900):  # two lanes may finish together
-            if git("rev-parse", t.land_ref).stdout.strip() != base:
-                log(f"integration {task.slug}: {t.land_on or 'master'} moved while testing (was {base[:8]})")
-                continue
-            clash = dirty_clash(branch)
-            if clash:
-                return f"main checkout has uncommitted changes to {', '.join(clash)}; merge by hand"
-            off = default_branch.off_default(REPO, C) if t.home else None  # switched while it was tested
-            if off:
-                return default_branch.park_reason(off, task.slug)
-            how = land(commit, base)
-            if how is not None:
-                return how
-            if t.home:
-                master_health.after_merge(sys.modules[__name__], commit, rec["checks"])  # tested: no second run
-            if on_merged:
-                on_merged()
-            return "merged"
+        if stop is not None:
+            return stop
+        outcome = _land_if_unmoved(task, branch, t, base, commit, rec, on_merged)
+        if outcome is not None:
+            return outcome
     return "parked: master moved twice, retry" if t.home else C["repo_landing_moved"].format(land_on=t.land_on)
 
 
