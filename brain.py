@@ -1561,6 +1561,75 @@ def _frame_retry(retry: str, wrong_reply: str, seeded: list) -> str:
     return retry
 
 
+# --- per-tool handlers for Brain._execute_tool ------------------------------
+# _ARG_HANDLERS: (turn, args) -> args, before the call.
+# _RESULT_HANDLERS: (turn, args, result) -> result, after it.
+
+def _args_search_vault(t, args):
+    import instincts
+    if instincts.wants_vault_overview(t.latest_user):
+        return {**args, "query": CONFIG["cues"]["vault_overview_query"]}
+    if _vault_query(t.latest_user):
+        # His projects and internships have a known query
+        # (cues.vault_queries). "what am I working on right
+        # now?" -> search_vault('working on right now') hit an
+        # unrelated note and she answered from her own folder
+        # name (2026-11-04, 4/6). Use the known query.
+        return {**args, "query": _vault_query(t.latest_user)}
+    return args
+
+
+def _args_add_task(t, args):
+    if args.get("due") and not _due_said(str(args["due"]), t.intent_text):
+        return {**args, "due": ""}  # see _due_said
+    return args
+
+
+def _search_vault_into_turn(t, query, confirms_nothing):
+    """Run search_vault for the turn, record it, and return its text."""
+    vres = str(_run_tool("search_vault", {"query": query}, t.confirm, t.used_once))
+    t.tool_outputs["search_vault"] = vres
+    t.turn_results.append(vres)
+    if not confirms_nothing(vres):
+        t.successful_tools.add("search_vault")
+    return vres
+
+
+def _result_find_files(t, args, result):
+    q = str(args.get("query") or args.get("pattern") or "")
+    if result.startswith("No files matching") and re.search(r"[*?]", q):
+        # "*.cv" found nothing on 2026-10-31; he has hundreds of
+        # files with "cv" in the name. Try the plain word.
+        plain = re.sub(r"[*?]+", " ", q).strip(" .")
+        if plain and plain != q:
+            result = str(_run_tool("find_files", {"query": plain}, t.confirm, t.used_once))
+    if (result.startswith("No files matching")
+            and "search_vault" in t.offered_names and "search_vault" not in t.tool_outputs
+            and tool_router._COMPILED["notes"].search(t.latest_user)):
+        # 2026-11-03 eval: "where are the CAB tutorial 5 solutions"
+        # -> find_files only -> "couldn't find them, any hint?",
+        # while the Week 5 note says where they are. A module
+        # file that isn't on disk under that name is usually
+        # linked from his notes: check them once, for his words.
+        vres = _search_vault_into_turn(t, _lookup_terms(t.latest_user) or t.latest_user, _no_evidence)
+        result += CONFIG["notes"]["appended_to_result"] + vres
+    return result
+
+
+def _result_recall(t, args, result):
+    vq = _vault_query(t.latest_user)
+    if vq and "search_vault" in t.offered_names and "search_vault" not in t.tool_outputs:
+        # "the projects im doing" -> recall('projects') -> one stale
+        # saved fact. His projects are in his notes; read those too.
+        vres = _search_vault_into_turn(t, vq, _confirms_nothing)
+        result += CONFIG["notes"]["appended_to_result"] + vres
+    return result
+
+
+_ARG_HANDLERS = {"search_vault": _args_search_vault, "add_task": _args_add_task}
+_RESULT_HANDLERS = {"find_files": _result_find_files, "recall": _result_recall}
+
+
 class Brain:
     def __init__(self):
         try:
@@ -2056,7 +2125,8 @@ class Brain:
             search_forced=search_forced, vault_forced=vault_forced,
             file_lookup_request=file_lookup_request, last_round=False)
 
-    def _execute_tool(self, t, name, args):
+    def _gate(self, t, name, args):
+        """The refusal text for this call, or None when it may run."""
         # What may run is tool_policy.json, checked on the CALL -- never
         # on his wording (that was the 3 Nov failure; see tool_policy.py).
         # The offered set is a budget for the model's attention, not a
@@ -2064,87 +2134,40 @@ class Brain:
         # whether or not the router had offered it. A tool that changes
         # something runs only when offered -- which keeps complaints
         # (the router filters those) and hallucinated calls from acting.
-        last_round, offered_names = t.last_round, t.offered_names
-        messages, latest_user, confirm = t.messages, t.latest_user, t.confirm
-        tool_outputs, used_once, blocked_after = t.tool_outputs, t.used_once, t.blocked_after
-        turn_results, successful_tools = t.turn_results, t.successful_tools
-        intent_text, handoff_context = t.intent_text, t.handoff_context
         err = CONFIG["tool_errors"]
-        if last_round:
-            result = err["last_round"]
-        elif name not in tools.TOOL_FUNCTIONS:
-            result = err["no_such_tool"].format(name=name)
-        elif name not in offered_names and not tool_policy.allowed_unoffered(name):
-            result = err["not_offered"].format(name=name)
-        elif _call_key(name, args) in (getattr(self, "_step_banned", None) or ()):
-            result = err["step_repeated"].format(name=name)
-        elif _call_key(name, args) in getattr(self, "_retry_avoid", ()):
+        if t.last_round:
+            return err["last_round"]
+        if name not in tools.TOOL_FUNCTIONS:
+            return err["no_such_tool"].format(name=name)
+        if name not in t.offered_names and not tool_policy.allowed_unoffered(name):
+            return err["not_offered"].format(name=name)
+        if _call_key(name, args) in (getattr(self, "_step_banned", None) or ()):
+            return err["step_repeated"].format(name=name)
+        if _call_key(name, args) in getattr(self, "_retry_avoid", ()):
             # Naming alternatives here was tried live on 2026-10-30: 0/5
             # found the answer (she offered to search instead), ~2x slower.
-            result = err["retry_repeated"].format(name=name)
-        elif refusal := tool_policy.refuse_after(name, tool_outputs):
-            result = refusal
-            blocked_after.update(set(tool_policy.tool(name).get("not_after", ())) & set(tool_outputs))
-        elif (refusal := tool_policy.refuse(
-                name, args, program_folder=_REPO_DIR,
-                verified_path=lambda p: _known_document_path(p, messages, tool_outputs),
-                known_skill=_is_known_skill)):
-            result = refusal
-        else:
-            if name == "search_vault":
-                import instincts
-                if instincts.wants_vault_overview(latest_user):
-                    args = {**args, "query": CONFIG["cues"]["vault_overview_query"]}
-                elif _vault_query(latest_user):
-                    # His projects and internships have a known query
-                    # (cues.vault_queries). "what am I working on right
-                    # now?" -> search_vault('working on right now') hit an
-                    # unrelated note and she answered from her own folder
-                    # name (2026-11-04, 4/6). Use the known query.
-                    args = {**args, "query": _vault_query(latest_user)}
-            if name == "add_task" and args.get("due") and not _due_said(str(args["due"]), intent_text):
-                args = {**args, "due": ""}  # see _due_said
+            return err["retry_repeated"].format(name=name)
+        if refusal := tool_policy.refuse_after(name, t.tool_outputs):
+            t.blocked_after.update(set(tool_policy.tool(name).get("not_after", ())) & set(t.tool_outputs))
+            return refusal
+        return tool_policy.refuse(
+            name, args, program_folder=_REPO_DIR,
+            verified_path=lambda p: _known_document_path(p, t.messages, t.tool_outputs),
+            known_skill=_is_known_skill) or None
+
+    def _execute_tool(self, t, name, args):
+        result = self._gate(t, name, args)
+        if result is None:
+            args = _ARG_HANDLERS.get(name, lambda t, a: a)(t, args)
             # Some calls run with what the turn says, not what the model
             # wrote: a hand-off sends his own message (tools.prepare_args).
-            args = tools.prepare_args(name, args, latest_user.strip(), handoff_context)
-            result = str(_run_tool(name, args, confirm, used_once))
-            q = str(args.get("query") or args.get("pattern") or "")
-            if name == "find_files" and result.startswith("No files matching") and re.search(r"[*?]", q):
-                # "*.cv" found nothing on 2026-10-31; he has hundreds of
-                # files with "cv" in the name. Try the plain word.
-                plain = re.sub(r"[*?]+", " ", q).strip(" .")
-                if plain and plain != q:
-                    result = str(_run_tool(name, {"query": plain}, confirm, used_once))
-            if (name == "find_files" and result.startswith("No files matching")
-                    and "search_vault" in offered_names and "search_vault" not in tool_outputs
-                    and tool_router._COMPILED["notes"].search(latest_user)):
-                # 2026-11-03 eval: "where are the CAB tutorial 5 solutions"
-                # -> find_files only -> "couldn't find them, any hint?",
-                # while the Week 5 note says where they are. A module
-                # file that isn't on disk under that name is usually
-                # linked from his notes: check them once, for his words.
-                vres = str(_run_tool("search_vault", {"query": _lookup_terms(latest_user) or latest_user},
-                                     confirm, used_once))
-                tool_outputs["search_vault"] = vres
-                turn_results.append(vres)
-                if not _no_evidence(vres):
-                    successful_tools.add("search_vault")
-                result += CONFIG["notes"]["appended_to_result"] + vres
-            vq = _vault_query(latest_user)
-            if (name == "recall" and vq and "search_vault" in offered_names
-                    and "search_vault" not in tool_outputs):
-                # "the projects im doing" -> recall('projects') -> one stale
-                # saved fact. His projects are in his notes; read those too.
-                vres = str(_run_tool("search_vault", {"query": vq}, confirm, used_once))
-                tool_outputs["search_vault"] = vres
-                turn_results.append(vres)
-                if not _confirms_nothing(vres):
-                    successful_tools.add("search_vault")
-                result += CONFIG["notes"]["appended_to_result"] + vres
-        turn_results.append(result)
-        tool_outputs[name] = result
+            args = tools.prepare_args(name, args, t.latest_user.strip(), t.handoff_context)
+            result = str(_run_tool(name, args, t.confirm, t.used_once))
+            result = _RESULT_HANDLERS.get(name, lambda t, a, r: r)(t, args, result)
+        t.turn_results.append(result)
+        t.tool_outputs[name] = result
         if not _confirms_nothing(result):
-            successful_tools.add(name)
+            t.successful_tools.add(name)
         return result
 
     def _run_call(self, t, name, args):
