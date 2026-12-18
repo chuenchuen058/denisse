@@ -535,29 +535,28 @@ def _planned_write_ups(plan: list) -> set:
     return {int(m) for _, t in plan for m in rx.findall(t)}
 
 
-def _brief_text(job: dict, today: dt.date, shape: dict | None = None) -> str:
-    shape = shape or {}
-    short = "short" in shape
-    d, cw, weeks = job["done"]["deadline"], job["done"]["coursework"], job["done"]["weeks"]
+def _brief_front(job: dict, today: dt.date, todo: list) -> list:
+    d, total = job["done"]["deadline"], len(job["done"]["coursework"]["items"])
     due = dt.date.fromisoformat(d["due"]) if d.get("due") else None
     mod = job["module"]
-    todo = [i for i in cw["items"] if not i["done"]]
-    total = len(cw["items"])
-    by_week = {w["week"]: w for w in weeks}
     due_text = _B["due_text"].format(due=due) if due else _B["due_unknown_text"]
     lines = [line.format(today=today, module=mod, due_text=due_text, left=len(todo), total=total)
              for line in _B["front"]]
     if due:
         cw_link = os.path.relpath(d["path"], VAULT).replace(os.sep, "/")
-        lines += [_B["due"].format(due=due, when=planner._when(due, today))
-                  + (_B["weight"].format(weight=d["weight"]) if d["weight"] else ""),
-                  _B["source"].format(link=cw_link, today=today)]
-    else:
-        # No dated coursework: say so in the brief, never a guessed date.
-        lines += [_B["due_unknown"].format(module=mod), _B["source_undated"].format(today=today)]
-    lines += _B["where_heading"]
+        return lines + [_B["due"].format(due=due, when=planner._when(due, today))
+                        + (_B["weight"].format(weight=d["weight"]) if d["weight"] else ""),
+                        _B["source"].format(link=cw_link, today=today)]
+    # No dated coursework: say so in the brief, never a guessed date.
+    return lines + [_B["due_unknown"].format(module=mod), _B["source_undated"].format(today=today)]
+
+
+def _brief_where(job: dict, todo: list, short: bool) -> list:
+    d, weeks = job["done"]["deadline"], job["done"]["weeks"]
+    total = len(job["done"]["coursework"]["items"])
+    lines = list(_B["where_heading"])
     lines.append(_B["ticked"].format(ticked=total - len(todo), total=total))
-    if not due and weeks:
+    if not d.get("due") and weeks:
         lines.append(_B["weeks_found"].format(weeks=_T["list_sep"].join(
             _B["week_found"].format(note=w["note"], week=w["week"], status=w["status"]) for w in weeks)))
     if d["brief_unread"]:
@@ -575,27 +574,36 @@ def _brief_text(job: dict, today: dt.date, shape: dict | None = None) -> str:
     elif found:
         lines.append(_B["tasks"].format(count=len(found), preview=_B["task_sep"].join(
             t["text"][:_L["task_preview_chars"]] for t in found[:_L["task_preview"]])))
-    lines += tutor_lines
-    lines += _B["left_heading"]
+    return lines + tutor_lines
+
+
+def _brief_left(cw: dict, todo: list, shape: dict) -> list:
+    lines = list(_B["left_heading"])
     for key in _format_shapes():
         if key in shape:
             lines += _B.get(key, [])
     reorder = [rx for key, rx in _revise_first().items() if key in shape]
-    if cw["has_questions"]:
-        lines += _B["table_head"]
-        for i in todo:
-            revise = i.get('revise', '')
-            for rx in reorder:
-                revise = _sources_first(revise, rx)
-            lines.append(_B["table_row"].format(text=i["text"], marks=i.get("marks", ""), revise=revise))
-    else:
-        lines += [_B["list_row"].format(text=i["text"]) for i in todo]
+    if not cw["has_questions"]:
+        return lines + [_B["list_row"].format(text=i["text"]) for i in todo]
+    lines += _B["table_head"]
+    for i in todo:
+        revise = i.get('revise', '')
+        for rx in reorder:
+            revise = _sources_first(revise, rx)
+        lines.append(_B["table_row"].format(text=i["text"], marks=i.get("marks", ""), revise=revise))
+    return lines
+
+
+def _brief_plan(job: dict, todo: list, shape: dict, short: bool) -> list:
+    cw, weeks, plan = job["done"]["coursework"], job["done"]["weeks"], job["done"]["plan"]
+    due = job["done"]["deadline"].get("due")
+    by_week = {w["week"]: w for w in weeks}
     needed = {w for i in todo for w in i.get("weeks", [])}
     if not cw["has_questions"]:
         needed |= set(cw["feeds"])  # no table: every week the note says feeds it
     missing = sorted(w for w in needed if w in by_week and not by_week[w]["written"])
-    lines += _B["plan_heading"]
-    planned = _planned_write_ups(job["done"]["plan"])
+    lines = list(_B["plan_heading"])
+    planned = _planned_write_ups(plan)
     if missing:
         listed = [w for w in missing if w not in planned]
         note = _n(_B["missing"], len(missing), weeks=_weeks_phrase(missing))
@@ -604,29 +612,45 @@ def _brief_text(job: dict, today: dt.date, shape: dict | None = None) -> str:
         elif listed:
             note += _n(_B["missing_listed"], len(listed), weeks=_weeks_phrase(listed))
         lines += [note, ""]
-    if not job["done"]["plan"]:
+    if not plan:
         lines.append(_B["nothing_planned"])
-    for when, text in job["done"]["plan"]:
+    for when, text in plan:
         if when:
             lines.append(_B["plan_row"].format(when=dt.date.fromisoformat(when), text=text))
         else:
             lines.append(_B["plan_row_undated"].format(text=text))
     if "pace" in shape and due:
-        per, plan = shape["pace"]["per_session"], job["done"]["plan"]
+        per = shape["pace"]["per_session"]
         lines += _B["sessions_heading"]
         lines += [_n(_B["sessions"], per, minutes=shape["pace"]["minutes"], per=per), ""]
         for n, k in enumerate(range(0, len(plan), per), 1):
             group = plan[k:k + per]
             lines.append(_B["session_row"].format(n=n, when=dt.date.fromisoformat(group[-1][0]),
                                                   items=_B["session_sep"].join(t for _, t in group)))
+    return lines
+
+
+def _brief_unknown(todo: list, shape: dict) -> list:
     untaught = [i["text"] for i in todo if i.get("question") and not i.get("weeks")]
-    lines += _B["unknown_heading"]
+    lines = list(_B["unknown_heading"])
     if untaught:
         lines.append(_B["untaught"].format(items=_B["untaught_sep"].join(
             t[:_L["untaught_chars"]] for t in untaught)))
     lines.append(_B["unknown"])
     if shape:
         lines += _shaped_by(shape)
+    return lines
+
+
+def _brief_text(job: dict, today: dt.date, shape: dict | None = None) -> str:
+    shape = shape or {}
+    short = "short" in shape
+    todo = [i for i in job["done"]["coursework"]["items"] if not i["done"]]
+    lines = _brief_front(job, today, todo)
+    lines += _brief_where(job, todo, short)
+    lines += _brief_left(job["done"]["coursework"], todo, shape)
+    lines += _brief_plan(job, todo, shape, short)
+    lines += _brief_unknown(todo, shape)
     return "\n".join(lines) + "\n"
 
 
