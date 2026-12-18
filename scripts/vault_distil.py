@@ -402,6 +402,152 @@ def load_state(path: Path) -> dict:
         return {}
 
 
+def _model_answer(batch, cands, tgts, ask, fallback, cfg, now, res):
+    """One batch -> parsed reply, or None. A model call that raises sets res["failed"]."""
+    system, user = prompt(batch, cands, tgts, cfg)
+    try:
+        data = parse(ask(system, user))
+    except Exception as exc:  # noqa: BLE001 -- the server, the lease, a timeout
+        res["failed"] = f"{type(exc).__name__}: {exc}"
+        return None
+    if data is None and fallback is not False:
+        why = fallback_allowed(cfg, now)
+        if why is None and res["fallback_calls"] < cfg["claude_fallback"]["max_calls"]:
+            res["fallback_calls"] += 1
+            try:
+                data = parse((fallback or (lambda s, u: claude_ask(s, u, cfg)))(system, user))
+            except Exception:  # noqa: BLE001
+                data = None
+    return data
+
+
+def _collect_subjects(data, names_lower, suggested):
+    """New subject names the model proposed that no note has and we haven't already listed."""
+    for subj in data.get("new_subjects") or []:
+        if isinstance(subj, str) and subj.strip() and subj.strip().lower() not in names_lower \
+                and subj.strip().lower() not in {s.lower() for s in suggested}:
+            suggested.append(subj.strip())
+
+
+def _plan_fact(f, batch, cands, stems, texts, per_target, res, cfg):
+    """Check one fact from the model; append it to res["planned"] or count why not."""
+    if not isinstance(f, dict):
+        return
+    li, ni = str(f.get("log", "")), str(f.get("note", ""))
+    try:
+        src = batch[int(li.lstrip("Ll")) - 1]
+        tgt = cands[int(ni.lstrip("Nn")) - 1]
+    except (ValueError, IndexError):
+        res["unsupported"] += 1
+        return
+    if f.get("sensitive") is True:
+        res["sensitive"] += 1
+        return
+    text = re.sub(r"\s+", " ", str(f.get("text", ""))).strip().rstrip(".")
+    if (not text or len(text) > cfg["max_line_chars"]
+            or not supported(text, str(f.get("quote", "")), src["text"], cfg)):
+        res["unsupported"] += 1
+        return
+    source = link_name(src["rel"], stems)
+    if set(cfg["unlinkable_chars"]) & set(source):
+        res["unsupported"] += 1
+        return
+    ttext = texts.get(tgt) or ""
+    if not writable(ttext, cfg):
+        res["locked"][tgt] += 1
+        return
+    if per_target[tgt] >= cfg["max_updates_per_target"]:
+        return
+    line = cfg["line"].format(date=src["date"], text=text, source=source)
+    if line in ttext or any(p["line"] == line for p in res["planned"]):
+        return
+    per_target[tgt] += 1
+    res["planned"].append({"target": tgt, "line": line, "source": src["rel"]})
+
+
+def _plan_batches(todo, tgts, texts, stems, ask, fallback, cfg, now, started, res):
+    """Ask the model about each batch and plan its facts. Returns (logs read, suggested subjects)."""
+    names_lower = {n.lower() for ns in tgts.values() for n in ns}
+    read_ok, suggested = [], []
+    per_target = Counter()
+    calls = 0
+    for batch in batches(todo, cfg):
+        if calls >= cfg["max_calls_per_night"] or time.monotonic() - started > cfg["max_minutes"] * 60:
+            res["left"] += [x["rel"] for x in batch]
+            continue
+        cands = candidates(batch, tgts, cfg)
+        calls += 1
+        data = _model_answer(batch, cands, tgts, ask, fallback, cfg, now, res)
+        if res["failed"]:
+            res["left"] += [x["rel"] for x in batch]
+            break
+        if data is None:  # no usable answer: these logs are read again next night
+            res["left"] += [x["rel"] for x in batch]
+            continue
+        res["logs"] += len(batch)
+        read_ok += batch
+        _collect_subjects(data, names_lower, suggested)
+        for f in data["facts"]:
+            _plan_fact(f, batch, cands, stems, texts, per_target, res, cfg)
+    return read_ok, suggested
+
+
+def _report_line(res, now, cfg, written, notes, suggested):
+    return cfg["handoff_line"].format(
+        time=now.strftime(cfg["time_format"]), logs=res["logs"], written=written,
+        notes=notes, locked=sum(res["locked"].values()), sensitive=res["sensitive"],
+        unsupported=res["unsupported"],
+        suggested=", ".join(suggested[:cfg["max_suggested_in_report"]]) or "none")
+
+
+def _write_vault(vault, by_target, read_ok, suggested, res, now, today, lock, commit, say, cfg):
+    """Apply the plan under the vault lock: notes, the handoff line, optionally a commit.
+    Returns the handoff's new digest if it was one of the logs read, else None."""
+    import vaultlock
+    guard = lock if lock is not None else vaultlock.VaultLock()
+    handoff_hash = None
+    handoff = cfg["handoff"].format(date=today)
+    with guard:
+        for tgt, lines in by_target.items():
+            before = (vault / tgt).read_bytes().decode("utf-8-sig") if (vault / tgt).exists() else ""
+            if vaultlock.replace_if_unchanged(vault / tgt, lambda old, l=lines: add_lines(old, l, today, cfg)):
+                after = (vault / tgt).read_bytes().decode("utf-8-sig")
+                res["written"] += sum(1 for l in lines if l in after and l not in before)
+                res["changed"].append(tgt)
+        report = _report_line(res, now, cfg, res["written"], len(res["changed"]), suggested)
+        res["report"] = report
+        hpath = vault / handoff
+        wrote_handoff = hpath.exists() and vaultlock.replace_if_unchanged(
+            hpath, lambda old: add_handoff(old, report, cfg))
+        if wrote_handoff and handoff in {x["rel"] for x in read_ok}:
+            # The handoff is a log too: what was read plus our own report line is not news.
+            handoff_hash = digest(log_text(read(hpath) or ""))
+        if commit and (res["changed"] or wrote_handoff):
+            from vault_git import BackupError, commit_owned_many
+            paths = res["changed"] + ([handoff] if wrote_handoff else [])
+            try:
+                sha = commit_owned_many(str(vault), paths, cfg["commit_message"].format(
+                    updates=res["written"], notes=len(res["changed"])))
+                res["commit"] = sha[:7] if sha else "none"
+            except BackupError as exc:
+                say(f"  commit failed: {exc}")
+                res["commit"] = "failed"
+    return handoff_hash
+
+
+def _save_state(sfile, state, baseline, read_ok, handoff_hash, handoff, res, now):
+    seen = dict(state.get("read", {}), **baseline)
+    seen.update({x["rel"]: x["hash"] for x in read_ok})
+    if handoff_hash:
+        seen[handoff] = handoff_hash
+    new_state = {"last_success": now.isoformat(timespec="seconds"), "read": seen,
+                 "pending": sorted(set(res["left"]))}
+    sfile.parent.mkdir(parents=True, exist_ok=True)
+    tmp = sfile.with_suffix(sfile.suffix + ".tmp")
+    tmp.write_text(json.dumps(new_state, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, sfile)
+
+
 def run(vault, *, apply: bool = True, commit: bool = False, ask=None, fallback=None,
         now: dt.datetime | None = None, state_file: Path | None = None, lock=None,
         cfg: dict = CFG, say=print) -> dict:
@@ -421,7 +567,6 @@ def run(vault, *, apply: bool = True, commit: bool = False, ask=None, fallback=N
     stems = Counter(r.rsplit("/", 1)[-1][:-3] for r in notes)
     texts: dict = {}
     tgts = targets(vault, notes, texts, cfg)
-    names_lower = {n.lower() for ns in tgts.values() for n in ns}
     baseline: dict = {}
     logs = select_logs(vault, notes, state, now, cfg, baseline)
     res = {"logs": 0, "planned": [], "written": 0, "changed": [], "locked": Counter(),
@@ -429,132 +574,21 @@ def run(vault, *, apply: bool = True, commit: bool = False, ask=None, fallback=N
            "commit": "none", "fallback_calls": 0}
     todo = logs[:cfg["max_logs_per_night"]]
     res["left"] = [x["rel"] for x in logs[cfg["max_logs_per_night"]:]]
-    read_ok = []
-    per_target = Counter()
-    suggested = []
-    calls = 0
-    for batch in batches(todo, cfg):
-        if calls >= cfg["max_calls_per_night"] or time.monotonic() - started > cfg["max_minutes"] * 60:
-            res["left"] += [x["rel"] for x in batch]
-            continue
-        cands = candidates(batch, tgts, cfg)
-        system, user = prompt(batch, cands, tgts, cfg)
-        calls += 1
-        try:
-            data = parse(ask(system, user))
-        except Exception as exc:  # noqa: BLE001 -- the server, the lease, a timeout
-            res["failed"] = f"{type(exc).__name__}: {exc}"
-            res["left"] += [x["rel"] for x in batch]
-            break
-        if data is None and fallback is not False:
-            why = fallback_allowed(cfg, now)
-            if why is None and res["fallback_calls"] < cfg["claude_fallback"]["max_calls"]:
-                res["fallback_calls"] += 1
-                try:
-                    data = parse((fallback or (lambda s, u: claude_ask(s, u, cfg)))(system, user))
-                except Exception:  # noqa: BLE001
-                    data = None
-        if data is None:  # no usable answer: these logs are read again next night
-            res["left"] += [x["rel"] for x in batch]
-            continue
-        res["logs"] += len(batch)
-        read_ok += batch
-        for subj in data.get("new_subjects") or []:
-            if isinstance(subj, str) and subj.strip() and subj.strip().lower() not in names_lower \
-                    and subj.strip().lower() not in {s.lower() for s in suggested}:
-                suggested.append(subj.strip())
-        for f in data["facts"]:
-            if not isinstance(f, dict):
-                continue
-            li, ni = str(f.get("log", "")), str(f.get("note", ""))
-            try:
-                src = batch[int(li.lstrip("Ll")) - 1]
-                tgt = cands[int(ni.lstrip("Nn")) - 1]
-            except (ValueError, IndexError):
-                res["unsupported"] += 1
-                continue
-            if f.get("sensitive") is True:
-                res["sensitive"] += 1
-                continue
-            text = re.sub(r"\s+", " ", str(f.get("text", ""))).strip().rstrip(".")
-            if (not text or len(text) > cfg["max_line_chars"]
-                    or not supported(text, str(f.get("quote", "")), src["text"], cfg)):
-                res["unsupported"] += 1
-                continue
-            source = link_name(src["rel"], stems)
-            if set(cfg["unlinkable_chars"]) & set(source):
-                res["unsupported"] += 1
-                continue
-            ttext = texts.get(tgt) or ""
-            if not writable(ttext, cfg):
-                res["locked"][tgt] += 1
-                continue
-            if per_target[tgt] >= cfg["max_updates_per_target"]:
-                continue
-            line = cfg["line"].format(date=src["date"], text=text, source=source)
-            if line in ttext or any(p["line"] == line for p in res["planned"]):
-                continue
-            per_target[tgt] += 1
-            res["planned"].append({"target": tgt, "line": line, "source": src["rel"]})
+    read_ok, suggested = _plan_batches(todo, tgts, texts, stems, ask, fallback, cfg, now, started, res)
     res["suggested"] = suggested
 
     by_target: dict = {}
     for p in res["planned"]:
         by_target.setdefault(p["target"], []).append(p["line"])
-    report = cfg["handoff_line"].format(
-        time=now.strftime(cfg["time_format"]), logs=res["logs"], written=len(res["planned"]),
-        notes=len(by_target), locked=sum(res["locked"].values()), sensitive=res["sensitive"],
-        unsupported=res["unsupported"],
-        suggested=", ".join(suggested[:cfg["max_suggested_in_report"]]) or "none")
-    res["report"] = report
+    res["report"] = _report_line(res, now, cfg, len(res["planned"]), len(by_target), suggested)
     if not apply:
         return res
 
-    import vaultlock
-    guard = lock if lock is not None else vaultlock.VaultLock()
-    handoff_hash = None
-    handoff = cfg["handoff"].format(date=today)
-    with guard:
-        for tgt, lines in by_target.items():
-            before = (vault / tgt).read_bytes().decode("utf-8-sig") if (vault / tgt).exists() else ""
-            if vaultlock.replace_if_unchanged(vault / tgt, lambda old, l=lines: add_lines(old, l, today, cfg)):
-                after = (vault / tgt).read_bytes().decode("utf-8-sig")
-                res["written"] += sum(1 for l in lines if l in after and l not in before)
-                res["changed"].append(tgt)
-        report = cfg["handoff_line"].format(
-            time=now.strftime(cfg["time_format"]), logs=res["logs"], written=res["written"],
-            notes=len(res["changed"]), locked=sum(res["locked"].values()), sensitive=res["sensitive"],
-            unsupported=res["unsupported"],
-            suggested=", ".join(suggested[:cfg["max_suggested_in_report"]]) or "none")
-        res["report"] = report
-        hpath = vault / handoff
-        wrote_handoff = hpath.exists() and vaultlock.replace_if_unchanged(
-            hpath, lambda old: add_handoff(old, report, cfg))
-        if wrote_handoff and handoff in {x["rel"] for x in read_ok}:
-            # The handoff is a log too: what was read plus our own report line is not news.
-            handoff_hash = digest(log_text(read(hpath) or ""))
-        if commit and (res["changed"] or wrote_handoff):
-            from vault_git import BackupError, commit_owned_many
-            paths = res["changed"] + ([handoff] if wrote_handoff else [])
-            try:
-                sha = commit_owned_many(str(vault), paths, cfg["commit_message"].format(
-                    updates=res["written"], notes=len(res["changed"])))
-                res["commit"] = sha[:7] if sha else "none"
-            except BackupError as exc:
-                say(f"  commit failed: {exc}")
-                res["commit"] = "failed"
-
+    handoff_hash = _write_vault(vault, by_target, read_ok, suggested, res, now, today, lock,
+                                commit, say, cfg)
     if res["failed"] is None:
-        seen = dict(state.get("read", {}), **baseline)
-        seen.update({x["rel"]: x["hash"] for x in read_ok})
-        if handoff_hash:
-            seen[handoff] = handoff_hash
-        new_state = {"last_success": now.isoformat(timespec="seconds"), "read": seen,
-                     "pending": sorted(set(res["left"]))}
-        sfile.parent.mkdir(parents=True, exist_ok=True)
-        tmp = sfile.with_suffix(sfile.suffix + ".tmp")
-        tmp.write_text(json.dumps(new_state, indent=1, sort_keys=True), encoding="utf-8")
-        os.replace(tmp, sfile)
+        _save_state(sfile, state, baseline, read_ok, handoff_hash, cfg["handoff"].format(date=today),
+                    res, now)
     return res
 
 
