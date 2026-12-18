@@ -77,114 +77,141 @@ def _mentions_code(cmd: str, cfg: dict) -> bool:
     return bool(_code_paths(cmd, cfg))
 
 
-def analyse(log: Path, cfg: dict) -> dict:
-    cwd = ""
-    threads_calls: dict[str | None, list[str]] = defaultdict(list)  # thread -> api msg ids in order
-    call_usage: dict[str, dict] = {}
-    uses: dict[str, dict] = {}
-    results: dict[str, int] = {}
-    final = {}
-    for line in log.open(encoding="utf-8", errors="replace"):
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        t = ev.get("type")
-        if t == "system" and ev.get("subtype") == "init":
-            cwd = ev.get("cwd", "")
-        elif t == "assistant":
-            msg = ev.get("message", {})
-            thread = ev.get("parent_tool_use_id")
-            mid = msg.get("id")
-            if mid and mid not in call_usage:
-                threads_calls[thread].append(mid)
-                call_usage[mid] = msg.get("usage", {})
-            idx = len(threads_calls[thread]) - 1
-            for b in msg.get("content", []):
-                if b.get("type") == "tool_use":
-                    uses[b["id"]] = {"name": b["name"], "input": b.get("input", {}),
-                                     "thread": thread, "call": idx}
-        elif t == "user":
-            for b in (ev.get("message", {}).get("content") or []):
-                if isinstance(b, dict) and b.get("type") == "tool_result":
-                    results[b["tool_use_id"]] = _result_chars(b.get("content"))
-        elif t == "result":
-            final = ev
+def _parse_log(log: Path) -> dict:
+    """Read the stream-json log into calls per thread, usage per call, tool uses and result sizes."""
+    st = {"cwd": "", "threads": defaultdict(list), "usage": {}, "uses": {}, "results": {}, "final": {}}
+    with log.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            _apply_event(st, ev)
+    return st
 
-    code_ext = tuple(cfg["code_extensions"])
-    non_code_dirs = tuple(d.rstrip("/") + "/" for d in cfg["non_code_dirs"])
+
+def _apply_event(st: dict, ev: dict) -> None:
+    t = ev.get("type")
+    if t == "system" and ev.get("subtype") == "init":
+        st["cwd"] = ev.get("cwd", "")
+    elif t == "assistant":
+        _record_assistant(st, ev)
+    elif t == "user":
+        for b in (ev.get("message", {}).get("content") or []):
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                st["results"][b["tool_use_id"]] = _result_chars(b.get("content"))
+    elif t == "result":
+        st["final"] = ev
+
+
+def _record_assistant(st: dict, ev: dict) -> None:
+    msg = ev.get("message", {})
+    thread = ev.get("parent_tool_use_id")
+    mid = msg.get("id")
+    if mid and mid not in st["usage"]:
+        st["threads"][thread].append(mid)
+        st["usage"][mid] = msg.get("usage", {})
+    idx = len(st["threads"][thread]) - 1
+    for b in msg.get("content", []):
+        if b.get("type") == "tool_use":
+            st["uses"][b["id"]] = {"name": b["name"], "input": b.get("input", {}),
+                                   "thread": thread, "call": idx}
+
+
+def _edited_files(uses: dict, cfg: dict, cwd: str) -> set:
     edited = set()
     for u in uses.values():
         if u["name"] in cfg["edit_tools"]:
             fp = u["input"].get("file_path") or u["input"].get("notebook_path")
             if fp:
                 edited.add(_norm(fp, cwd))
+    return edited
 
+
+def _classify_read(fp: str, seen: set, edited: set, cfg: dict) -> tuple[str, bool]:
+    """(category, is_code) for a Read of ``fp``; ``seen`` holds files read before."""
+    code_ext = tuple(cfg["code_extensions"])
+    non_code_dirs = tuple(d.rstrip("/") + "/" for d in cfg["non_code_dirs"])
+    is_code = fp.endswith(code_ext) and not fp.startswith(non_code_dirs) and ":" not in fp[:3]
+    if fp in seen:
+        return "reread", is_code
+    if not is_code:
+        return "read_noncode", is_code
+    return ("read_edited" if fp in edited else "read_code_explore"), is_code
+
+
+def _classify_shell(cmd: str, cfg: dict) -> str:
+    if not _shell_is_read(cmd, cfg):
+        return "shell_other"
+    return "shell_read_code" if _mentions_code(cmd, cfg) else "shell_read_noncode"
+
+
+def _classify_use(u: dict, cfg: dict, cwd: str, seen: set, edited: set, code_read: set) -> str:
+    """Category of one tool use; updates ``seen`` and ``code_read`` as a side effect."""
+    name = u["name"]
+    if name in cfg["read_tools"]:
+        fp = _norm(u["input"].get("file_path", ""), cwd)
+        cat, is_code = _classify_read(fp, seen, edited, cfg)
+        seen.add(fp)
+        if is_code:
+            code_read.add(fp)
+        return cat
+    if name in cfg["search_tools"]:
+        return "search"
+    if name in cfg["shell_tools"]:
+        cmd = u["input"].get("command", "")
+        cat = _classify_shell(cmd, cfg)
+        if cat == "shell_read_code":
+            code_read.update(_code_paths(cmd, cfg))
+        return cat
+    return "edit" if name in cfg["edit_tools"] else "other"
+
+
+def _categorise(st: dict, cfg: dict, edited: set) -> tuple[dict, set, int]:
+    """Per-category n / chars / weighted cache-read, the code files read, and the re-read count."""
     cpt = float(cfg["chars_per_token"])
-    cat_chars: Counter = Counter()
-    cat_weighted: Counter = Counter()
-    cat_count: Counter = Counter()
-    seen_reads: set = set()
-    code_files_read: set = set()
+    chars: Counter = Counter()
+    weighted: Counter = Counter()
+    count: Counter = Counter()
+    seen: set = set()
+    code_read: set = set()
     rereads = 0
-    for uid, u in sorted(uses.items(), key=lambda kv: (str(kv[1]["thread"]), kv[1]["call"])):
-        chars = results.get(uid, 0)
-        later = max(len(threads_calls[u["thread"]]) - 1 - u["call"], 0)
-        name = u["name"]
-        if name in cfg["read_tools"]:
-            fp = _norm(u["input"].get("file_path", ""), cwd)
-            is_code = fp.endswith(code_ext) and not fp.startswith(non_code_dirs) and ":" not in fp[:3]
-            if fp in seen_reads:
-                cat = "reread"
-                rereads += 1
-            elif not is_code:
-                cat = "read_noncode"
-            elif fp in edited:
-                cat = "read_edited"
-            else:
-                cat = "read_code_explore"
-            seen_reads.add(fp)
-            if is_code:
-                code_files_read.add(fp)
-        elif name in cfg["search_tools"]:
-            cat = "search"
-        elif name in cfg["shell_tools"]:
-            cmd = u["input"].get("command", "")
-            if not _shell_is_read(cmd, cfg):
-                cat = "shell_other"
-            elif _mentions_code(cmd, cfg):
-                cat = "shell_read_code"
-                code_files_read.update(_code_paths(cmd, cfg))
-            else:
-                cat = "shell_read_noncode"
-        elif name in cfg["edit_tools"]:
-            cat = "edit"
-        else:
-            cat = "other"
-        cat_chars[cat] += chars
-        cat_count[cat] += 1
-        cat_weighted[cat] += chars / cpt * later
+    for uid, u in sorted(st["uses"].items(), key=lambda kv: (str(kv[1]["thread"]), kv[1]["call"])):
+        n_chars = st["results"].get(uid, 0)
+        later = max(len(st["threads"][u["thread"]]) - 1 - u["call"], 0)
+        cat = _classify_use(u, cfg, st["cwd"], seen, edited, code_read)
+        rereads += cat == "reread"
+        chars[cat] += n_chars
+        count[cat] += 1
+        weighted[cat] += n_chars / cpt * later
+    by_cat = {c: {"n": count[c], "chars": chars[c], "cache_read_est": round(weighted[c])}
+              for c in sorted(count)}
+    return by_cat, code_read, rereads
 
-    main = threads_calls.get(None, [])
-    first = call_usage.get(main[0], {}) if main else {}
+
+def analyse(log: Path, cfg: dict) -> dict:
+    st = _parse_log(log)
+    edited = _edited_files(st["uses"], cfg, st["cwd"])
+    by_cat, code_read, rereads = _categorise(st, cfg, edited)
+    main = st["threads"].get(None, [])
+    first = st["usage"].get(main[0], {}) if main else {}
     prefix = first.get("cache_read_input_tokens", 0) + first.get("cache_creation_input_tokens", 0) + first.get("input_tokens", 0)
-    usage = final.get("usage", {})
-    summed_cache_read = sum(u.get("cache_read_input_tokens", 0) for u in call_usage.values())
+    usage = st["final"].get("usage", {})
+    summed = sum(u.get("cache_read_input_tokens", 0) for u in st["usage"].values())
     return {
         "log": log.name,
         "api_calls_main": len(main),
-        "api_calls_sub": sum(len(v) for k, v in threads_calls.items() if k is not None),
-        "cache_read_total": usage.get("cache_read_input_tokens", summed_cache_read),
-        "cache_read_summed_calls": summed_cache_read,
+        "api_calls_sub": sum(len(v) for k, v in st["threads"].items() if k is not None),
+        "cache_read_total": usage.get("cache_read_input_tokens", summed),
+        "cache_read_summed_calls": summed,
         "output_tokens": usage.get("output_tokens", 0),
-        "cost_usd": final.get("total_cost_usd"),
+        "cost_usd": st["final"].get("total_cost_usd"),
         "start_prefix_tokens": prefix,
         "start_prefix_weighted": prefix * max(len(main) - 1, 0),
         "edited_files": sorted(edited),
-        "code_files_read": len(code_files_read),
+        "code_files_read": len(code_read),
         "rereads": rereads,
-        "by_category": {c: {"n": cat_count[c], "chars": cat_chars[c], "cache_read_est": round(cat_weighted[c])}
-                        for c in sorted(cat_count)},
+        "by_category": by_cat,
     }
 
 

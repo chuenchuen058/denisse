@@ -1,0 +1,68 @@
+{
+  "api_calls_main": 10,
+  "api_calls_sub": 2,
+  "by_category": {
+    "edit": {
+      "cache_read_est": 2,
+      "chars": 2,
+      "n": 1
+    },
+    "other": {
+      "cache_read_est": 0,
+      "chars": 0,
+      "n": 1
+    },
+    "read_code_explore": {
+      "cache_read_est": 900,
+      "chars": 412,
+      "n": 2
+    },
+    "read_edited": {
+      "cache_read_est": 160,
+      "chars": 80,
+      "n": 1
+    },
+    "read_noncode": {
+      "cache_read_est": 30,
+      "chars": 20,
+      "n": 1
+    },
+    "reread": {
+      "cache_read_est": 70,
+      "chars": 40,
+      "n": 1
+    },
+    "search": {
+      "cache_read_est": 60,
+      "chars": 60,
+      "n": 1
+    },
+    "shell_other": {
+      "cache_read_est": 8,
+      "chars": 30,
+      "n": 2
+    },
+    "shell_read_code": {
+      "cache_read_est": 75,
+      "chars": 100,
+      "n": 1
+    },
+    "shell_read_noncode": {
+      "cache_read_est": 5,
+      "chars": 10,
+      "n": 1
+    }
+  },
+  "cache_read_summed_calls": 1200,
+  "cache_read_total": 999,
+  "code_files_read": 4,
+  "cost_usd": 0.5,
+  "edited_files": [
+    "b.py"
+  ],
+  "log": "x.lane.log",
+  "output_tokens": 7,
+  "rereads": 1,
+  "start_prefix_tokens": 105,
+  "start_prefix_weighted": 945
+}
