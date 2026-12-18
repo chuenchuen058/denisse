@@ -516,6 +516,117 @@ def step_tools(step: str, previous: str | None, ceiling: set) -> set:
     return {d["function"]["name"] for d in tool_router.select(brain.TOOL_DEFINITIONS, msgs)} & ceiling
 
 
+def _file_note_for(found, confirm, messages: list) -> str:
+    """The step context for a found file, reading it first if only its path
+    is known. `found` is (path, the step that found it, its text or None)."""
+    path, _finder, text = found
+    if text is None:
+        text = read_found(path, confirm)
+        if text is not None:
+            # A real call, kept like any other: the history and
+            # the eval see that the file was read, and from where.
+            args = {"path": path, "max_chars": FILE_CHARS}
+            messages.extend([{"role": "assistant", "content": "",
+                              "tool_calls": [{"function": {"name": "read_file", "arguments": args}}]},
+                             {"role": "tool", "content": text}])
+    return _file_note(path, text) if text is not None else ""
+
+
+def _take_turn(bot, step: str, note: str, extra_context: str, confirm, messages: list, made: set) -> tuple:
+    """One bot.respond for a step: (reply, calls). Its tool messages join
+    `messages`; the mutating calls that worked join `made`."""
+    import brain
+    extra = "\n\n".join(x for x in (extra_context, note) if x)
+    reply, out = bot.respond([{"role": "user", "content": step}], confirm=confirm, extra_context=extra)
+    new = out[1:]
+    messages.extend(dict(m) for m in new
+                    if m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")))
+    calls = _calls(new)
+    for c in calls:
+        if c["name"] in brain.brain_rules.MUTATING_TOOLS and not brain._confirms_nothing(c["result"]):
+            made.add(brain._call_key(c["name"], c["arguments"]))
+    return reply, calls
+
+
+def _attempt_step(bot, i: int, step: str, steps: list, request: str, done: list, made: set,
+                  wanted: list, file_note: str, extra_context: str, confirm, messages: list) -> tuple:
+    """(reply, calls, error): a step tried, and once more if it failed --
+    with the exact call that failed (or confirmed nothing) refused."""
+    import brain
+    error, shown, banned = None, None, set(made)
+    for attempt in (1, 2):
+        bot._step_banned = banned
+        note = _step_note(i, len(steps), request, done, shown, wanted, file_note)
+        reply, calls = _take_turn(bot, step, note, extra_context, confirm, messages, made)
+        why = failure(reply, calls)
+        if why is None:
+            return reply, calls, None
+        # A retry that only hit the ban says nothing new: keep the
+        # first reason, the one worth telling him.
+        if not (error and why.startswith(BANNED_PREFIX)):
+            error, shown = plain(why), " ".join(why.split())[:ERROR_CHARS]
+        if attempt == 1 and any(c["result"].startswith("User declined") for c in calls):
+            break  # he said no; trying again isn't a different approach
+        banned = set(made) | {brain._call_key(c["name"], c["arguments"])
+                              for c in calls if brain._confirms_nothing(c["result"])}
+    return reply, calls, error
+
+
+def _stopped_answer(i: int, step: str, error: str, steps: list, replies: list) -> str:
+    """What he is told when step i failed: what worked, what didn't, what is left."""
+    answer = _R["stopped"].format(i=i, step=step, error=error.rstrip("."))
+    if replies:
+        answer = _compose(replies + [answer])
+    left = steps[i:]
+    if left:
+        answer += _R["not_done"].format(steps="; ".join(left))
+    return answer
+
+
+def _found_after(calls: list, part: str):
+    """The file this step turned up, for the next step to use: (path, the
+    part that found it, its text or None if not read yet), or None."""
+    import brain
+    reads = [c for c in calls if c["name"] == "read_file" and not brain._no_evidence(c["result"])
+             and not c["result"].startswith("Error")]
+    path = found_path(calls)
+    if reads:
+        return (str(reads[-1]["arguments"].get("path") or path or _R["unnamed_file"]), part,
+                reads[-1]["result"][:FILE_CHARS])
+    return (path, part, None) if path else None
+
+
+def _run_steps(bot, steps: list, request: str, extra_context: str, confirm, messages: list, ceiling: set):
+    """Run the steps in order. (replies, wanted_all), or (answer, None) when a
+    step failed for good and the plan stopped there."""
+    import brain
+    done, replies, made = [], [], set()   # made: mutating calls that worked
+    carry = carry_enabled()
+    parts = action_parts(request)
+    if len(parts) != len(steps):
+        parts = steps
+    wanted_all = []
+    found = None   # (path, the step that found it, its text or None if not read yet)
+    for i, step in enumerate(steps, 1):
+        bot._plan_tools = step_tools(step, steps[i - 2] if i > 1 else None, ceiling)
+        wanted = details(parts[i - 1]) if carry else []
+        wanted_all += wanted
+        file_note = ""
+        if carry and found and uses_found(step, parts[i - 1], found[1]):
+            file_note = _file_note_for(found, confirm, messages)
+            found = None
+        reply, calls, error = _attempt_step(bot, i, step, steps, request, done, made, wanted,
+                                            file_note, extra_context, confirm, messages)
+        if error:
+            return _stopped_answer(i, step, error, steps, replies), None
+        if carry:
+            reply = keep_details(reply, wanted, calls)
+            found = _found_after(calls, parts[i - 1]) or found
+        replies.append(reply.strip())
+        done.append(_summary(i, step, reply, calls))
+    return replies, wanted_all
+
+
 def run(bot, messages: list, confirm, extra_context: str, request: str):
     """(answer, messages) for a planned multi-step turn, or None to let the
     ordinary single turn handle it."""
@@ -526,84 +637,16 @@ def run(bot, messages: list, confirm, extra_context: str, request: str):
         return None
     # The most any step may be offered: what the whole request routes to.
     ceiling = {d["function"]["name"] for d in tool_router.select(brain.TOOL_DEFINITIONS, messages)}
-    done, replies, made = [], [], set()   # made: mutating calls that worked
-    carry = carry_enabled()
-    parts = action_parts(request)
-    if len(parts) != len(steps):
-        parts = steps
-    wanted_all = []
-    found = None   # (path, the step that found it, its text or None if not read yet)
     saved = {k: getattr(bot, k, None) for k in ("_in_plan", "_plan_tools", "_plan_request", "_step_banned")}
     bot._in_plan, bot._plan_request = True, request
     try:
-        for i, step in enumerate(steps, 1):
-            bot._plan_tools = step_tools(step, steps[i - 2] if i > 1 else None, ceiling)
-            error, shown, banned = None, None, set(made)
-            wanted = details(parts[i - 1]) if carry else []
-            wanted_all += wanted
-            file_note = ""
-            if carry and found and uses_found(step, parts[i - 1], found[1]):
-                path, _finder, text = found
-                if text is None:
-                    text = read_found(path, confirm)
-                    if text is not None:
-                        # A real call, kept like any other: the history and
-                        # the eval see that the file was read, and from where.
-                        args = {"path": path, "max_chars": FILE_CHARS}
-                        messages.extend([{"role": "assistant", "content": "",
-                                          "tool_calls": [{"function": {"name": "read_file", "arguments": args}}]},
-                                         {"role": "tool", "content": text}])
-                if text is not None:
-                    file_note = _file_note(path, text)
-                found = None
-            for attempt in (1, 2):
-                bot._step_banned = banned
-                note = _step_note(i, len(steps), request, done, shown, wanted, file_note)
-                extra = "\n\n".join(x for x in (extra_context, note) if x)
-                reply, out = bot.respond([{"role": "user", "content": step}], confirm=confirm, extra_context=extra)
-                new = out[1:]
-                messages.extend(dict(m) for m in new
-                                if m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")))
-                calls = _calls(new)
-                for c in calls:
-                    if c["name"] in brain.brain_rules.MUTATING_TOOLS and not brain._confirms_nothing(c["result"]):
-                        made.add(brain._call_key(c["name"], c["arguments"]))
-                why = failure(reply, calls)
-                if why is None:
-                    error = None
-                    break
-                # A retry that only hit the ban says nothing new: keep the
-                # first reason, the one worth telling him.
-                if not (error and why.startswith(BANNED_PREFIX)):
-                    error, shown = plain(why), " ".join(why.split())[:ERROR_CHARS]
-                if attempt == 1 and any(c["result"].startswith("User declined") for c in calls):
-                    break  # he said no; trying again isn't a different approach
-                banned = set(made) | {brain._call_key(c["name"], c["arguments"])
-                                      for c in calls if brain._confirms_nothing(c["result"])}
-            if error:
-                answer = _R["stopped"].format(i=i, step=step, error=error.rstrip("."))
-                if replies:
-                    answer = _compose(replies + [answer])
-                left = steps[i:]
-                if left:
-                    answer += _R["not_done"].format(steps="; ".join(left))
-                messages.append({"role": "assistant", "content": answer})
-                return answer, messages
-            if carry:
-                reply = keep_details(reply, wanted, calls)
-                reads = [c for c in calls if c["name"] == "read_file" and not brain._no_evidence(c["result"])
-                         and not c["result"].startswith("Error")]
-                path = found_path(calls)
-                if reads:
-                    found = (str(reads[-1]["arguments"].get("path") or path or _R["unnamed_file"]), parts[i - 1],
-                             reads[-1]["result"][:FILE_CHARS])
-                elif path:
-                    found = (path, parts[i - 1], None)
-            replies.append(reply.strip())
-            done.append(_summary(i, step, reply, calls))
+        replies, wanted_all = _run_steps(bot, steps, request, extra_context, confirm, messages, ceiling)
     finally:
         for k, v in saved.items():
             setattr(bot, k, v)
+    if wanted_all is None:   # stopped: `replies` is the answer
+        messages.append({"role": "assistant", "content": replies})
+        return replies, messages
     answer = _compose(replies) or _R["nothing_to_report"]
     # The honesty net's last look: every detail he gave is in the answer, or
     # was never confirmed by any tool (keep_details won't invent it).
