@@ -24,7 +24,7 @@ from unittest import mock
 from atrium import dive, run_claude
 from atrium.test_board import SHIPPED, read, strings
 from atrium.test_compact import BrowserBase, Fixture, tearDownModule as _close_browser
-from atrium.test_dive import DEFAULTS, HIDE, Setup, TK
+from atrium.test_dive import DEFAULTS, FREE_CLOCK, HIDE, HOLD_CLOCK, Setup, TK
 from atrium.test_look import AA, contrast
 from tutor import cards as tcards
 from tutor import conf as tconf
@@ -42,9 +42,6 @@ SIZES = {"laptop": (1280, 665), "phone-wide": (844, 390), "phone-tall": (390, 84
 STALL_MS = 60_000  # a stall the whole-dive test sits through without it counting as "nobody could see it"
 # what dive.js sets by itself as it runs: the water, the gauge, each bubble, the ring, a row's turn
 SET_BY_SCRIPT = {"sea-top", "sea-bottom", "depth", "x", "y", "s", "ms", "delay", "sway", "o", "gone", "i"}
-# the page's countdown clock (dive.js reads only Date.now for it) held still, then let go
-HOLD_CLOCK = "() => { const t = Date.now(); window.realNow = Date.now; Date.now = () => t; }"
-FREE_CLOCK = "() => { Date.now = window.realNow; }"
 
 
 def tearDownModule():

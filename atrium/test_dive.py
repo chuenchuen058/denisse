@@ -297,6 +297,9 @@ STAGE = """() => {
 
 # the tab hidden (or back in view), as document.hidden tells the page's countdown
 HIDE = "h => Object.defineProperty(document, 'hidden', {configurable: true, get: () => h})"
+# the page's countdown clock (app.js and dive.js read only Date.now for it) held still, then let go
+HOLD_CLOCK = "() => { const t = Date.now(); window.realNow = Date.now; Date.now = () => t; }"
+FREE_CLOCK = "() => { Date.now = window.realNow; }"
 
 
 class BrowserTest(Setup, BrowserBase):
@@ -377,9 +380,13 @@ class BrowserTest(Setup, BrowserBase):
             page.wait_for_timeout(1500)  # and nothing more happens by itself
             self.assertEqual(tdive.load(self.paths)["days"][self.now.date().isoformat()]["prompts"][0]["again"], 1)
         page.evaluate(HIDE, False)
+        # The page counts down in real time from the answer's arrival, and draws after one more fetch: a
+        # starved browser had already ticked two seconds off by the look (gate, 18 Dec 2026). Held still.
+        page.evaluate(HOLD_CLOCK)
         page.click("button[data-dive-act=start]")  # he is back: the same prompt, all its seconds
         page.wait_for_selector("input[data-dive-answer='1']")
         self.assertEqual(page.evaluate(STAGE)["left"], PW["left"].format(s=TK["seconds"]))
+        page.evaluate(FREE_CLOCK)
         page.keyboard.type("it obeys superposition")
         page.keyboard.press(DEFAULTS["submit_key"])
         page.wait_for_selector(".dv-out.marked")
