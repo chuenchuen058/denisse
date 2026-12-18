@@ -2557,20 +2557,8 @@ class Brain:
         t = self._start_turn(messages, latest_user, full_messages, confirm)
 
         for _round in range(MAX_TOOL_ROUNDS + 1):
-            # Last round: stop offering tools, so the model has to answer in
-            # words instead of asking for another call it won't get. See
-            # MAX_TOOL_ROUNDS for why this is bounded at all.
-            t.last_round = _round == MAX_TOOL_ROUNDS
-            round_tools = None if t.last_round else t.turn_tools
-            # keep_alive: keep the model loaded; temperature and the other
-            # sampling options come from _chat_options() (measured, see config).
-            response = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(),
-                model=MODEL, messages=full_messages, tools=round_tools, keep_alive=CONFIG["chat"]["keep_alive"],
-                options=_chat_options(),
-            )
-            msg = _get(response, "message")
+            msg = self._ask_model(t, full_messages, _round)
             tool_calls = _get(msg, "tool_calls") or []
-
             if not tool_calls:
                 kind, value = self._plain_reply_step(t, msg)
                 if kind == "done":
@@ -2579,33 +2567,51 @@ class Brain:
                     # A recovered JSON call, or completion of an explicit
                     # single-match file-open request. Record the real call and
                     # result, then let the model answer from that evidence.
-                    assistant_msg = {"role": "assistant", "content": "", "tool_calls": [{"function": value}]}
-                    messages.append(assistant_msg)
-                    full_messages.append(assistant_msg)
+                    self._record_assistant(messages, full_messages,
+                                           {"role": "assistant", "content": "", "tool_calls": [{"function": value}]})
                     self._run_call(t, value["name"], value["arguments"])
                 continue
-            # Model wants to use one or more tools. Keep the tool_calls on the
-            # stored assistant message -- without it, the "tool" messages that
-            # follow have nothing to answer when this history is replayed
-            # (e.g. after a restart), which confuses the model.
-            assistant_msg = {
-                "role": "assistant",
-                "content": _get(msg, "content", "") or "",
-                "tool_calls": [_tool_call_to_dict(c) for c in tool_calls],
-            }
-            messages.append(assistant_msg)
-            full_messages.append(assistant_msg)
-
-            for call in tool_calls:
-                func_info = _get(call, "function")
-                name = _get(func_info, "name")
-                args = dict(_get(func_info, "arguments") or {})
-                self._run_call(t, name, args)
+            self._run_tool_calls(t, messages, full_messages, msg, tool_calls)
             # loop again so the model can use the tool results
+        return self._gave_up(t, messages, latest_user)
 
-        # Only reachable if the final round still produced nothing usable.
-        # Say so plainly rather than returning an empty string, which the
-        # popup would render as a blank bubble.
+    @staticmethod
+    def _record_assistant(messages, full_messages, assistant_msg):
+        """Add an assistant message to the stored and the in-call history."""
+        messages.append(assistant_msg)
+        full_messages.append(assistant_msg)
+
+    def _ask_model(self, t, full_messages, rnd):
+        """One model call for round `rnd`; returns its message."""
+        # Last round: stop offering tools, so the model has to answer in
+        # words instead of asking for another call it won't get. See
+        # MAX_TOOL_ROUNDS for why this is bounded at all.
+        t.last_round = rnd == MAX_TOOL_ROUNDS
+        round_tools = None if t.last_round else t.turn_tools
+        # keep_alive: keep the model loaded; temperature and the other
+        # sampling options come from _chat_options() (measured, see config).
+        response = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(),
+            model=MODEL, messages=full_messages, tools=round_tools, keep_alive=CONFIG["chat"]["keep_alive"],
+            options=_chat_options(),
+        )
+        return _get(response, "message")
+
+    def _run_tool_calls(self, t, messages, full_messages, msg, tool_calls):
+        """Model wants tools: store its message, then run each call."""
+        # Keep the tool_calls on the stored assistant message -- without it,
+        # the "tool" messages that follow have nothing to answer when this
+        # history is replayed (e.g. after a restart), which confuses the model.
+        self._record_assistant(messages, full_messages, {
+            "role": "assistant",
+            "content": _get(msg, "content", "") or "",
+            "tool_calls": [_tool_call_to_dict(c) for c in tool_calls],
+        })
+        for call in tool_calls:
+            func_info = _get(call, "function")
+            self._run_call(t, _get(func_info, "name"), dict(_get(func_info, "arguments") or {}))
+
+    def _gave_up(self, t, messages, latest_user):
+        """Out of rounds with nothing usable: say so rather than a blank bubble."""
         give_up = CONFIG["text"]["gave_up"]
         # If a search already came back, that is a real answer: show it
         # rather than asking him to rephrase a request that was fine. On
