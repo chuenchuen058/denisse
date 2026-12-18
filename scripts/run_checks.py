@@ -180,8 +180,7 @@ def quiet_hard_errors() -> None:
         k.SetErrorMode(k.SetErrorMode(0) | 0x0001 | 0x0002 | 0x8000)
 
 
-def main():
-    quiet_hard_errors()
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("only", nargs="*", help="run only modules whose path contains one of these")
@@ -194,87 +193,94 @@ def main():
     parser.add_argument("--retries", type=int, default=int(os.environ.get(RETRIES_ENV) or 0),
                         help="re-run a failed module alone up to N times; passing then counts as FLAKY "
                              f"(still listed). Default ${RETRIES_ENV} or 0")
-    args = parser.parse_args()
-    if sys.platform != "win32":
-        parser.error("these suites import the Windows desktop modules; use Python 3.12 on Windows")
+    return parser
 
+
+def skipped_row(rel, status, detail):
+    return {"suite": rel, "status": status, "passed": True, "exit_code": None,
+            "seconds": 0.0, "detail": detail}
+
+
+def select_modules(args, paths):
+    """Split paths into (rows for modules that are not run, paths to run)."""
     rows, todo = [], []
-    for path in discover():
+    for path in paths:
         rel = path.relative_to(ROOT).as_posix()
         if args.only and not any(o.replace("\\", "/") in rel for o in args.only):
             continue
         mark = markers(path)
         if "quarantine" in mark:
-            rows.append({"suite": rel, "status": "QUARANTINED", "passed": True, "exit_code": None,
-                         "seconds": 0.0, "detail": mark["quarantine"] or "(no reason given)"})
+            rows.append(skipped_row(rel, "QUARANTINED", mark["quarantine"] or "(no reason given)"))
         elif "desktop" in mark and not args.desktop:
-            rows.append({"suite": rel, "status": "SKIP-DESKTOP", "passed": True, "exit_code": None,
-                         "seconds": 0.0, "detail": "opens real windows; run with --desktop"})
+            rows.append(skipped_row(rel, "SKIP-DESKTOP", "opens real windows; run with --desktop"))
         elif args.fast and "slow" in mark:
-            rows.append({"suite": rel, "status": "SKIP-SLOW", "passed": True, "exit_code": None,
-                         "seconds": 0.0, "detail": "marked slow; run without --fast"})
+            rows.append(skipped_row(rel, "SKIP-SLOW", "marked slow; run without --fast"))
         else:
             todo.append(path)
-    if not todo:
-        print("run_checks: no test modules selected -- that is not a pass", flush=True)
-        return 1
+    return rows, todo
 
-    started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="denisse-checks-") as tmp:
-        sandbox = Path(tmp)
-        (sandbox / "vault").mkdir()
-        (sandbox / "guard").mkdir()
-        rules = sandbox / "rules.json"
-        rules.write_text("{}", encoding="utf-8")
-        pythonpath = os.pathsep.join([str(SANDBOX_SITE)] + (
-            [os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))
-        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
-               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": pythonpath,
-               "DENISSE_CHECKS_FORBID": os.pathsep.join(str(p) for p in FORBIDDEN),
-               "DENISSE_VAULT": str(sandbox / "vault"), "DENISSE_RULES_FILE": str(rules),
-               "DENISSE_REPLY_PREFERENCES": str(sandbox / "reply_preferences.json"),
-               "DENISSE_TOOL_ROUTER": "1", "DENISSE_SKILLS_CORE": "1",
-               "DENISSE_INSTINCTS": "1", "DENISSE_VAULT_SEARCH": "1",
-               "DENISSE_STYLE_EXAMPLES": "1", "INWORLD_API_KEY": "",
-               "SPOTIFY_CLIENT_ID": "", "SPOTIFY_CLIENT_SECRET": "",
-               "OLLAMA_HOST": "http://127.0.0.1:11434"}
-        env.pop("DENISSE_CHECKS_GUARD_MODE", None)
-        if not args.fast:  # a full run also runs the tests that skip themselves unless asked
-            env[SLOW_ENV] = "1"
-        # A GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE inherited from a hook or a lane session makes
-        # any git a test runs (fixture or code under test) act on that repo -- on 9 Nov 2026 the
-        # real one. Fixtures also go through testing_git.hermetic_git; this covers the rest.
-        for k in [k for k in env if k.upper().startswith("GIT_")]:
-            del env[k]
-        with ThreadPoolExecutor(max(1, args.jobs)) as pool:
-            futures = [pool.submit(run_one, p, env, sandbox / "guard") for p in todo]
-            for f in futures:
-                r = f.result()
-                rows.append(r)
-                if args.verbose or not r["passed"]:
-                    print(f"\n--- {r['suite']} ({r['status']}, exit {r['exit_code']}) ---", flush=True)
-                    print(r["output"].rstrip()[-6000:], flush=True)
-                    for line in r["refusals"]:
-                        print(f"[guard] {line}", flush=True)
-        # A module that fails while 8 others load the machine is re-run alone (17 Dec 2026: four
-        # timing tests failed on CI only under load, each failure emailing Chuen). Passing alone
-        # is reported as FLAKY, never hidden; failing every time stays a FAIL.
-        for _ in range(max(0, args.retries)):
-            again = [r for r in rows if not r["passed"] and r["status"] != "TIMEOUT"]
-            if not again:
-                break
-            for old in again:
-                path = ROOT / old["suite"]
-                print(f"\n[run_checks] re-running {old['suite']} alone", flush=True)
-                r = run_one(path, env, sandbox / "guard")
-                if r["passed"]:
-                    r["status"], r["detail"] = "FLAKY", f"failed under load ({old['detail']}), passed alone"
-                    rows[rows.index(old)] = r
-                else:
-                    print(r["output"].rstrip()[-3000:], flush=True)
-    wall = round(time.monotonic() - started, 1)
 
-    rows.sort(key=lambda r: r["suite"])
+def build_env(sandbox, fast):
+    """The environment every module runs in: temp vault and rules, no keys, no real hosts."""
+    (sandbox / "vault").mkdir()
+    (sandbox / "guard").mkdir()
+    rules = sandbox / "rules.json"
+    rules.write_text("{}", encoding="utf-8")
+    pythonpath = os.pathsep.join([str(SANDBOX_SITE)] + (
+        [os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+           "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": pythonpath,
+           "DENISSE_CHECKS_FORBID": os.pathsep.join(str(p) for p in FORBIDDEN),
+           "DENISSE_VAULT": str(sandbox / "vault"), "DENISSE_RULES_FILE": str(rules),
+           "DENISSE_REPLY_PREFERENCES": str(sandbox / "reply_preferences.json"),
+           "DENISSE_TOOL_ROUTER": "1", "DENISSE_SKILLS_CORE": "1",
+           "DENISSE_INSTINCTS": "1", "DENISSE_VAULT_SEARCH": "1",
+           "DENISSE_STYLE_EXAMPLES": "1", "INWORLD_API_KEY": "",
+           "SPOTIFY_CLIENT_ID": "", "SPOTIFY_CLIENT_SECRET": "",
+           "OLLAMA_HOST": "http://127.0.0.1:11434"}
+    env.pop("DENISSE_CHECKS_GUARD_MODE", None)
+    if not fast:  # a full run also runs the tests that skip themselves unless asked
+        env[SLOW_ENV] = "1"
+    # A GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE inherited from a hook or a lane session makes
+    # any git a test runs (fixture or code under test) act on that repo -- on 9 Nov 2026 the
+    # real one. Fixtures also go through testing_git.hermetic_git; this covers the rest.
+    for k in [k for k in env if k.upper().startswith("GIT_")]:
+        del env[k]
+    return env
+
+
+def run_all(todo, env, guard_dir, args, rows):
+    with ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        futures = [pool.submit(run_one, p, env, guard_dir) for p in todo]
+        for f in futures:
+            r = f.result()
+            rows.append(r)
+            if args.verbose or not r["passed"]:
+                print(f"\n--- {r['suite']} ({r['status']}, exit {r['exit_code']}) ---", flush=True)
+                print(r["output"].rstrip()[-6000:], flush=True)
+                for line in r["refusals"]:
+                    print(f"[guard] {line}", flush=True)
+
+
+def retry_failed(rows, env, guard_dir, retries):
+    """A module that fails while 8 others load the machine is re-run alone (17 Dec 2026: four
+    timing tests failed on CI only under load, each failure emailing Chuen). Passing alone
+    is reported as FLAKY, never hidden; failing every time stays a FAIL."""
+    for _ in range(max(0, retries)):
+        again = [r for r in rows if not r["passed"] and r["status"] != "TIMEOUT"]
+        if not again:
+            break
+        for old in again:
+            print(f"\n[run_checks] re-running {old['suite']} alone", flush=True)
+            r = run_one(ROOT / old["suite"], env, guard_dir)
+            if r["passed"]:
+                r["status"], r["detail"] = "FLAKY", f"failed under load ({old['detail']}), passed alone"
+                rows[rows.index(old)] = r
+            else:
+                print(r["output"].rstrip()[-3000:], flush=True)
+
+
+def print_table(rows, wall, jobs):
     width = max(len(r["suite"]) for r in rows)
     print(f"\n{'module':<{width}}  {'result':<11} {'secs':>6}  detail")
     print(f"{'-' * width}  {'-' * 11} {'-' * 6}  {'-' * 30}")
@@ -283,23 +289,49 @@ def main():
     counts = {}
     for r in rows:
         counts[r["status"]] = counts.get(r["status"], 0) + 1
-    failed = [r for r in rows if not r["passed"]]
     print(f"\n{len(rows)} modules: " + ", ".join(f"{n} {k.lower()}" for k, n in sorted(counts.items()))
-          + f" -- {wall}s wall, {args.jobs} at a time", flush=True)
+          + f" -- {wall}s wall, {jobs} at a time", flush=True)
     line = failed_line(rows)
     if line:
         print(line, flush=True)
 
+
+def write_report(path, rows, fast, wall):
+    report = {"kind": "offline-regressions", "python": sys.version.split()[0],
+              "platform": sys.platform, "fast": fast, "wall_seconds": wall,
+              "passed_suites": sum(r["status"] == "PASS" for r in rows),
+              "total_suites": len(rows),
+              "results": [{k: v for k, v in r.items() if k not in ("output",)} for r in rows]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def main():
+    quiet_hard_errors()
+    parser = build_parser()
+    args = parser.parse_args()
+    if sys.platform != "win32":
+        parser.error("these suites import the Windows desktop modules; use Python 3.12 on Windows")
+
+    rows, todo = select_modules(args, discover())
+    if not todo:
+        print("run_checks: no test modules selected -- that is not a pass", flush=True)
+        return 1
+
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="denisse-checks-") as tmp:
+        sandbox = Path(tmp)
+        env = build_env(sandbox, args.fast)
+        run_all(todo, env, sandbox / "guard", args, rows)
+        retry_failed(rows, env, sandbox / "guard", args.retries)
+    wall = round(time.monotonic() - started, 1)
+
+    rows.sort(key=lambda r: r["suite"])
+    print_table(rows, wall, args.jobs)
     github_summary(rows)
     if args.report:
-        report = {"kind": "offline-regressions", "python": sys.version.split()[0],
-                  "platform": sys.platform, "fast": args.fast, "wall_seconds": wall,
-                  "passed_suites": sum(r["status"] == "PASS" for r in rows),
-                  "total_suites": len(rows),
-                  "results": [{k: v for k, v in r.items() if k not in ("output",)} for r in rows]}
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return 1 if failed else 0
+        write_report(args.report, rows, args.fast, wall)
+    return 1 if any(not r["passed"] for r in rows) else 0
 
 
 if __name__ == "__main__":

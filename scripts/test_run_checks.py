@@ -133,5 +133,54 @@ class GitHubSummary(unittest.TestCase):
             self.assertNotIn("output", result)
 
 
+class ArgumentsAndSelection(unittest.TestCase):
+    def test_parser_defaults_and_flags(self):
+        args = run_checks.build_parser().parse_args(["--fast", "-j", "3", "invest", "tutor"])
+        self.assertTrue(args.fast)
+        self.assertFalse(args.desktop)
+        self.assertEqual((args.jobs, args.only), (3, ["invest", "tutor"]))
+        with patch.dict(os.environ, {run_checks.RETRIES_ENV: "2"}):
+            self.assertEqual(run_checks.build_parser().parse_args([]).retries, 2)
+
+    def select(self, argv, marks):
+        args = run_checks.build_parser().parse_args(argv)
+        paths = [run_checks.ROOT / name for name in marks]
+        with patch.object(run_checks, "markers", side_effect=lambda p: marks[p.name]):
+            return run_checks.select_modules(args, paths)
+
+    def test_markers_decide_skip_and_run(self):
+        marks = {"a.py": {}, "b.py": {"slow": ""}, "c.py": {"desktop": "x"},
+                 "d.py": {"quarantine": ""}}
+        rows, todo = self.select(["--fast"], marks)
+        self.assertEqual([p.name for p in todo], ["a.py"])
+        self.assertEqual({r["suite"]: r["status"] for r in rows},
+                         {"b.py": "SKIP-SLOW", "c.py": "SKIP-DESKTOP", "d.py": "QUARANTINED"})
+        self.assertEqual([r for r in rows if r["suite"] == "d.py"][0]["detail"], "(no reason given)")
+        rows, todo = self.select(["--desktop"], marks)
+        self.assertEqual(sorted(p.name for p in todo), ["a.py", "b.py", "c.py"])
+
+    def test_only_filters_by_path_substring(self):
+        rows, todo = self.select(["b."], {"a.py": {}, "b.py": {}})
+        self.assertEqual(([p.name for p in todo], rows), (["b.py"], []))
+
+    def test_build_env_is_sandboxed(self):
+        with tempfile.TemporaryDirectory() as tmp,              patch.dict(os.environ, {"GIT_DIR": "x", run_checks.SLOW_ENV: ""}):
+            env = run_checks.build_env(Path(tmp), fast=False)
+            self.assertEqual(env["DENISSE_VAULT"], str(Path(tmp) / "vault"))
+            self.assertEqual(env[run_checks.SLOW_ENV], "1")
+            self.assertNotIn("GIT_DIR", env)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {run_checks.SLOW_ENV: ""}):
+            self.assertNotEqual(run_checks.build_env(Path(tmp), fast=True).get(run_checks.SLOW_ENV), "1")
+
+
+class FunctionSize(unittest.TestCase):
+    def test_no_function_over_sixty_lines(self):
+        import ast
+        tree = ast.parse(Path(run_checks.__file__).read_text(encoding="utf-8"))
+        big = [(n.name, n.end_lineno - n.lineno + 1) for n in ast.walk(tree)
+               if isinstance(n, ast.FunctionDef) and n.end_lineno - n.lineno + 1 > 60]
+        self.assertEqual(big, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
