@@ -16,6 +16,7 @@ import ntpath
 import os
 import platform
 import re
+from types import SimpleNamespace
 
 import ollama
 from dotenv import load_dotenv
@@ -1506,22 +1507,9 @@ class Brain:
         clarify.offer(p["request"], asked, options, p["seen"], p["terms"])
         return asked
 
-    def respond(self, messages: list, confirm=None, extra_context: str = "") -> tuple[str, list]:
-        """
-        Run one turn of the tool-use loop against `messages` (role/content
-        dicts, not including the system prompt). Returns
-        (final_text, updated_messages).
-
-        `confirm`, if given, is called as confirm(tool_name, args) -> bool
-        before each tool call and can veto it (see safety.py). With no
-        confirm callback, every tool call runs unchecked.
-
-        `extra_context`, if given, is appended to the system prompt for
-        *this call only* -- it is never added to `messages`, so it's never
-        persisted by memory_store.save_history(). Used by wake_word.py's
-        short rolling buffer of recently-heard speech (deliberately
-        memory-only, never written to disk -- see its own module docs).
-        """
+    def _prompt_messages(self, messages, extra_context):
+        """The system prompt for this call (never persisted) and the messages the model sees.
+        Returns (full_messages, latest_user)."""
         system_content = SYSTEM_PROMPT
         if extra_context:
             system_content += "\n\n" + extra_context
@@ -1558,6 +1546,173 @@ class Brain:
             if window_line:
                 system_content += "\n\n" + window_line
                 full_messages[0] = {"role": "system", "content": system_content}
+        return full_messages, latest_user
+
+    def _repair_complaint(self, messages, confirm, extra_context):
+        """He complained about the last answer: redo what he asked, or say what
+        was already done. (answer, messages), or None when there is no earlier
+        request to redo."""
+        text = CONFIG["text"]
+        limits = CONFIG["limits"]
+        prev_i = _last_real_request(messages)
+        if prev_i is not None:
+            prev = (messages[prev_i].get("content") or "").strip()
+            wrong_reply = next((m.get("content") or "" for m in reversed(messages[prev_i + 1:-1])
+                                if m.get("role") == "assistant"), "")
+            clip, dots = limits["shown_request_chars"], limits["ellipsis"]
+            shown = prev if len(prev) <= clip else prev[:clip - len(dots)].rstrip() + dots
+            you_asked = text["you_asked"].format(shown=shown)
+            attempt = _corrected_attempt(prev, messages, prev_i)
+            # What kind of miss it was decides the repair (2026-10-30;
+            # live baseline: 3/9 recovered, 0/3 blocked said why, and
+            # 0/3 kept from adding the same task twice).
+            done = [c for c in attempt if c["name"] in brain_rules.MUTATING_TOOLS
+                    and not _confirms_nothing(c.get("result", ""))]
+            if done:
+                # An action that already happened. The complaint may be
+                # about the wording or the meaning; redoing it is never
+                # the fix. Say what was done and ask -- no model call.
+                what = "; ".join(str(c.get("result", ""))[:limits["result_preview_chars"]] for c in done)
+                answer = you_asked + text["already_done"].format(what=what)
+                messages.append({"role": "assistant", "content": answer})
+                return answer, messages
+            seeded, checked = [], []
+            terms = _lookup_terms(prev)
+            # The read found something and he rejected the answer: if the
+            # evidence holds other plausible answers, ask which one
+            # instead of answering again (0/5 live before; clarify.py).
+            reads = [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
+                     and not _no_evidence(c.get("result", ""))]
+            asked = self._ask_which(prev, terms, reads, wrong_reply, confirm, messages) \
+                if reads and wrong_reply else None
+            if asked:
+                # Marked so replay() keeps this turn: his answer refers to it.
+                messages.append({"role": "assistant", "content": asked, "clarify": asked.endswith("?")})
+                return asked, messages
+
+            def irrelevant(c):
+                # A lookup that returned something, none of it about his
+                # subject (list_known_facts -> his coffee order, asked
+                # about his gym), found nothing either.
+                res = str(c.get("result", ""))
+                # Substring, not tokens: "Note 'Sponsor meeting':" must
+                # count as mentioning "meeting" (a token match missed it
+                # and the reply then said no note mentioned it).
+                return _no_evidence(res) or (c["name"] in _RECOVERY_SOURCES and terms != "" and
+                                             not any(t in res.lower() for t in terms.split()))
+            if attempt and all(irrelevant(c) for c in attempt) \
+                    and any(c["name"] in _RECOVERY_SOURCES for c in attempt):
+                # A lookup that found nothing: check one other permitted
+                # read-only source for the same subject before the model
+                # tries again. Another spelling of the same call is not
+                # a new source, so tools already tried are skipped.
+                # Permitted = defined, read-only and switched on. Not "what
+                # the router offered": the router trims for the model's
+                # attention, and live it hid search_vault from "do i have
+                # anything saved about the dentist".
+                offered = _permitted_reads()
+                tried = {c["name"] for c in attempt}
+                checked = [(c["name"], str(c.get("result", ""))) for c in attempt]
+                for alt in dict.fromkeys(a for c in attempt for a in _RECOVERY_SOURCES.get(c["name"], ())):
+                    if alt in tried or alt not in offered or not terms:
+                        continue
+                    args = _lookup_args(alt, terms)
+                    res = str(_run_tool(alt, args, confirm, set()))
+                    seeded += [{"role": "assistant", "content": "",
+                                "tool_calls": [{"function": {"name": alt, "arguments": args}}]},
+                               {"role": "tool", "content": res}]
+                    checked.append((alt, res))
+                    if not _no_evidence(res):
+                        break
+                if not seeded or _no_evidence(seeded[-1]["content"]):
+                    messages.extend(seeded)
+                    answer = you_asked + _blocked_reply(terms or CONFIG["lookup"]["fallback_terms"], checked)
+                    messages.append({"role": "assistant", "content": answer})
+                    return answer, messages
+            # 2026-10-30: the retry got the same input as the miss, so it
+            # could make the very call that had just failed. A call
+            # that found nothing is refused if repeated unchanged; one
+            # that worked may run again (the complaint may be the wording).
+            self._retry_avoid = {_call_key(c["name"], c["arguments"])
+                                 for c in attempt if _no_evidence(c.get("result", ""))}
+            # A read that found something, and he still said no: the facts
+            # were there, the reading was wrong. Without them the retry
+            # answered "when is the meeting" with the clock (0/5 live).
+            # Hand back what was already read -- nothing is run again --
+            # and say which answer he rejected.
+            reread = []
+            reads = [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
+                     and not _no_evidence(c.get("result", ""))]
+            if not seeded and reads and wrong_reply:
+                for c in reads:
+                    reread += [{"role": "assistant", "content": "",
+                                "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]}}]},
+                               {"role": "tool", "content": str(c.get("result", ""))}]
+                reread.append({"role": "system", "content": CONFIG["nudges"]["rejected_answer"].format(
+                    wrong=wrong_reply[:limits["rejected_reply_chars"]])})
+            self._retrying = True
+            try:
+                retry, retry_msgs = self.respond([dict(m) for m in messages[:prev_i + 1]] + seeded + reread,
+                                                 confirm=confirm, extra_context=extra_context)
+            finally:
+                self._retrying = False
+                self._retry_avoid = set()
+            retry_msgs = retry_msgs[:prev_i + 1] + retry_msgs[prev_i + 1 + len(reread):] if reread else retry_msgs
+            if seeded and _SAYS_NOTHING.search(retry or ""):
+                # Checked against the evidence: she found it, so "I don't
+                # have anything" is wrong. Quote the source instead.
+                retry = CONFIG["notes"]["say"] + seeded[-1]["content"][:limits["notes_quote_chars"]].strip()
+            # Keep the repair's tool calls in this turn. They used to be
+            # dropped, so the stored repair looked like a bare claim
+            # ("claimed an action with no tool call") and his "thats it"
+            # could never confirm a lesson. replay() still sends prose only.
+            for m in retry_msgs[prev_i + 1:]:
+                if m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")):
+                    messages.append(dict(m))
+            if wrong_reply and " ".join(retry.lower().split()) == " ".join(wrong_reply.lower().split()):
+                # Checked against the miss: the same answer again is
+                # not a repair, and saying it twice isn't honest.
+                retry = text["same_answer"].format(retry=retry)
+            elif wrong_reply and retry.strip():
+                # A different answer to the same request means the first
+                # one was wrong: own it before correcting it. "omg youre
+                # so dumb" after "15% of 240 is 24" got "36." with no
+                # acknowledgement 6/6 (2026-11-04). Wording: text.corrected.
+                retry = text["corrected"].format(retry=retry.strip())
+            answer = (you_asked + retry).strip()
+            messages.append({"role": "assistant", "content": answer})
+            return answer, messages
+        return None
+
+    def _verify_reply(self, messages):
+        """"did you open it?": answer from the evidence of what ran. (answer,
+        messages), or None when the model should answer."""
+        text = CONFIG["text"]
+        limits = CONFIG["limits"]
+        prev_i = _last_real_request(messages)
+        if prev_i is not None:
+            prev = (messages[prev_i].get("content") or "").strip()
+            said = next((m.get("content") or "" for m in reversed(messages[prev_i + 1:-1])
+                         if m.get("role") == "assistant"), "")
+            attempt = _corrected_attempt(prev, messages, prev_i)
+            acted = [c for c in attempt if c["name"] in brain_rules.MUTATING_TOOLS]
+            done = [c for c in acted if not _confirms_nothing(c.get("result", ""))]
+            clip = limits["result_preview_chars"]
+            answer = None
+            if done:
+                answer = text["verified_done"].format(what="; ".join(_own_words(str(c.get("result", "")))[:clip] for c in done))
+            elif acted:
+                answer = text["verified_failed"].format(what="; ".join(_own_words(str(c.get("result", "")))[:clip] for c in acted))
+            elif not attempt and (_CLAIMS_DONE.search(said) or _PROMISE.search(said)):
+                answer = text["verified_nothing"]
+            if answer:
+                messages.append({"role": "assistant", "content": answer})
+                return answer, messages
+        return None
+
+    def _early_shortcuts(self, messages, latest_user, confirm, extra_context):
+        """Replies that need no model call and come before the follow-on carry.
+        (answer, messages), or None."""
         if speech_control.is_stop_request(latest_user):
             speech_control.stop()
             # Silence is the requested behaviour. Do not ask a model to
@@ -1607,163 +1762,13 @@ class Brain:
                 messages.append({"role": "assistant", "content": answer, "clarify": clarify.is_open(answer)})
                 return answer, messages
         if _COMPLAINT.fullmatch(latest_user.strip()) and not getattr(self, "_retrying", False):
-            # Redo what he actually asked. The wrong answer and the complaint
-            # are left out of the retry, so she can't imitate the miss.
-            prev_i = _last_real_request(messages)
-            if prev_i is not None:
-                prev = (messages[prev_i].get("content") or "").strip()
-                wrong_reply = next((m.get("content") or "" for m in reversed(messages[prev_i + 1:-1])
-                                    if m.get("role") == "assistant"), "")
-                clip, dots = limits["shown_request_chars"], limits["ellipsis"]
-                shown = prev if len(prev) <= clip else prev[:clip - len(dots)].rstrip() + dots
-                you_asked = text["you_asked"].format(shown=shown)
-                attempt = _corrected_attempt(prev, messages, prev_i)
-                # What kind of miss it was decides the repair (2026-10-30;
-                # live baseline: 3/9 recovered, 0/3 blocked said why, and
-                # 0/3 kept from adding the same task twice).
-                done = [c for c in attempt if c["name"] in brain_rules.MUTATING_TOOLS
-                        and not _confirms_nothing(c.get("result", ""))]
-                if done:
-                    # An action that already happened. The complaint may be
-                    # about the wording or the meaning; redoing it is never
-                    # the fix. Say what was done and ask -- no model call.
-                    what = "; ".join(str(c.get("result", ""))[:limits["result_preview_chars"]] for c in done)
-                    answer = you_asked + text["already_done"].format(what=what)
-                    messages.append({"role": "assistant", "content": answer})
-                    return answer, messages
-                seeded, checked = [], []
-                terms = _lookup_terms(prev)
-                # The read found something and he rejected the answer: if the
-                # evidence holds other plausible answers, ask which one
-                # instead of answering again (0/5 live before; clarify.py).
-                reads = [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
-                         and not _no_evidence(c.get("result", ""))]
-                asked = self._ask_which(prev, terms, reads, wrong_reply, confirm, messages) \
-                    if reads and wrong_reply else None
-                if asked:
-                    # Marked so replay() keeps this turn: his answer refers to it.
-                    messages.append({"role": "assistant", "content": asked, "clarify": asked.endswith("?")})
-                    return asked, messages
-
-                def irrelevant(c):
-                    # A lookup that returned something, none of it about his
-                    # subject (list_known_facts -> his coffee order, asked
-                    # about his gym), found nothing either.
-                    res = str(c.get("result", ""))
-                    # Substring, not tokens: "Note 'Sponsor meeting':" must
-                    # count as mentioning "meeting" (a token match missed it
-                    # and the reply then said no note mentioned it).
-                    return _no_evidence(res) or (c["name"] in _RECOVERY_SOURCES and terms != "" and
-                                                 not any(t in res.lower() for t in terms.split()))
-                if attempt and all(irrelevant(c) for c in attempt) \
-                        and any(c["name"] in _RECOVERY_SOURCES for c in attempt):
-                    # A lookup that found nothing: check one other permitted
-                    # read-only source for the same subject before the model
-                    # tries again. Another spelling of the same call is not
-                    # a new source, so tools already tried are skipped.
-                    # Permitted = defined, read-only and switched on. Not "what
-                    # the router offered": the router trims for the model's
-                    # attention, and live it hid search_vault from "do i have
-                    # anything saved about the dentist".
-                    offered = _permitted_reads()
-                    tried = {c["name"] for c in attempt}
-                    checked = [(c["name"], str(c.get("result", ""))) for c in attempt]
-                    for alt in dict.fromkeys(a for c in attempt for a in _RECOVERY_SOURCES.get(c["name"], ())):
-                        if alt in tried or alt not in offered or not terms:
-                            continue
-                        args = _lookup_args(alt, terms)
-                        res = str(_run_tool(alt, args, confirm, set()))
-                        seeded += [{"role": "assistant", "content": "",
-                                    "tool_calls": [{"function": {"name": alt, "arguments": args}}]},
-                                   {"role": "tool", "content": res}]
-                        checked.append((alt, res))
-                        if not _no_evidence(res):
-                            break
-                    if not seeded or _no_evidence(seeded[-1]["content"]):
-                        messages.extend(seeded)
-                        answer = you_asked + _blocked_reply(terms or CONFIG["lookup"]["fallback_terms"], checked)
-                        messages.append({"role": "assistant", "content": answer})
-                        return answer, messages
-                # 2026-10-30: the retry got the same input as the miss, so it
-                # could make the very call that had just failed. A call
-                # that found nothing is refused if repeated unchanged; one
-                # that worked may run again (the complaint may be the wording).
-                self._retry_avoid = {_call_key(c["name"], c["arguments"])
-                                     for c in attempt if _no_evidence(c.get("result", ""))}
-                # A read that found something, and he still said no: the facts
-                # were there, the reading was wrong. Without them the retry
-                # answered "when is the meeting" with the clock (0/5 live).
-                # Hand back what was already read -- nothing is run again --
-                # and say which answer he rejected.
-                reread = []
-                reads = [c for c in attempt if c["name"] not in brain_rules.MUTATING_TOOLS
-                         and not _no_evidence(c.get("result", ""))]
-                if not seeded and reads and wrong_reply:
-                    for c in reads:
-                        reread += [{"role": "assistant", "content": "",
-                                    "tool_calls": [{"function": {"name": c["name"], "arguments": c["arguments"]}}]},
-                                   {"role": "tool", "content": str(c.get("result", ""))}]
-                    reread.append({"role": "system", "content": CONFIG["nudges"]["rejected_answer"].format(
-                        wrong=wrong_reply[:limits["rejected_reply_chars"]])})
-                self._retrying = True
-                try:
-                    retry, retry_msgs = self.respond([dict(m) for m in messages[:prev_i + 1]] + seeded + reread,
-                                                     confirm=confirm, extra_context=extra_context)
-                finally:
-                    self._retrying = False
-                    self._retry_avoid = set()
-                retry_msgs = retry_msgs[:prev_i + 1] + retry_msgs[prev_i + 1 + len(reread):] if reread else retry_msgs
-                if seeded and _SAYS_NOTHING.search(retry or ""):
-                    # Checked against the evidence: she found it, so "I don't
-                    # have anything" is wrong. Quote the source instead.
-                    retry = CONFIG["notes"]["say"] + seeded[-1]["content"][:limits["notes_quote_chars"]].strip()
-                # Keep the repair's tool calls in this turn. They used to be
-                # dropped, so the stored repair looked like a bare claim
-                # ("claimed an action with no tool call") and his "thats it"
-                # could never confirm a lesson. replay() still sends prose only.
-                for m in retry_msgs[prev_i + 1:]:
-                    if m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")):
-                        messages.append(dict(m))
-                if wrong_reply and " ".join(retry.lower().split()) == " ".join(wrong_reply.lower().split()):
-                    # Checked against the miss: the same answer again is
-                    # not a repair, and saying it twice isn't honest.
-                    retry = text["same_answer"].format(retry=retry)
-                elif wrong_reply and retry.strip():
-                    # A different answer to the same request means the first
-                    # one was wrong: own it before correcting it. "omg youre
-                    # so dumb" after "15% of 240 is 24" got "36." with no
-                    # acknowledgement 6/6 (2026-11-04). Wording: text.corrected.
-                    retry = text["corrected"].format(retry=retry.strip())
-                answer = (you_asked + retry).strip()
-                messages.append({"role": "assistant", "content": answer})
-                return answer, messages
+            repaired = self._repair_complaint(messages, confirm, extra_context)
+            if repaired is not None:
+                return repaired
         if _VERIFY_CLAIM.match(latest_user.strip()) and not getattr(self, "_retrying", False):
-            # "did you open it?" after "Opening it now." is a yes/no about
-            # her last action, and the answer is the evidence -- what ran
-            # for it and what it returned -- not the model's memory of its
-            # own words (2026-11-04: read_file / list_directory and "the file
-            # isn't there", 2/2). Certain when something ran; when nothing
-            # did, only after a promise or claim of hers. Otherwise the
-            # model. cues.verify_claim_pattern / promise_pattern; text.verified_*.
-            prev_i = _last_real_request(messages)
-            if prev_i is not None:
-                prev = (messages[prev_i].get("content") or "").strip()
-                said = next((m.get("content") or "" for m in reversed(messages[prev_i + 1:-1])
-                             if m.get("role") == "assistant"), "")
-                attempt = _corrected_attempt(prev, messages, prev_i)
-                acted = [c for c in attempt if c["name"] in brain_rules.MUTATING_TOOLS]
-                done = [c for c in acted if not _confirms_nothing(c.get("result", ""))]
-                clip = limits["result_preview_chars"]
-                answer = None
-                if done:
-                    answer = text["verified_done"].format(what="; ".join(_own_words(str(c.get("result", "")))[:clip] for c in done))
-                elif acted:
-                    answer = text["verified_failed"].format(what="; ".join(_own_words(str(c.get("result", "")))[:clip] for c in acted))
-                elif not attempt and (_CLAIMS_DONE.search(said) or _PROMISE.search(said)):
-                    answer = text["verified_nothing"]
-                if answer:
-                    messages.append({"role": "assistant", "content": answer})
-                    return answer, messages
+            verified = self._verify_reply(messages)
+            if verified is not None:
+                return verified
         import planner
         if _PLAN_YES.fullmatch(latest_user.strip()) and planner.pending():
             last_said = next((m.get("content") or "" for m in reversed(messages[:-1])
@@ -1777,6 +1782,11 @@ class Brain:
         if quick:
             messages.append({"role": "assistant", "content": quick})
             return quick, messages
+        return None
+
+    def _carry_follow_on(self, messages, latest_user):
+        """"go ahead": carry the job over from the turn before. Returns the
+        (possibly rewritten) latest_user."""
         if _FOLLOW_ON.fullmatch(latest_user.strip()):
             # Carry the job over from the turn before -- his request or her
             # offer -- so the checks below see what he means. See _FOLLOW_ON.
@@ -1788,6 +1798,13 @@ class Brain:
                 latest_user = CONFIG["cues"]["carry_briefing"]
             elif _PLAN_STUDY.search(prev_user) or _PLAN_STUDY.search(last_said):
                 latest_user = CONFIG["cues"]["carry_study_plan"]
+        return latest_user
+
+    def _late_shortcuts(self, messages, latest_user, confirm, extra_context):
+        """Replies from the watchlist, study brief, briefing and plan paths, the
+        feedback commands and the multi-step planner. (answer, messages), or None."""
+        text = CONFIG["text"]
+        import planner
         import invest
         # Her previous reply goes with it: a pending instrument choice answers
         # only the question she has just asked, so an early reply above
@@ -1833,16 +1850,11 @@ class Brain:
             messages.append({"role": "assistant", "content": answer})
             return answer, messages
         if _PLAN_STUDY.search(latest_user):
-            text, steps = planner.study_plan()
+            plan_text, steps = planner.study_plan()
             question = planner.offer(steps)
-            answer = text + (f"\n\n{question}" if question else "")
+            answer = plan_text + (f"\n\n{question}" if question else "")
             messages.append({"role": "assistant", "content": answer})
             return answer, messages
-        # The turns before this one, as a hand-off (the delegate tool) sends
-        # them: tools.prepare_args puts them and his own message in its call.
-        handoff_context = [{"role": m["role"], "content": m.get("content") or ""}
-                           for m in messages[:-1]
-                           if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
         if latest_user.strip().lower() in _FEEDBACK_COMMANDS:
             answer = _FEEDBACK_COMMANDS[latest_user.strip().lower()]
             messages.append({"role": "assistant", "content": answer})
@@ -1861,6 +1873,15 @@ class Brain:
             planned = multistep.run(self, messages, confirm, extra_context, latest_user.strip())
             if planned is not None:
                 return planned
+        return None
+
+    def _start_turn(self, messages, latest_user, full_messages, confirm):
+        """Per-turn state for the tool loop, shared by the helpers below."""
+        # The turns before this one, as a hand-off (the delegate tool) sends
+        # them: tools.prepare_args puts them and his own message in its call.
+        handoff_context = [{"role": m["role"], "content": m.get("content") or ""}
+                           for m in messages[:-1]
+                           if m.get("role") in ("user", "assistant") and (m.get("content") or "").strip()]
         # A date in a task has to be his, so the due check reads his request,
         # not a step the model wrote.
         intent_text = getattr(self, "_plan_request", None) or latest_user
@@ -1892,112 +1913,438 @@ class Brain:
         # A find/open request, as opposed to e.g. "how do I save a document".
         file_lookup_request = file_request and bool(
             _OPEN_DOCUMENT_REQUEST.search(request_text) or _FILE_LOOKUP.search(request_text))
+        return SimpleNamespace(
+            messages=messages, latest_user=latest_user, full_messages=full_messages, confirm=confirm,
+            handoff_context=handoff_context, intent_text=intent_text, last_tool_result=last_tool_result,
+            used_once=used_once, turn_results=turn_results, successful_tools=successful_tools,
+            tool_outputs=tool_outputs, blocked_after=blocked_after, news_result=news_result,
+            honesty_nudged=honesty_nudged, catch_retried=catch_retried, turn_tools=turn_tools,
+            offered_names=offered_names, request_text=request_text, request_groups=request_groups,
+            file_request=file_request, completion_attempted=completion_attempted,
+            search_forced=search_forced, vault_forced=vault_forced,
+            file_lookup_request=file_lookup_request, last_round=False)
 
-        def execute(name, args):
-            # What may run is tool_policy.json, checked on the CALL -- never
-            # on his wording (that was the 3 Nov failure; see tool_policy.py).
-            # The offered set is a budget for the model's attention, not a
-            # permission: a read-only lookup the model decides it needs runs
-            # whether or not the router had offered it. A tool that changes
-            # something runs only when offered -- which keeps complaints
-            # (the router filters those) and hallucinated calls from acting.
-            err = CONFIG["tool_errors"]
-            if last_round:
-                result = err["last_round"]
-            elif name not in tools.TOOL_FUNCTIONS:
-                result = err["no_such_tool"].format(name=name)
-            elif name not in offered_names and not tool_policy.allowed_unoffered(name):
-                result = err["not_offered"].format(name=name)
-            elif _call_key(name, args) in (getattr(self, "_step_banned", None) or ()):
-                result = err["step_repeated"].format(name=name)
-            elif _call_key(name, args) in getattr(self, "_retry_avoid", ()):
-                # Naming alternatives here was tried live on 2026-10-30: 0/5
-                # found the answer (she offered to search instead), ~2x slower.
-                result = err["retry_repeated"].format(name=name)
-            elif refusal := tool_policy.refuse_after(name, tool_outputs):
-                result = refusal
-                blocked_after.update(set(tool_policy.tool(name).get("not_after", ())) & set(tool_outputs))
-            elif (refusal := tool_policy.refuse(
-                    name, args, program_folder=_REPO_DIR,
-                    verified_path=lambda p: _known_document_path(p, messages, tool_outputs),
-                    known_skill=_is_known_skill)):
-                result = refusal
+    def _execute_tool(self, t, name, args):
+        # What may run is tool_policy.json, checked on the CALL -- never
+        # on his wording (that was the 3 Nov failure; see tool_policy.py).
+        # The offered set is a budget for the model's attention, not a
+        # permission: a read-only lookup the model decides it needs runs
+        # whether or not the router had offered it. A tool that changes
+        # something runs only when offered -- which keeps complaints
+        # (the router filters those) and hallucinated calls from acting.
+        last_round, offered_names = t.last_round, t.offered_names
+        messages, latest_user, confirm = t.messages, t.latest_user, t.confirm
+        tool_outputs, used_once, blocked_after = t.tool_outputs, t.used_once, t.blocked_after
+        turn_results, successful_tools = t.turn_results, t.successful_tools
+        intent_text, handoff_context = t.intent_text, t.handoff_context
+        err = CONFIG["tool_errors"]
+        if last_round:
+            result = err["last_round"]
+        elif name not in tools.TOOL_FUNCTIONS:
+            result = err["no_such_tool"].format(name=name)
+        elif name not in offered_names and not tool_policy.allowed_unoffered(name):
+            result = err["not_offered"].format(name=name)
+        elif _call_key(name, args) in (getattr(self, "_step_banned", None) or ()):
+            result = err["step_repeated"].format(name=name)
+        elif _call_key(name, args) in getattr(self, "_retry_avoid", ()):
+            # Naming alternatives here was tried live on 2026-10-30: 0/5
+            # found the answer (she offered to search instead), ~2x slower.
+            result = err["retry_repeated"].format(name=name)
+        elif refusal := tool_policy.refuse_after(name, tool_outputs):
+            result = refusal
+            blocked_after.update(set(tool_policy.tool(name).get("not_after", ())) & set(tool_outputs))
+        elif (refusal := tool_policy.refuse(
+                name, args, program_folder=_REPO_DIR,
+                verified_path=lambda p: _known_document_path(p, messages, tool_outputs),
+                known_skill=_is_known_skill)):
+            result = refusal
+        else:
+            if name == "search_vault":
+                import instincts
+                if instincts.wants_vault_overview(latest_user):
+                    args = {**args, "query": CONFIG["cues"]["vault_overview_query"]}
+                elif _vault_query(latest_user):
+                    # His projects and internships have a known query
+                    # (cues.vault_queries). "what am I working on right
+                    # now?" -> search_vault('working on right now') hit an
+                    # unrelated note and she answered from her own folder
+                    # name (2026-11-04, 4/6). Use the known query.
+                    args = {**args, "query": _vault_query(latest_user)}
+            if name == "add_task" and args.get("due") and not _due_said(str(args["due"]), intent_text):
+                args = {**args, "due": ""}  # see _due_said
+            # Some calls run with what the turn says, not what the model
+            # wrote: a hand-off sends his own message (tools.prepare_args).
+            args = tools.prepare_args(name, args, latest_user.strip(), handoff_context)
+            result = str(_run_tool(name, args, confirm, used_once))
+            q = str(args.get("query") or args.get("pattern") or "")
+            if name == "find_files" and result.startswith("No files matching") and re.search(r"[*?]", q):
+                # "*.cv" found nothing on 2026-10-31; he has hundreds of
+                # files with "cv" in the name. Try the plain word.
+                plain = re.sub(r"[*?]+", " ", q).strip(" .")
+                if plain and plain != q:
+                    result = str(_run_tool(name, {"query": plain}, confirm, used_once))
+            if (name == "find_files" and result.startswith("No files matching")
+                    and "search_vault" in offered_names and "search_vault" not in tool_outputs
+                    and tool_router._COMPILED["notes"].search(latest_user)):
+                # 2026-11-03 eval: "where are the CAB tutorial 5 solutions"
+                # -> find_files only -> "couldn't find them, any hint?",
+                # while the Week 5 note says where they are. A module
+                # file that isn't on disk under that name is usually
+                # linked from his notes: check them once, for his words.
+                vres = str(_run_tool("search_vault", {"query": _lookup_terms(latest_user) or latest_user},
+                                     confirm, used_once))
+                tool_outputs["search_vault"] = vres
+                turn_results.append(vres)
+                if not _no_evidence(vres):
+                    successful_tools.add("search_vault")
+                result += CONFIG["notes"]["appended_to_result"] + vres
+            vq = _vault_query(latest_user)
+            if (name == "recall" and vq and "search_vault" in offered_names
+                    and "search_vault" not in tool_outputs):
+                # "the projects im doing" -> recall('projects') -> one stale
+                # saved fact. His projects are in his notes; read those too.
+                vres = str(_run_tool("search_vault", {"query": vq}, confirm, used_once))
+                tool_outputs["search_vault"] = vres
+                turn_results.append(vres)
+                if not _confirms_nothing(vres):
+                    successful_tools.add("search_vault")
+                result += CONFIG["notes"]["appended_to_result"] + vres
+        turn_results.append(result)
+        tool_outputs[name] = result
+        if not _confirms_nothing(result):
+            successful_tools.add(name)
+        return result
+
+    def _run_call(self, t, name, args):
+        """Run one tool call and record the call result in both histories."""
+        result = self._execute_tool(t, name, args)
+        t.last_tool_result = str(result)
+        if name == "get_news":
+            t.news_result = t.last_tool_result
+        tool_msg = {"role": "tool", "content": str(result)}
+        t.messages.append(tool_msg)
+        t.full_messages.append(tool_msg)
+
+    def _check_final_reply(self, t, final_text):
+        """The honesty checks: make the reply agree with what the tools returned."""
+        text = CONFIG["text"]
+        limits = CONFIG["limits"]
+        messages, latest_user, file_request = t.messages, t.latest_user, t.file_request
+        tool_outputs, successful_tools = t.tool_outputs, t.successful_tools
+        blocked_after, intent_text = t.blocked_after, t.intent_text
+        if file_request and "read_file" not in successful_tools:
+            said_paths = _ANY_PATH.findall(final_text)
+            if any(not _known_document_path(p.strip().rstrip('"\'.,;`'), messages, tool_outputs)
+                   for p in said_paths):
+                lookup = tool_outputs.get("find_files", "")
+                if "open_application" in successful_tools:
+                    final_text = tool_outputs["open_application"]
+                else:
+                    final_text = (lookup if lookup.startswith(("Found ", "No files matching")) else
+                                  text["no_verified_results"])
+        if file_request and _FILE_ABSENCE.search(final_text):
+            lookup = tool_outputs.get("find_files", "")
+            if lookup.startswith("Found "):
+                final_text = lookup
+            elif lookup.startswith("No files matching"):
+                final_text = lookup + text["only_searched_folders"]
             else:
-                if name == "search_vault":
-                    import instincts
-                    if instincts.wants_vault_overview(latest_user):
-                        args = {**args, "query": CONFIG["cues"]["vault_overview_query"]}
-                    elif _vault_query(latest_user):
-                        # His projects and internships have a known query
-                        # (cues.vault_queries). "what am I working on right
-                        # now?" -> search_vault('working on right now') hit an
-                        # unrelated note and she answered from her own folder
-                        # name (2026-11-04, 4/6). Use the known query.
-                        args = {**args, "query": _vault_query(latest_user)}
-                if name == "add_task" and args.get("due") and not _due_said(str(args["due"]), intent_text):
-                    args = {**args, "due": ""}  # see _due_said
-                # Some calls run with what the turn says, not what the model
-                # wrote: a hand-off sends his own message (tools.prepare_args).
-                args = tools.prepare_args(name, args, latest_user.strip(), handoff_context)
-                result = str(_run_tool(name, args, confirm, used_once))
-                q = str(args.get("query") or args.get("pattern") or "")
-                if name == "find_files" and result.startswith("No files matching") and re.search(r"[*?]", q):
-                    # "*.cv" found nothing on 2026-10-31; he has hundreds of
-                    # files with "cv" in the name. Try the plain word.
-                    plain = re.sub(r"[*?]+", " ", q).strip(" .")
-                    if plain and plain != q:
-                        result = str(_run_tool(name, {"query": plain}, confirm, used_once))
-                if (name == "find_files" and result.startswith("No files matching")
-                        and "search_vault" in offered_names and "search_vault" not in tool_outputs
-                        and tool_router._COMPILED["notes"].search(latest_user)):
-                    # 2026-11-03 eval: "where are the CAB tutorial 5 solutions"
-                    # -> find_files only -> "couldn't find them, any hint?",
-                    # while the Week 5 note says where they are. A module
-                    # file that isn't on disk under that name is usually
-                    # linked from his notes: check them once, for his words.
-                    vres = str(_run_tool("search_vault", {"query": _lookup_terms(latest_user) or latest_user},
-                                         confirm, used_once))
-                    tool_outputs["search_vault"] = vres
-                    turn_results.append(vres)
-                    if not _no_evidence(vres):
-                        successful_tools.add("search_vault")
-                    result += CONFIG["notes"]["appended_to_result"] + vres
-                vq = _vault_query(latest_user)
-                if (name == "recall" and vq and "search_vault" in offered_names
-                        and "search_vault" not in tool_outputs):
-                    # "the projects im doing" -> recall('projects') -> one stale
-                    # saved fact. His projects are in his notes; read those too.
-                    vres = str(_run_tool("search_vault", {"query": vq}, confirm, used_once))
-                    tool_outputs["search_vault"] = vres
-                    turn_results.append(vres)
-                    if not _confirms_nothing(vres):
-                        successful_tools.add("search_vault")
-                    result += CONFIG["notes"]["appended_to_result"] + vres
-            turn_results.append(result)
-            tool_outputs[name] = result
-            if not _confirms_nothing(result):
-                successful_tools.add(name)
-            return result
+                final_text = text["lookup_incomplete"]
+        lookup = tool_outputs.get("find_files", "")
+        if (file_request and lookup.startswith("Found ")
+                and not successful_tools & {"read_file", "open_application"}):
+            paths = _ANY_PATH.findall(lookup)
+            said = final_text.replace("/", "\\").lower()
+            if paths and not any(p.replace("/", "\\").lower() in said for p in paths):
+                final_text += text["matching_files"] + "\n".join(paths[:text["matching_files_shown"]])
+        skills_result = tool_outputs.get("list_skills", "")
+        # Only when he asked about skills. Without this check, on
+        # 2026-10-29 "plan my internship applications" -> she
+        # looked at her skills -> the reply was replaced with the
+        # skills list (a regression from 9287f33).
+        if ("list_skills" in successful_tools and _SKILL_QUESTION.search(latest_user)
+                and not _names_a_skill(final_text, skills_result)):
+            final_text = _skills_reply(skills_result)
+        # A study-mode or preference result is the one true account
+        # of what happened; a reply that contradicts it ("Sutuy
+        # timer paused" over "nothing was paused") is replaced.
+        for name in _STATE_TOOLS:
+            res = tool_outputs.get(name, "")
+            if res and _confirms_nothing(res) and (
+                    _CLAIMS_DONE.search(final_text)
+                    or _claim_without_its_tool(final_text, successful_tools)
+                    or final_text in (FAILED_REPLY, UNCONFIRMED_REPLY)):
+                final_text = _own_words(res)
+        # ...and when it did happen, the reply has to say so. The
+        # eval (2026-11-03, 3 rounds) had pause_study_session run
+        # and the reply be "You've got 25 minutes left in this
+        # block", stop_study_session and "Time to take a break",
+        # a not-running status and "Want to start one?". What a
+        # reply must mention after each tool is policy data
+        # (reply_must_mention); the tool's own sentence stands in
+        # when it doesn't -- alone for a change, in front of her
+        # reply for a plain status.
+        # ...and when the tool ran but did nothing ("No study
+        # session was running, so nothing was stopped"), the
+        # reply has to say that too: "session over" with nothing
+        # running got "See you next time, Chuen." 6/6 on
+        # 2026-11-04 -- no claim for the honesty net to catch,
+        # just the truth left unsaid. nothing_must_mention is the
+        # policy's pattern for that; the tool's own words stand in.
+        for name, res in tool_outputs.items():
+            meta = tool_policy.tool(name)
+            if not res:
+                continue
+            if name in successful_tools:
+                rule, own = meta.get("reply_must_mention"), meta.get("fallback_reply") or _own_words(res, 1)
+            elif _confirms_nothing(res):
+                rule, own = meta.get("nothing_must_mention"), meta.get("nothing_reply") or _own_words(res)
+            else:
+                continue
+            # A tool the model tried to follow with a refused
+            # not_after call (marking the quiz it had just set)
+            # gets no say in the reply: 9 Nov, "Thanks for the
+            # practice quiz, Don." named the tutor and stood, and
+            # no question ever reached him.
+            if name not in blocked_after and (not rule or re.search(rule, final_text, re.IGNORECASE)):
+                continue
+            if (tool_policy.side_effect(name) == "read" and final_text.strip()
+                    and name in successful_tools and not meta.get("must_mention_replaces")):
+                final_text = f"{own} {final_text.strip()}"
+            else:
+                final_text = own
+        task_result = tool_outputs.get("list_tasks", "")
+        if ("list_tasks" in successful_tools
+                and not successful_tools & {"add_task", "complete_task", "remove_task"}
+                and not _has_task_content(final_text, task_result)):
+            final_text = task_result
+        for name in ("add_task", "complete_task", "remove_task"):
+            result = tool_outputs.get(name, "")
+            confirmed = re.split(
+                r"\.\s+(?:That was the last one|\d+ other tasks? still open)", result, maxsplit=1)[0]
+            # A new task is confirmed in the store's own words
+            # unless her reply names it AND every date in it is
+            # one the store or he said: "I'll remind you on the
+            # 6th of October at 2 PM" named the task right and
+            # invented the date. The store's words are then put
+            # as a sentence, not echoed ("Added: ..." went to him
+            # verbatim on 2026-11-03).
+            # ...and, when the store resolved a deadline, says
+            # WHEN: "I've added the robotics meeting to your
+            # reminders" dropped the 5pm he gave (2026-11-04).
+            says_when = name != "add_task" or "-- due" not in result or bool(_DUE_WORDS.search(final_text.lower()))
+            if (name in successful_tools and result.startswith(("Added:", "Done:", "Marked done:", "Removed:"))
+                    and not (_has_task_content(final_text, "- " + confirmed.partition(":")[2])
+                             and (name != "add_task" or _dates_agree(final_text, result, intent_text))
+                             and says_when
+                             and not _talks_about_tools(final_text)
+                             and not final_text.strip().startswith(("Added:", "Marked done:", "Removed:")))):
+                final_text = _task_sentence(name, confirmed if name != "add_task" else result)
+        vault_result = tool_outputs.get("search_vault", "")
+        if vault_result.startswith("From your notes (dated context"):
+            # Preserve dates and recorded-status caveats as well
+            # as topics; keyword overlap cannot verify a summary.
+            final_text = vault_result
+        if (vault_result.startswith("From your notes")
+                and _VAULT_ACCESS_DENIAL.search(final_text)):
+            excerpt = vault_result.partition("\n\n")[2]
+            final_text = CONFIG["notes"]["found"] + excerpt[:limits["vault_excerpt_chars"]]
+        if vault_result.startswith("From your notes") and _ASKS_DUE.search(latest_user):
+            # Preserve an unambiguous due-year from the retrieved
+            # evidence, not the note's unrelated update date.
+            years = set(_DUE_YEAR.findall(vault_result))
+            if len(years) == 1 and not years & set(_YEAR.findall(final_text)):
+                final_text += CONFIG["notes"]["specify_year"].format(year=next(iter(years)))
+        if "get_brain_location" in successful_tools:
+            # Current settings are inspectable facts, not a
+            # persona for the model to invent or paraphrase away.
+            final_text = tool_outputs["get_brain_location"]
+        if "get_weather" not in successful_tools:
+            final_text = _strip_unfetched_weather(final_text)
+        if "get_current_time" not in successful_tools:
+            final_text = _correct_unfetched_clock(final_text)
+        # Last, after every check above has compared paths.
+        final_text, hidden = _tidy_reply(final_text, latest_user)
+        if hidden:
+            self._last_paths = hidden
+        return final_text
+
+    def _plain_reply_step(self, t, msg):
+        """The model answered in words. Returns ("done", final_text) when the turn is
+        over, ("nudge", None) to go round again, or ("call", call) for a recovered
+        or forced tool call to run first."""
+        text = CONFIG["text"]
+        limits = CONFIG["limits"]
+        messages, latest_user, full_messages = t.messages, t.latest_user, t.full_messages
+        last_round, tool_outputs, offered_names = t.last_round, t.tool_outputs, t.offered_names
+        successful_tools, turn_results = t.successful_tools, t.turn_results
+        file_request, file_lookup_request = t.file_request, t.file_lookup_request
+        request_text, request_groups = t.request_text, t.request_groups
+        raw_text = _strip_role_prefix(_get(msg, "content", "") or "")
+        fake_call = _sniff_fake_tool_call(raw_text)
+        final_text = raw_text if fake_call else _unleak_json(raw_text, t.last_tool_result)
+        open_result = tool_outputs.get("open_application", "")
+        if (fake_call is None and file_request and not t.completion_attempted and not last_round
+                and _OPEN_DOCUMENT_REQUEST.search(request_text)
+                and (not open_result or open_result.startswith("Refused: no verified document"))):
+            path = _single_document_path(tool_outputs.get("find_files", ""))
+            if path:
+                # He already asked to open it. With one verified
+                # match there is no new choice to ask him to make.
+                # Use the normal executor/confirmation/history path.
+                fake_call = {"name": "open_application", "arguments": {"app_name": path}}
+                t.completion_attempted = True
+        if (fake_call is None and file_lookup_request and not t.search_forced
+                and not last_round and "find_files" not in tool_outputs
+                and not successful_tools & {"read_file", "open_application"}):
+            # She is about to answer a file request without having
+            # looked. Every way that went this week was wrong: asking
+            # him for the path, "Done." with nothing done, "I didn't
+            # find a file called passport" with no search run, and
+            # two invented PDFs. So the code looks for her, once, and
+            # she answers from what came back.
+            query = _file_query(request_text) or _file_query(latest_user)
+            if query:
+                fake_call = {"name": "find_files", "arguments": {"query": query}}
+                t.search_forced = True
+        vq = _vault_query(latest_user)
+        if (fake_call is None and vq and not t.vault_forced and not last_round
+                and "search_vault" in offered_names and "search_vault" not in tool_outputs):
+            # About his internships or projects, and she's answering
+            # without having read his notes. Same move as the file
+            # search above: look first, then answer from it.
+            fake_call = {"name": "search_vault", "arguments": {"query": vq}}
+            t.vault_forced = True
+        place = _weather_place(latest_user, request_groups)
+        if (fake_call is None and place and not last_round
+                and "get_weather" in offered_names and "get_weather" not in tool_outputs):
+            fake_call = {"name": "get_weather", "arguments": {"location": place}}
+        if (fake_call is None and not t.catch_retried and not turn_results
+                and _DIDNT_CATCH.search(final_text) and _clear_message(latest_user)):
+            t.catch_retried = True
+            # Same question, history left out, no tools: the clean
+            # condition, where this answer was fine. Kept only if
+            # it's an actual answer.
+            retry = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(), 
+                model=MODEL,
+                messages=([full_messages[0]] + _style_examples()
+                          + [{"role": "user", "content": latest_user}]),
+                keep_alive=CONFIG["chat"]["keep_alive"],
+                options=_chat_options(),
+            )
+            retry_text = _strip_role_prefix(
+                (_get(_get(retry, "message"), "content", "") or "").strip())
+            if retry_text and not _DIDNT_CATCH.search(retry_text):
+                final_text = retry_text
+        if fake_call is None and _TOOL_NARRATION.match(final_text):
+            # One retry, no tools, with the nudge as a system note
+            # for this call only -- never added to `messages`, so it
+            # is never persisted. Keep the retry if it's usable.
+            retry = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(), 
+                model=MODEL,
+                messages=full_messages + [{"role": "system",
+                                           "content": CONFIG["reply_nets"]["plain_reply_nudge"]}],
+                keep_alive=CONFIG["chat"]["keep_alive"],
+                options=_chat_options(),
+            )
+            # The retry, ending on a system note, comes back as
+            # "assistant\n\nNo worries." -- 3/3 traced 2026-10-21.
+            retry_text = _strip_role_prefix(
+                (_get(_get(retry, "message"), "content", "") or "").strip())
+            if retry_text and not _TOOL_NARRATION.match(retry_text):
+                final_text = retry_text
+        elif fake_call is None:
+            final_text = _strip_tool_talk(final_text)
+        if t.news_result and fake_call is None and not _has_news_content(final_text, t.news_result):
+            final_text = _speak_headlines(t.news_result) or final_text
+        looked = (_looked_text(tool_outputs.get("look_at_this", ""))
+                  if "look_at_this" in successful_tools else "")
+        if fake_call is None and looked and not _uses_looked_text(final_text, looked):
+            # She read the selection and then only described it --
+            # "It looks like you copied some text about
+            # photosynthesis", every night 3-9 Nov. One retry, no
+            # tools, nudge in this call only; kept only if it works
+            # on the text this time (brain.json looked_text).
+            retry = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(),
+                model=MODEL,
+                messages=full_messages + [{"role": "system", "content":
+                                           CONFIG["looked_text"]["nudge"].format(text=looked)}],
+                keep_alive=CONFIG["chat"]["keep_alive"],
+                options=_chat_options(),
+            )
+            retry_text = _strip_role_prefix(
+                (_get(_get(retry, "message"), "content", "") or "").strip())
+            if retry_text and _uses_looked_text(retry_text, looked):
+                final_text = retry_text
+        # A clock lookup or calculation is not evidence that an
+        # action happened. A failed timer call isn't evidence either.
+        unconfirmed = not (successful_tools & tool_router.MUTATING_TOOLS)
+        wrong_tool = _claim_without_its_tool(final_text, successful_tools)
+        if fake_call is None and ((unconfirmed and _CLAIMS_DONE.search(final_text)) or wrong_tool):
+            if not t.honesty_nudged and not last_round:
+                # Back round the loop, tools still on offer, with the
+                # nudge in this call only -- never in `messages`, so
+                # the false claim and the nudge are never persisted.
+                t.honesty_nudged = True
+                honesty = CONFIG["honesty"]
+                if not turn_results:
+                    nudge = honesty["no_tool_claim_nudge"]
+                elif wrong_tool and not unconfirmed:
+                    nudge = honesty["wrong_tool_claim_nudge"].format(ran=", ".join(sorted(successful_tools)))
+                else:
+                    nudge = honesty["unconfirmed_claim_nudge"].format(
+                        results="; ".join(r[:limits["result_preview_chars"]] for r in turn_results))
+                full_messages.append({"role": "system", "content": nudge})
+                return "nudge", None
+            if turn_results and all(_confirms_nothing(r) for r in turn_results):
+                # Still claiming success over nothing but errors: say
+                # what the tool said, the one thing here that's true.
+                final_text = FAILED_REPLY
+            else:
+                # The retry is best effort, never a licence to let
+                # the same unsupported 'Done' escape a second time.
+                final_text = UNCONFIRMED_REPLY
+        if fake_call is None:
+            final_text = self._check_final_reply(t, final_text)
+            messages.append({"role": "assistant", "content": final_text})
+            return "done", final_text
+        return "call", fake_call
+
+    def respond(self, messages: list, confirm=None, extra_context: str = "") -> tuple[str, list]:
+        """
+        Run one turn of the tool-use loop against `messages` (role/content
+        dicts, not including the system prompt). Returns
+        (final_text, updated_messages).
+
+        `confirm`, if given, is called as confirm(tool_name, args) -> bool
+        before each tool call and can veto it (see safety.py). With no
+        confirm callback, every tool call runs unchecked.
+
+        `extra_context`, if given, is appended to the system prompt for
+        *this call only* -- it is never added to `messages`, so it's never
+        persisted by memory_store.save_history(). Used by wake_word.py's
+        short rolling buffer of recently-heard speech (deliberately
+        memory-only, never written to disk -- see its own module docs).
+        """
+        full_messages, latest_user = self._prompt_messages(messages, extra_context)
+        early = self._early_shortcuts(messages, latest_user, confirm, extra_context)
+        if early is not None:
+            return early
+        latest_user = self._carry_follow_on(messages, latest_user)
+        late = self._late_shortcuts(messages, latest_user, confirm, extra_context)
+        if late is not None:
+            return late
+        t = self._start_turn(messages, latest_user, full_messages, confirm)
 
         for _round in range(MAX_TOOL_ROUNDS + 1):
             # Last round: stop offering tools, so the model has to answer in
             # words instead of asking for another call it won't get. See
             # MAX_TOOL_ROUNDS for why this is bounded at all.
-            last_round = _round == MAX_TOOL_ROUNDS
-            round_tools = None if last_round else turn_tools
-
-            # keep_alive=-1: keep the model loaded in memory indefinitely.
-            # Ollama's default unloads it after 5 minutes idle -- measured a
-            # cold reload at ~4-6s vs ~0.5s warm, a real hit for something
-            # like the wake-word listener that's used sporadically.
-            # temperature=0.2: Ollama's own default (~0.8) is high-variance
-            # enough that the exact same question could come back as a
-            # correct summary of real tool data one run and a complete
-            # non-sequitur ("doing alright, you?" to a news question) the
-            # next -- measured directly (get_news: inconsistent/often wrong
-            # at default temperature, 4/4 clean and on-topic at 0.2, no
-            # loss of personality on casual chat).
-            response = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(), 
+            t.last_round = _round == MAX_TOOL_ROUNDS
+            round_tools = None if t.last_round else t.turn_tools
+            # keep_alive: keep the model loaded; temperature and the other
+            # sampling options come from _chat_options() (measured, see config).
+            response = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(),
                 model=MODEL, messages=full_messages, tools=round_tools, keep_alive=CONFIG["chat"]["keep_alive"],
                 options=_chat_options(),
             )
@@ -2005,290 +2352,18 @@ class Brain:
             tool_calls = _get(msg, "tool_calls") or []
 
             if not tool_calls:
-                raw_text = _strip_role_prefix(_get(msg, "content", "") or "")
-                fake_call = _sniff_fake_tool_call(raw_text)
-                final_text = raw_text if fake_call else _unleak_json(raw_text, last_tool_result)
-                open_result = tool_outputs.get("open_application", "")
-                if (fake_call is None and file_request and not completion_attempted and not last_round
-                        and _OPEN_DOCUMENT_REQUEST.search(request_text)
-                        and (not open_result or open_result.startswith("Refused: no verified document"))):
-                    path = _single_document_path(tool_outputs.get("find_files", ""))
-                    if path:
-                        # He already asked to open it. With one verified
-                        # match there is no new choice to ask him to make.
-                        # Use the normal executor/confirmation/history path.
-                        fake_call = {"name": "open_application", "arguments": {"app_name": path}}
-                        completion_attempted = True
-                if (fake_call is None and file_lookup_request and not search_forced
-                        and not last_round and "find_files" not in tool_outputs
-                        and not successful_tools & {"read_file", "open_application"}):
-                    # She is about to answer a file request without having
-                    # looked. Every way that went this week was wrong: asking
-                    # him for the path, "Done." with nothing done, "I didn't
-                    # find a file called passport" with no search run, and
-                    # two invented PDFs. So the code looks for her, once, and
-                    # she answers from what came back.
-                    query = _file_query(request_text) or _file_query(latest_user)
-                    if query:
-                        fake_call = {"name": "find_files", "arguments": {"query": query}}
-                        search_forced = True
-                vq = _vault_query(latest_user)
-                if (fake_call is None and vq and not vault_forced and not last_round
-                        and "search_vault" in offered_names and "search_vault" not in tool_outputs):
-                    # About his internships or projects, and she's answering
-                    # without having read his notes. Same move as the file
-                    # search above: look first, then answer from it.
-                    fake_call = {"name": "search_vault", "arguments": {"query": vq}}
-                    vault_forced = True
-                place = _weather_place(latest_user, request_groups)
-                if (fake_call is None and place and not last_round
-                        and "get_weather" in offered_names and "get_weather" not in tool_outputs):
-                    fake_call = {"name": "get_weather", "arguments": {"location": place}}
-                if (fake_call is None and not catch_retried and not turn_results
-                        and _DIDNT_CATCH.search(final_text) and _clear_message(latest_user)):
-                    catch_retried = True
-                    # Same question, history left out, no tools: the clean
-                    # condition, where this answer was fine. Kept only if
-                    # it's an actual answer.
-                    retry = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(), 
-                        model=MODEL,
-                        messages=([full_messages[0]] + _style_examples()
-                                  + [{"role": "user", "content": latest_user}]),
-                        keep_alive=CONFIG["chat"]["keep_alive"],
-                        options=_chat_options(),
-                    )
-                    retry_text = _strip_role_prefix(
-                        (_get(_get(retry, "message"), "content", "") or "").strip())
-                    if retry_text and not _DIDNT_CATCH.search(retry_text):
-                        final_text = retry_text
-                if fake_call is None and _TOOL_NARRATION.match(final_text):
-                    # One retry, no tools, with the nudge as a system note
-                    # for this call only -- never added to `messages`, so it
-                    # is never persisted. Keep the retry if it's usable.
-                    retry = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(), 
-                        model=MODEL,
-                        messages=full_messages + [{"role": "system",
-                                                   "content": CONFIG["reply_nets"]["plain_reply_nudge"]}],
-                        keep_alive=CONFIG["chat"]["keep_alive"],
-                        options=_chat_options(),
-                    )
-                    # The retry, ending on a system note, comes back as
-                    # "assistant\n\nNo worries." -- 3/3 traced 2026-10-21.
-                    retry_text = _strip_role_prefix(
-                        (_get(_get(retry, "message"), "content", "") or "").strip())
-                    if retry_text and not _TOOL_NARRATION.match(retry_text):
-                        final_text = retry_text
-                elif fake_call is None:
-                    final_text = _strip_tool_talk(final_text)
-                if news_result and fake_call is None and not _has_news_content(final_text, news_result):
-                    final_text = _speak_headlines(news_result) or final_text
-                looked = (_looked_text(tool_outputs.get("look_at_this", ""))
-                          if "look_at_this" in successful_tools else "")
-                if fake_call is None and looked and not _uses_looked_text(final_text, looked):
-                    # She read the selection and then only described it --
-                    # "It looks like you copied some text about
-                    # photosynthesis", every night 3-9 Nov. One retry, no
-                    # tools, nudge in this call only; kept only if it works
-                    # on the text this time (brain.json looked_text).
-                    retry = local_llm.chat(job=LLM_JOB, api=ollama, **_chat_extra(),
-                        model=MODEL,
-                        messages=full_messages + [{"role": "system", "content":
-                                                   CONFIG["looked_text"]["nudge"].format(text=looked)}],
-                        keep_alive=CONFIG["chat"]["keep_alive"],
-                        options=_chat_options(),
-                    )
-                    retry_text = _strip_role_prefix(
-                        (_get(_get(retry, "message"), "content", "") or "").strip())
-                    if retry_text and _uses_looked_text(retry_text, looked):
-                        final_text = retry_text
-                # A clock lookup or calculation is not evidence that an
-                # action happened. A failed timer call isn't evidence either.
-                unconfirmed = not (successful_tools & tool_router.MUTATING_TOOLS)
-                wrong_tool = _claim_without_its_tool(final_text, successful_tools)
-                if fake_call is None and ((unconfirmed and _CLAIMS_DONE.search(final_text)) or wrong_tool):
-                    if not honesty_nudged and not last_round:
-                        # Back round the loop, tools still on offer, with the
-                        # nudge in this call only -- never in `messages`, so
-                        # the false claim and the nudge are never persisted.
-                        honesty_nudged = True
-                        honesty = CONFIG["honesty"]
-                        if not turn_results:
-                            nudge = honesty["no_tool_claim_nudge"]
-                        elif wrong_tool and not unconfirmed:
-                            nudge = honesty["wrong_tool_claim_nudge"].format(ran=", ".join(sorted(successful_tools)))
-                        else:
-                            nudge = honesty["unconfirmed_claim_nudge"].format(
-                                results="; ".join(r[:limits["result_preview_chars"]] for r in turn_results))
-                        full_messages.append({"role": "system", "content": nudge})
-                        continue
-                    if turn_results and all(_confirms_nothing(r) for r in turn_results):
-                        # Still claiming success over nothing but errors: say
-                        # what the tool said, the one thing here that's true.
-                        final_text = FAILED_REPLY
-                    else:
-                        # The retry is best effort, never a licence to let
-                        # the same unsupported 'Done' escape a second time.
-                        final_text = UNCONFIRMED_REPLY
-                if fake_call is None:
-                    # Checked after an open too. It used to be skipped once
-                    # open_application had succeeded, so she could open the
-                    # real file and then report a different, invented one
-                    # ("Opened C:\MadeUp\Passport.pdf") -- caught by
-                    # test_pet_chat on 2026-10-29. What was actually opened
-                    # is in the tool result, so say that instead.
-                    if file_request and "read_file" not in successful_tools:
-                        said_paths = _ANY_PATH.findall(final_text)
-                        if any(not _known_document_path(p.strip().rstrip('"\'.,;`'), messages, tool_outputs)
-                               for p in said_paths):
-                            lookup = tool_outputs.get("find_files", "")
-                            if "open_application" in successful_tools:
-                                final_text = tool_outputs["open_application"]
-                            else:
-                                final_text = (lookup if lookup.startswith(("Found ", "No files matching")) else
-                                              text["no_verified_results"])
-                    if file_request and _FILE_ABSENCE.search(final_text):
-                        lookup = tool_outputs.get("find_files", "")
-                        if lookup.startswith("Found "):
-                            final_text = lookup
-                        elif lookup.startswith("No files matching"):
-                            final_text = lookup + text["only_searched_folders"]
-                        else:
-                            final_text = text["lookup_incomplete"]
-                    lookup = tool_outputs.get("find_files", "")
-                    if (file_request and lookup.startswith("Found ")
-                            and not successful_tools & {"read_file", "open_application"}):
-                        paths = _ANY_PATH.findall(lookup)
-                        said = final_text.replace("/", "\\").lower()
-                        if paths and not any(p.replace("/", "\\").lower() in said for p in paths):
-                            final_text += text["matching_files"] + "\n".join(paths[:text["matching_files_shown"]])
-                    skills_result = tool_outputs.get("list_skills", "")
-                    # Only when he asked about skills. Without this check, on
-                    # 2026-10-29 "plan my internship applications" -> she
-                    # looked at her skills -> the reply was replaced with the
-                    # skills list (a regression from 9287f33).
-                    if ("list_skills" in successful_tools and _SKILL_QUESTION.search(latest_user)
-                            and not _names_a_skill(final_text, skills_result)):
-                        final_text = _skills_reply(skills_result)
-                    # A study-mode or preference result is the one true account
-                    # of what happened; a reply that contradicts it ("Sutuy
-                    # timer paused" over "nothing was paused") is replaced.
-                    for name in _STATE_TOOLS:
-                        res = tool_outputs.get(name, "")
-                        if res and _confirms_nothing(res) and (
-                                _CLAIMS_DONE.search(final_text)
-                                or _claim_without_its_tool(final_text, successful_tools)
-                                or final_text in (FAILED_REPLY, UNCONFIRMED_REPLY)):
-                            final_text = _own_words(res)
-                    # ...and when it did happen, the reply has to say so. The
-                    # eval (2026-11-03, 3 rounds) had pause_study_session run
-                    # and the reply be "You've got 25 minutes left in this
-                    # block", stop_study_session and "Time to take a break",
-                    # a not-running status and "Want to start one?". What a
-                    # reply must mention after each tool is policy data
-                    # (reply_must_mention); the tool's own sentence stands in
-                    # when it doesn't -- alone for a change, in front of her
-                    # reply for a plain status.
-                    # ...and when the tool ran but did nothing ("No study
-                    # session was running, so nothing was stopped"), the
-                    # reply has to say that too: "session over" with nothing
-                    # running got "See you next time, Chuen." 6/6 on
-                    # 2026-11-04 -- no claim for the honesty net to catch,
-                    # just the truth left unsaid. nothing_must_mention is the
-                    # policy's pattern for that; the tool's own words stand in.
-                    for name, res in tool_outputs.items():
-                        meta = tool_policy.tool(name)
-                        if not res:
-                            continue
-                        if name in successful_tools:
-                            rule, own = meta.get("reply_must_mention"), meta.get("fallback_reply") or _own_words(res, 1)
-                        elif _confirms_nothing(res):
-                            rule, own = meta.get("nothing_must_mention"), meta.get("nothing_reply") or _own_words(res)
-                        else:
-                            continue
-                        # A tool the model tried to follow with a refused
-                        # not_after call (marking the quiz it had just set)
-                        # gets no say in the reply: 9 Nov, "Thanks for the
-                        # practice quiz, Don." named the tutor and stood, and
-                        # no question ever reached him.
-                        if name not in blocked_after and (not rule or re.search(rule, final_text, re.IGNORECASE)):
-                            continue
-                        if (tool_policy.side_effect(name) == "read" and final_text.strip()
-                                and name in successful_tools and not meta.get("must_mention_replaces")):
-                            final_text = f"{own} {final_text.strip()}"
-                        else:
-                            final_text = own
-                    task_result = tool_outputs.get("list_tasks", "")
-                    if ("list_tasks" in successful_tools
-                            and not successful_tools & {"add_task", "complete_task", "remove_task"}
-                            and not _has_task_content(final_text, task_result)):
-                        final_text = task_result
-                    for name in ("add_task", "complete_task", "remove_task"):
-                        result = tool_outputs.get(name, "")
-                        confirmed = re.split(
-                            r"\.\s+(?:That was the last one|\d+ other tasks? still open)", result, maxsplit=1)[0]
-                        # A new task is confirmed in the store's own words
-                        # unless her reply names it AND every date in it is
-                        # one the store or he said: "I'll remind you on the
-                        # 6th of October at 2 PM" named the task right and
-                        # invented the date. The store's words are then put
-                        # as a sentence, not echoed ("Added: ..." went to him
-                        # verbatim on 2026-11-03).
-                        # ...and, when the store resolved a deadline, says
-                        # WHEN: "I've added the robotics meeting to your
-                        # reminders" dropped the 5pm he gave (2026-11-04).
-                        says_when = name != "add_task" or "-- due" not in result or bool(_DUE_WORDS.search(final_text.lower()))
-                        if (name in successful_tools and result.startswith(("Added:", "Done:", "Marked done:", "Removed:"))
-                                and not (_has_task_content(final_text, "- " + confirmed.partition(":")[2])
-                                         and (name != "add_task" or _dates_agree(final_text, result, intent_text))
-                                         and says_when
-                                         and not _talks_about_tools(final_text)
-                                         and not final_text.strip().startswith(("Added:", "Marked done:", "Removed:")))):
-                            final_text = _task_sentence(name, confirmed if name != "add_task" else result)
-                    vault_result = tool_outputs.get("search_vault", "")
-                    if vault_result.startswith("From your notes (dated context"):
-                        # Preserve dates and recorded-status caveats as well
-                        # as topics; keyword overlap cannot verify a summary.
-                        final_text = vault_result
-                    if (vault_result.startswith("From your notes")
-                            and _VAULT_ACCESS_DENIAL.search(final_text)):
-                        excerpt = vault_result.partition("\n\n")[2]
-                        final_text = CONFIG["notes"]["found"] + excerpt[:limits["vault_excerpt_chars"]]
-                    if vault_result.startswith("From your notes") and _ASKS_DUE.search(latest_user):
-                        # Preserve an unambiguous due-year from the retrieved
-                        # evidence, not the note's unrelated update date.
-                        years = set(_DUE_YEAR.findall(vault_result))
-                        if len(years) == 1 and not years & set(_YEAR.findall(final_text)):
-                            final_text += CONFIG["notes"]["specify_year"].format(year=next(iter(years)))
-                    if "get_brain_location" in successful_tools:
-                        # Current settings are inspectable facts, not a
-                        # persona for the model to invent or paraphrase away.
-                        final_text = tool_outputs["get_brain_location"]
-                    if "get_weather" not in successful_tools:
-                        final_text = _strip_unfetched_weather(final_text)
-                    if "get_current_time" not in successful_tools:
-                        final_text = _correct_unfetched_clock(final_text)
-                    # Last, after every check above has compared paths.
-                    final_text, hidden = _tidy_reply(final_text, latest_user)
-                    if hidden:
-                        self._last_paths = hidden
-                    messages.append({"role": "assistant", "content": final_text})
-                    return final_text, messages
-
-                # A recovered JSON call, or completion of an explicit
-                # single-match file-open request. Record the real call and
-                # result, then let the model answer from that evidence.
-                assistant_msg = {"role": "assistant", "content": "", "tool_calls": [{"function": fake_call}]}
-                messages.append(assistant_msg)
-                full_messages.append(assistant_msg)
-                result = execute(fake_call["name"], fake_call["arguments"])
-                last_tool_result = str(result)
-                if fake_call["name"] == "get_news":
-                    news_result = last_tool_result
-                tool_msg = {"role": "tool", "content": str(result)}
-                messages.append(tool_msg)
-                full_messages.append(tool_msg)
+                kind, value = self._plain_reply_step(t, msg)
+                if kind == "done":
+                    return value, messages
+                if kind == "call":
+                    # A recovered JSON call, or completion of an explicit
+                    # single-match file-open request. Record the real call and
+                    # result, then let the model answer from that evidence.
+                    assistant_msg = {"role": "assistant", "content": "", "tool_calls": [{"function": value}]}
+                    messages.append(assistant_msg)
+                    full_messages.append(assistant_msg)
+                    self._run_call(t, value["name"], value["arguments"])
                 continue
-
             # Model wants to use one or more tools. Keep the tool_calls on the
             # stored assistant message -- without it, the "tool" messages that
             # follow have nothing to answer when this history is replayed
@@ -2305,13 +2380,7 @@ class Brain:
                 func_info = _get(call, "function")
                 name = _get(func_info, "name")
                 args = dict(_get(func_info, "arguments") or {})
-                result = execute(name, args)
-                last_tool_result = str(result)
-                if name == "get_news":
-                    news_result = last_tool_result
-                tool_msg = {"role": "tool", "content": str(result)}
-                messages.append(tool_msg)
-                full_messages.append(tool_msg)
+                self._run_call(t, name, args)
             # loop again so the model can use the tool results
 
         # Only reachable if the final round still produced nothing usable.
@@ -2322,7 +2391,7 @@ class Brain:
         # rather than asking him to rephrase a request that was fine. On
         # 2026-10-29 "pull up my passport" ran out of rounds 3/3 in the
         # clean eval while holding all six matches.
-        lookup = tool_outputs.get("find_files", "")
+        lookup = t.tool_outputs.get("find_files", "")
         if lookup.startswith(("Found ", "No files matching")):
             give_up = lookup
         give_up, hidden = _tidy_reply(give_up, latest_user)
