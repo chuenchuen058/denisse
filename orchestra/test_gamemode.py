@@ -101,6 +101,10 @@ class GameModeTest(unittest.TestCase):
         import runner
         self.R = importlib.reload(runner)
         self.review = self.R.REVIEW
+        # the tests below that park running lanes cover the opt-in old rule (config halt_running)
+        halt = mock.patch.dict(gamemode.CFG, halt_running=True)
+        halt.start()
+        self.addCleanup(halt.stop)
 
     def tearDown(self):
         for k, v in self.saved_env.items():
@@ -290,8 +294,48 @@ class GameModeTest(unittest.TestCase):
             self.switch(f, gamemode.off, LATER)
         self.assertEqual((f.stopped, f.started), (1, 1))
 
+    # -- pause new dispatch only (the shipped rule): running tasks finish
+    def test_on_leaves_a_running_task_to_finish_and_dispatch_resumes_after_off(self):
+        import threading
+        import time
+        self.add("long")
+        os.environ["FAKE_SLEEP"] = "3"
+        os.environ["FAKE_COMMIT"] = "1"
+        out = {}
+        with mock.patch.dict(gamemode.CFG, halt_running=False):
+            t = threading.Thread(target=lambda: out.setdefault("first", self.R.tick()))
+            t.start()
+            for _ in range(200):  # until the lane process is running (its pid is in the slot lock)
+                if any((self.R.read_lock(lf) or {}).get("lane_pid") for lf in self.review.glob("runner*.lock")):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(self.R.running_tasks(), {"long"})
+            os.environ.pop("FAKE_SLEEP"); os.environ.pop("FAKE_COMMIT")  # the next lane is quick, no commit
+            self.add("next")
+            f = Fakes()
+            st = self.switch(f, gamemode.on, NOW)
+            self.assertTrue(any("1 running task(s) left to finish" in line for line in st["lines"]))
+            self.assertEqual(st["paused"], [])
+            self.assertEqual(f.killed, [])  # nothing stopped
+            self.assertEqual(self.R.tick(), gamemode.CFG["tick_result"])  # a tick during game mode
+            self.assertTrue((self.R.QUEUE / "next.md").exists())  # nothing new started
+            self.assertEqual(self.R.running_tasks(), {"long"})
+            t.join(60)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(out["first"], "PASS")  # the running task finished, gated and merged
+            self.assertFalse((self.R.QUEUE / "long.md").exists())
+            self.assertTrue((self.R.QUEUE / "next.md").exists())
+            self.assertEqual(self.R.tick(), gamemode.CFG["tick_result"])  # still on: still nothing new
+            self.assertTrue((self.R.QUEUE / "next.md").exists())
+            self.switch(f, gamemode.off, LATER)
+            self.assertEqual(self.R.tick(), "PASS")  # the next tick after off dispatches
+            self.assertFalse((self.R.QUEUE / "next.md").exists())
+        log = (self.review / "runner.log").read_text(encoding="utf-8")
+        self.assertIn("gamemode: ON: Orchestra paused; 1 running task(s) left to finish", log)
+        self.assertIn("gamemode: OFF: resumed", log)
+
     # -- the places that honour it
-    def test_runner_tick_does_nothing_while_on(self):
+    def test_runner_tick_starts_nothing_while_on(self):
         self.add("next")
         (self.review / gamemode.CFG["state_file"]).write_text(json.dumps({"on": True, "since": "2026-11-15T21:14:00Z"}))
         with mock.patch.object(self.R, "reconcile", side_effect=AssertionError("reconcile ran")), \

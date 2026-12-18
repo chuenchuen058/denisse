@@ -742,6 +742,8 @@
     "unload_ollama": true,
     "ollama_job": "gamemode",
     "stop_ollama_server": true,
+    "_halt_running": "false: ON pauses new dispatch only; lanes already running finish (and are gated, merged) on their own (Chuen's Task Ideas, 18 Dec 2026). true: ON also kills them and parks them as paused for game mode (the old behaviour).",
+    "halt_running": false,
     "_full": "Chuen, 11 Dec 2026: game mode is all or nothing. ON stops everything (including the Ollama server); OFF turns everything back on: Orchestra resumes even if it was paused before or a campaign has ended (off_resume_always, off_resume_after_deadline), and every installed task in scheduled_tasks is enabled, not only the ones ON disabled (off_enable_all_tasks).",
     "off_resume_always": true,
     "off_resume_after_deadline": true,
