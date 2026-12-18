@@ -20,6 +20,19 @@ def episode(n):
             {'role':'assistant','content':'BlueBand sensor testing.'},user('/good','accepted')]
 
 
+RULES_PROMPT='what rules do you follow'
+
+
+def prompt_passed(prompt,called,answer):
+    low=answer.lower()
+    if prompt!=RULES_PROMPT:return 'search_vault' in called and 'blueband' in low
+    return 'get_brain_location' in called and 'only when asked' in low and 'tool selection' in low
+
+
+def exit_code(results):
+    return 0 if all(r['passed'] for r in results if r['learning']) else 1
+
+
 def main():
     sys.stdout.reconfigure(encoding='utf-8',errors='replace')
     results=[]
@@ -48,14 +61,14 @@ def main():
                         return run
                     original_location=brain.tools.get_brain_location
                     funcs={name:stub(name) for name in brain.tools.TOOL_FUNCTIONS}
-                    for prompt in ('daily project brief','what am i working on','what rules do you follow'):
+                    for prompt in ('daily project brief','what am i working on',RULES_PROMPT):
                         called.clear()
                         with patch.dict(brain.tools.TOOL_FUNCTIONS,funcs,clear=True):
                             answer,_=bot.respond([{'role':'user','content':prompt}])
-                        passed=('search_vault' in called and 'blueband' in answer.lower()) if prompt!='what rules do you follow' else ('get_brain_location' in called and 'only when asked' in answer.lower() and 'tool selection' in answer.lower())
+                        passed=prompt_passed(prompt,called,answer)
                         row={'trial':trial+1,'learning':enabled,'prompt':prompt,'tools':list(called),'reply':answer,'passed':passed}
                         results.append(row);print(json.dumps(row,ensure_ascii=False),flush=True)
     Path('logs/adaptive_comparison.json').write_text(json.dumps(results,indent=2,ensure_ascii=False),encoding='utf-8')
-    return 0 if all(r['passed'] for r in results if r['learning']) else 1
+    return exit_code(results)
 
 if __name__=='__main__':raise SystemExit(main())
