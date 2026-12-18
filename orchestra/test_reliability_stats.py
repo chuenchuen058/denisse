@@ -43,6 +43,11 @@ class Stats(unittest.TestCase):
     def test_only_orchestra_pr_merges_in_window(self):
         self.assertEqual([p["pr"] for p in self.prs()], [33, 32])  # not the 'orchestra: merge' commit, hand-made PR or old one
 
+    def test_upper_bound_excludes_later_merges(self):
+        until = max(m[1] for m in MERGES if m[1] >= SINCE) - __import__("datetime").timedelta(seconds=1)
+        got = rs.orchestra_prs(MERGES, CFG, "orchestra/", SINCE, until)
+        self.assertEqual(len(got), len(self.prs()) - 1)
+
     def test_lane_columns(self):
         lanes = rs.compute(CFG, self.prs(), STATE, SINCE)
         self.assertEqual((lanes["claude"]["runs"], lanes["claude"]["gate"], lanes["claude"]["blocks"], lanes["claude"]["merges"]),
