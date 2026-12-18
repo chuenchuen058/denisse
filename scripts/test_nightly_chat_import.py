@@ -242,5 +242,21 @@ class NightlyChatImportTest(unittest.TestCase):
         self.assertTrue(any("commit failed" in l for l in self.lines))
 
 
+    def test_import_sessions_helper_reports_missing_directories(self):
+        night = step._Night(None, self.vault, OLD, 10, True, self.lines.append)
+        step.import_sessions(night, self.home)   # no session dirs under this home
+        self.assertEqual(night.written, [])
+        self.assertEqual(night.failed, 0)
+        self.assertEqual(sum("no session directory" in l for l in self.lines),
+                         len(step.SESSION_SOURCES))
+
+    def test_import_exports_helper_treats_missing_downloads_as_empty(self):
+        night = step._Night(None, self.vault, OLD, 10, True, self.lines.append)
+        missing = self.home / "no-such-downloads"
+        self.assertEqual(step.import_exports(night, missing), 0)
+        self.assertEqual(night.failed, 0)   # a missing folder is simply empty
+        self.assertEqual(night.written, [])
+
+
 if __name__ == "__main__":
     unittest.main()
