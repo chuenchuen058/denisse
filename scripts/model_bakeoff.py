@@ -245,8 +245,8 @@ def diff_vs(base: dict, other: dict) -> dict:
 
 # --- the doc
 
-def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
-    L = [
+def _doc_header(stamp: str, raw_rel: str) -> list[str]:
+    return [
         "# Model bake-off",
         "",
         f"Last run: {stamp}. Raw results: `{raw_rel}` (git-ignored).",
@@ -264,6 +264,11 @@ def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
         "means `ollama ps` did not say `100% GPU`, so part of the model is on "
         "the CPU and every reply is much slower. The first model is the baseline.",
         "",
+    ]
+
+
+def _results_table(summaries: list[dict]) -> list[str]:
+    L = [
         "## Results",
         "",
         "| model | rounds | pass^k | passed at least once | mean s/turn | VRAM (ollama ps) | processor | spilled | GPU used / total |",
@@ -277,7 +282,11 @@ def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
                  f"{s['pass_any']}/{s['cases']} | {s['mean_seconds']} | {vram} | "
                  f"{s.get('processor') or 'n/a'} | {'**YES**' if s['spilled'] else 'no'} | {gpu} |")
     L.append("")
+    return L
 
+
+def _warnings(summaries: list[dict]) -> list[str]:
+    L: list[str] = []
     over = [s["model"] for s in summaries
             if s.get("vram_gb") is not None and s["vram_gb"] > VRAM_BUDGET_GB]
     if over:
@@ -286,46 +295,63 @@ def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
     if spilled:
         L += [f"> **CPU spill:** {', '.join(spilled)}. Its latency is not comparable; "
               "it does not fit at this context size.", ""]
+    return L
 
+
+def _baseline_misses(base: dict | None) -> list[str]:
+    L = [f"Only one model in this run, so nothing to diff. Cases `{base['model'] if base else '?'}` "
+         "did not pass in every round:", ""]
+    if base:
+        missed = [c for c in base["per_case"].values() if not c["pass_k"]]
+        for c in missed:
+            L.append(f"- `{c['id']}` ({c['passes']}/{c['runs']}): "
+                     f"{'; '.join(c['failures'])[:200]}")
+        if not missed:
+            L.append("- none")
+    L.append("")
+    return L
+
+
+def _model_diff(base: dict, s: dict) -> list[str]:
+    d = diff_vs(base, s)
+    L = [f"### `{s['model']}` vs `{base['model']}`", ""]
+    L.append(f"- gained ({len(d['gained'])}): "
+             + (", ".join(f"`{i}`" for i in d["gained"]) or "none"))
+    L.append(f"- lost ({len(d['lost'])}): "
+             + (", ".join(f"`{i}`" for i in d["lost"]) or "none"))
+    for i in d["lost"]:
+        c = s["per_case"].get(i)
+        if c:
+            note = MODEL_SPECIFIC_CASES.get(i)
+            L.append(f"  - `{i}` ({c['passes']}/{c['runs']}): "
+                     f"{'; '.join(c['failures'])[:200]}"
+                     + (f" — model-specific case: {note}" if note else ""))
+    L.append("")
+    return L
+
+
+def _diffs_section(summaries: list[dict]) -> list[str]:
     base = summaries[0] if summaries else None
-    L += ["## Per-case diffs vs the baseline", ""]
+    L = ["## Per-case diffs vs the baseline", ""]
     if not base or len(summaries) < 2:
-        L += [f"Only one model in this run, so nothing to diff. Cases `{base['model'] if base else '?'}` "
-              "did not pass in every round:", ""]
-        if base:
-            missed = [c for c in base["per_case"].values() if not c["pass_k"]]
-            for c in missed:
-                L.append(f"- `{c['id']}` ({c['passes']}/{c['runs']}): "
-                         f"{'; '.join(c['failures'])[:200]}")
-            if not missed:
-                L.append("- none")
-        L.append("")
-    else:
-        for s in summaries[1:]:
-            d = diff_vs(base, s)
-            L += [f"### `{s['model']}` vs `{base['model']}`", ""]
-            L.append(f"- gained ({len(d['gained'])}): "
-                     + (", ".join(f"`{i}`" for i in d["gained"]) or "none"))
-            L.append(f"- lost ({len(d['lost'])}): "
-                     + (", ".join(f"`{i}`" for i in d["lost"]) or "none"))
-            for i in d["lost"]:
-                c = s["per_case"].get(i)
-                if c:
-                    note = MODEL_SPECIFIC_CASES.get(i)
-                    L.append(f"  - `{i}` ({c['passes']}/{c['runs']}): "
-                             f"{'; '.join(c['failures'])[:200]}"
-                             + (f" — model-specific case: {note}" if note else ""))
-            L.append("")
+        return L + _baseline_misses(base)
+    for s in summaries[1:]:
+        L += _model_diff(base, s)
+    return L
 
-    L += [
+
+def _model_specific_section() -> list[str]:
+    return [
         "## Model-specific cases",
         "",
         "These expect the baseline model by name or size, so a different candidate fails "
         "them by design. Discount them when comparing:",
         "",
-    ]
-    L += [f"- `{cid}`: {why}" for cid, why in MODEL_SPECIFIC_CASES.items()]
-    L += [
+    ] + [f"- `{cid}`: {why}" for cid, why in MODEL_SPECIFIC_CASES.items()]
+
+
+def _candidates_section() -> list[str]:
+    L = [
         "",
         "## Candidates (published by Ollama, not verified here)",
         "",
@@ -339,8 +365,11 @@ def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
         "| model | download (published) | note |",
         "|---|---|---|",
     ]
-    L += [f"| `{n}` | ~{sz} | {note} |" for n, sz, note in CANDIDATES]
-    L += [
+    return L + [f"| `{n}` | ~{sz} | {note} |" for n, sz, note in CANDIDATES]
+
+
+def _candidate_howto() -> list[str]:
+    return [
         "",
         "To try one, Chuen runs (this harness never pulls):",
         "",
@@ -354,6 +383,12 @@ def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
         "`eval/run_eval.py` with both conditions.",
         "",
     ]
+
+
+def render(summaries: list[dict], stamp: str, raw_rel: str) -> str:
+    L = (_doc_header(stamp, raw_rel) + _results_table(summaries)
+         + _warnings(summaries) + _diffs_section(summaries)
+         + _model_specific_section() + _candidates_section() + _candidate_howto())
     return "\n".join(L)
 
 
@@ -418,9 +453,23 @@ def bakeoff(models: list[str], rounds: int, probe=None, spawn=_spawn_worker,
         print(refusal_message(refused, installed))
         return 2
 
+    summaries = _run_models(ok, rounds, probe, spawn)
+    if summaries is None:
+        return 1
+    _write_outputs(summaries, rounds, doc, raw_dir, now or datetime.datetime.now())
+    for s in summaries:
+        print(f"{s['model']:20} pass^{rounds} {s['pass_k']}/{s['cases']}  "
+              f"mean {s['mean_seconds']}s  vram {s['vram_gb']} GB  "
+              f"{'SPILLED ' + str(s['processor']) if s['spilled'] else 'on GPU'}")
+    print(doc)
+    return 0
+
+
+def _run_models(models: list[str], rounds: int, probe, spawn) -> list[dict] | None:
+    """One worker per model; None if a worker left no results."""
     summaries = []
     with tempfile.TemporaryDirectory(prefix="denisse-bakeoff-") as tmp:
-        for m in ok:
+        for m in models:
             for other in probe.loaded():
                 if other["name"] != m:
                     probe.stop(other["name"])
@@ -428,13 +477,16 @@ def bakeoff(models: list[str], rounds: int, probe=None, spawn=_spawn_worker,
             rc = spawn(m, rounds, out)
             if not out.exists():
                 print(f"{m}: worker exited {rc} without results")
-                return 1
+                return None
             data = json.loads(out.read_text(encoding="utf-8"))
             summaries.append(aggregate(m, data["rounds"], data.get("probe")))
             if m != DEFAULT_MODEL:
                 probe.stop(m)
+    return summaries
 
-    now = now or datetime.datetime.now()
+
+def _write_outputs(summaries: list[dict], rounds: int, doc: Path, raw_dir: Path,
+                   now: datetime.datetime) -> None:
     stamp = now.strftime("%Y-%m-%d %H:%M")
     raw_dir.mkdir(parents=True, exist_ok=True)
     raw = raw_dir / f"{now.strftime('%Y-%m-%dT%H%M')}.json"
@@ -446,12 +498,6 @@ def bakeoff(models: list[str], rounds: int, probe=None, spawn=_spawn_worker,
         raw_rel = raw.as_posix()
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text(render(summaries, stamp, raw_rel), encoding="utf-8")
-    for s in summaries:
-        print(f"{s['model']:20} pass^{rounds} {s['pass_k']}/{s['cases']}  "
-              f"mean {s['mean_seconds']}s  vram {s['vram_gb']} GB  "
-              f"{'SPILLED ' + str(s['processor']) if s['spilled'] else 'on GPU'}")
-    print(doc)
-    return 0
 
 
 def main(argv=None) -> int:
