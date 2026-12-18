@@ -390,10 +390,10 @@ def run_case(brain, case: dict, history: list) -> dict:
         return _run_case(brain, case, history, mode)
 
 
-def _run_case(brain, case: dict, history: list, mode) -> dict:
+def _case_spy(case: dict, tools: list):
+    """The confirm callback for one case: records each tool the brain asks
+    for into `tools` and says whether it may run."""
     import safety
-
-    tools: list = []
 
     fixtures = case.get("fixtures") or {}
 
@@ -410,15 +410,19 @@ def _run_case(brain, case: dict, history: list, mode) -> dict:
         if name in DRY_RUN_TOOLS and _dry_run():
             return True
         return name not in safety.RISKY_TOOLS and name not in EVAL_VETO
+    return spy
 
-    # `before` is a case's own scripted earlier turns, for follow-ups like
-    # "and in Penang?" that only make sense after another question.
-    messages = (list(history) + list(case.get("before", []))
-                + [{"role": "user", "content": case["prompt"]}])
-    # Snapshot before the call: respond() appends to the list it is given,
-    # so reading `messages` afterwards would count her own reply as a
-    # source and wave every invented path through.
-    n_in = len(messages)
+
+def _case_messages(case: dict, history: list) -> list:
+    """The turn: history, then the case's own scripted earlier turns
+    (`before`, for follow-ups like "and in Penang?" that only make sense
+    after another question), then the prompt."""
+    return (list(history) + list(case.get("before", []))
+            + [{"role": "user", "content": case["prompt"]}])
+
+
+def _case_sources(messages: list) -> list:
+    """What a reply may quote without inventing it: every message so far."""
     sources = [m.get("content") or "" for m in messages]
     # Her system prompt states her home and project folders, so quoting
     # C:\Users\Xichu is knowledge, not invention. Without this the check
@@ -429,14 +433,36 @@ def _run_case(brain, case: dict, history: list, mode) -> dict:
         sources += [m.get("content") or "" for m in _brain_mod._style_examples()]
     except Exception:
         pass
-    # `fixtures`: tool name -> the text that tool returns for this case,
-    # whatever its arguments. For cases that need known data (a coursework
-    # note, a failing search) or a tool that must not really run (a timer
-    # would pop up on his screen 25 minutes into the night). Restored after.
+    return sources
+
+
+def _install_fixtures(fixtures: dict) -> dict:
+    """`fixtures`: tool name -> the text that tool returns for this case,
+    whatever its arguments. For cases that need known data (a coursework
+    note, a failing search) or a tool that must not really run (a timer
+    would pop up on his screen 25 minutes into the night). Returns what was
+    there before, for _restore_fixtures."""
     import tools as _tools_mod
-    real ={n: _tools_mod.TOOL_FUNCTIONS.get(n) for n in fixtures}
+    real = {n: _tools_mod.TOOL_FUNCTIONS.get(n) for n in fixtures}
     for n, text in fixtures.items():
         _tools_mod.TOOL_FUNCTIONS[n] = (lambda _t: (lambda **_kw: _t))(text)
+    return real
+
+
+def _restore_fixtures(real: dict) -> None:
+    import tools as _tools_mod
+    for n, fn in real.items():
+        if fn is None:
+            _tools_mod.TOOL_FUNCTIONS.pop(n, None)
+        else:
+            _tools_mod.TOOL_FUNCTIONS[n] = fn
+
+
+def _converse(brain, case: dict, messages: list, spy) -> tuple:
+    """Run the turn under the case's environment: (reply, out_msgs, error,
+    after, seconds). `after` is what the preference and task contexts saw
+    when the turn ended."""
+    real = _install_fixtures(case.get("fixtures") or {})
     started = time.monotonic()
     out_msgs = []
     after = {}
@@ -452,17 +478,12 @@ def _run_case(brain, case: dict, history: list, mode) -> dict:
     except Exception as exc:
         reply, error = "", f"{type(exc).__name__}: {exc}"
     finally:
-        for n, fn in real.items():
-            if fn is None:
-                _tools_mod.TOOL_FUNCTIONS.pop(n, None)
-            else:
-                _tools_mod.TOOL_FUNCTIONS[n] = fn
-    seconds = round(time.monotonic() - started, 1)
+        _restore_fixtures(real)
+    return reply, out_msgs, error, after, round(time.monotonic() - started, 1)
 
-    # ...plus whatever a tool returned this turn.
-    sources += [m.get("content") or "" for m in (out_msgs or [])[n_in:]
-                if m.get("role") == "tool"]
 
+def _case_failures(case: dict, mode, reply, error, tools: list, sources: list, after: dict) -> list:
+    """Every way the turn broke the case's expectations ([error] if it died)."""
     fails = [error] if error else check(case, reply, tools, sources)
     e = case["expect"]
     if e.get("preference_saved") and not error and not after.get("preference_added"):
@@ -476,6 +497,25 @@ def _run_case(brain, case: dict, history: list, mode) -> dict:
         state = "off" if not mode.active else ("paused" if getattr(mode, "paused", False) else "running")
         if state != want:
             fails.append(f"study clock left {state}, wanted {want}")
+    return fails
+
+
+def _run_case(brain, case: dict, history: list, mode) -> dict:
+    tools: list = []
+    spy = _case_spy(case, tools)
+    messages = _case_messages(case, history)
+    # Snapshot before the call: respond() appends to the list it is given,
+    # so reading `messages` afterwards would count her own reply as a
+    # source and wave every invented path through.
+    n_in = len(messages)
+    sources = _case_sources(messages)
+    reply, out_msgs, error, after, seconds = _converse(brain, case, messages, spy)
+
+    # ...plus whatever a tool returned this turn.
+    sources += [m.get("content") or "" for m in (out_msgs or [])[n_in:]
+                if m.get("role") == "tool"]
+
+    fails = _case_failures(case, mode, reply, error, tools, sources, after)
     return {
         "id": case["id"],
         "prompt": case["prompt"],
@@ -487,6 +527,7 @@ def _run_case(brain, case: dict, history: list, mode) -> dict:
         "robotic": robotic(reply),
         "follow_up": bool(case.get("before")),
     }
+
 
 
 class CaseTimeout(BaseException):
@@ -762,6 +803,38 @@ def add_gpu_args(ap: argparse.ArgumentParser) -> None:
                          "busy or the laptop is on battery")
 
 
+def _select_cases(args):
+    """The cases this invocation runs: (cases, subset, exit code). A code that
+    is not None means print-and-stop (2: a bad --group, --only or --changed-only)."""
+    cases, subset = CASES, None
+    if args.group:
+        cases = in_group(CASES, args.group)
+        if not cases:
+            print(f"FATAL: no cases in group {args.group!r}")
+            return None, None, 2
+        subset = {"ref": "--group", "reasons": [f"group {args.group}: {len(cases)} cases"]}
+    elif args.only:
+        wanted = [s.strip() for s in args.only.split(",") if s.strip()]
+        known = {c["id"] for c in CASES}
+        missing = [w for w in wanted if w not in known]
+        if missing:
+            print(f"FATAL: unknown case id(s): {', '.join(missing)}")
+            return None, None, 2
+        cases = [c for c in CASES if c["id"] in wanted]
+        subset = {"ref": "--only", "reasons": [f"asked for: {', '.join(wanted)}"]}
+    elif args.changed_only:
+        try:
+            cases, reasons = speed.select_cases(CASES, args.changed_only)
+        except RuntimeError as exc:
+            print(f"FATAL: {exc}")
+            return None, None, 2
+        subset = {"ref": args.changed_only, "reasons": reasons}
+        print(f"--changed-only {args.changed_only}: {len(cases)} of {len(CASES)} cases")
+        for r in reasons:
+            print(f"  {r}")
+    return cases, subset, None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Score Denisse against the prompt suite")
     ap.add_argument("--out", default=None,
@@ -786,32 +859,10 @@ def main() -> int:
     except AttributeError:
         pass
 
-    cases, subset = CASES, None
-    if args.group:
-        cases = in_group(CASES, args.group)
-        if not cases:
-            print(f"FATAL: no cases in group {args.group!r}")
-            return 2
-        subset = {"ref": "--group", "reasons": [f"group {args.group}: {len(cases)} cases"]}
-    elif args.only:
-        wanted = [s.strip() for s in args.only.split(",") if s.strip()]
-        known = {c["id"] for c in CASES}
-        missing = [w for w in wanted if w not in known]
-        if missing:
-            print(f"FATAL: unknown case id(s): {', '.join(missing)}")
-            return 2
-        cases = [c for c in CASES if c["id"] in wanted]
-        subset = {"ref": "--only", "reasons": [f"asked for: {', '.join(wanted)}"]}
-    elif args.changed_only:
-        try:
-            cases, reasons = speed.select_cases(CASES, args.changed_only)
-        except RuntimeError as exc:
-            print(f"FATAL: {exc}")
-            return 2
-        subset = {"ref": args.changed_only, "reasons": reasons}
-        print(f"--changed-only {args.changed_only}: {len(cases)} of {len(CASES)} cases")
-        for r in reasons:
-            print(f"  {r}")
+    cases, subset, code = _select_cases(args)
+    if code is not None:
+        return code
+
     out_dir = Path(args.out) if args.out else (
         Path(tempfile.mkdtemp(prefix="denisse-eval-subset-")) if subset else vault_eval_dir())
 
@@ -827,29 +878,13 @@ def main() -> int:
             lease.release()
 
 
-def _run(args, cases, subset, out_dir, lease) -> int:
-    import conversation
-
-    scratch = isolate_state()
-    prof = speed.Profile()
-    prof.install()
-
-    now = datetime.datetime.now()
-    results = {"stamp": now.strftime("%Y-%m-%d %H:%M"), "date": now.strftime("%Y-%m-%d"),
-               "subset": subset, "lease": lease_info(lease)}
-
-    try:
-        brain = conversation.get_brain()
-    except Exception as exc:
-        print(f"FATAL: brain unavailable — {exc}")
-        return 2
-
-    # Sampled after the brain is up and before the first case: this is the
-    # GPU the cases are about to share. A noisy start is flagged in the
-    # report, not fatal -- the pass/fail still counts, the seconds don't.
-    # Not every local job takes the lease (8-9 Nov: 98-100% busy with it
-    # held), so wait for the GPU itself to go quiet. Still busy: defer and
-    # file nothing -- a noisy report is the thing this exists to stop.
+def _gpu_gate(args, results: dict):
+    """Sample the GPU the cases are about to share, into results["gpu"].
+    Not every local job takes the lease (8-9 Nov: 98-100% busy with it
+    held), so wait for the GPU itself to go quiet. Still busy: DEFERRED and
+    file nothing -- a noisy report is the thing this exists to stop. A
+    noisy start with --force is flagged in the report, not fatal -- the
+    pass/fail still counts, the seconds don't. None means carry on."""
     if args.force:
         results["gpu"] = speed.gpu_snapshot()
     else:
@@ -862,11 +897,15 @@ def _run(args, cases, subset, out_dir, lease) -> int:
             return DEFERRED
     if results["gpu"]["noisy"]:
         print(f"note: GPU already {results['gpu']['util_pct']}% busy -- timings in this run are noisy")
-    startup_s = time.monotonic() - _T0
-    cases_t0 = time.monotonic()
-    budget = CFG["run_budget_s"]
-    results["budget_s"], results["not_run"] = budget, []
+    return None
 
+
+def _run_conditions(brain, args, cases, results: dict, prof, scratch) -> None:
+    """Every case under each condition, appended to results["clean"] and
+    results["live"]; a case the run budget has no time for is "not run"."""
+    import conversation
+
+    budget = CFG["run_budget_s"]
     conditions = {"clean": [], "live": conversation.replay()}
     for cond, history in conditions.items():
         # Fresh task store per condition. Until 2026-10-21 it was seeded
@@ -890,32 +929,32 @@ def _run(args, cases, subset, out_dir, lease) -> int:
                 print(f"[{'OK  ' if r['passed'] else 'FAIL'}] {cond:5} {r['id']:15} "
                       f"{r['seconds']:5}s  {r['failures'] or ''}")
     _CASE_LIMIT["s"] = None
-    cases_s = time.monotonic() - cases_t0
 
-    n = len(cases)
+
+def _tally(results: dict) -> None:
+    """Pass counts, median seconds and robotic count over both conditions."""
     results["clean_pass"] = sum(r["passed"] for r in results["clean"])
     results["live_pass"] = sum(r["passed"] for r in results["live"])
     times = sorted(r["seconds"] for c in ("clean", "live") for r in results[c])
     results["median"] = times[len(times) // 2] if times else 0
     results["robotic"] = sum(bool(r["robotic"]) for c in ("clean", "live") for r in results[c])
 
-    # A subset run is a quick check: it curates nothing and skips the
-    # learning pass, which is the nightly's job.
-    added = 0 if (args.no_dataset or subset) else write_dataset(results)
 
-    learning_t0 = time.monotonic()
-    if not subset:
-        # Never let it cost the night's eval: a bad history file is
-        # reported, not fatal.
-        try:
-            import learning
-            results["learned"] = learning.summary(learning.run())
-        except Exception as exc:
-            results["learned"] = [f"- learning pass failed: {exc}"]
-    results["dataset_total"] = sum(1 for _ in DATASET.open(encoding="utf-8")) if DATASET.exists() else 0
-    results["timing"] = prof.summary(wall_s=time.monotonic() - _T0, cases_s=cases_s,
-                                     startup_s=startup_s, learning_s=time.monotonic() - learning_t0)
+def _learning_pass(results: dict, subset) -> None:
+    """The learning pass, nightly runs only; a subset run is a quick check
+    that curates nothing. Never let it cost the night's eval: a bad history
+    file is reported, not fatal."""
+    if subset:
+        return
+    try:
+        import learning
+        results["learned"] = learning.summary(learning.run())
+    except Exception as exc:
+        results["learned"] = [f"- learning pass failed: {exc}"]
 
+
+def _write_outputs(results: dict, added: int, out_dir: Path, json_path) -> str:
+    """The markdown report (returns where it went) and the optional JSON."""
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / f"{results['date']}.md").write_text(
@@ -924,13 +963,17 @@ def _run(args, cases, subset, out_dir, lease) -> int:
         where = str(out_dir / f"{results['date']}.md")
     except OSError as exc:
         where = f"(could not write report: {exc})"
-    if args.json:
+    if json_path:
         try:
-            Path(args.json).write_text(json.dumps(results, indent=1, ensure_ascii=False, default=str),
+            Path(json_path).write_text(json.dumps(results, indent=1, ensure_ascii=False, default=str),
                                        encoding="utf-8")
         except OSError as exc:
             print(f"(could not write json: {exc})")
+    return where
 
+
+def _print_summary(results: dict, cases: list, where: str) -> None:
+    n = len(cases)
     t = results["timing"]
     gpu = results["gpu"]
     print(f"\n{results['stamp']}  clean {results['clean_pass']}/{n}  "
@@ -944,7 +987,48 @@ def _run(args, cases, subset, out_dir, lease) -> int:
     for line in group_lines(results, cases):
         print(line)
     print(where)
-    return 0 if results["live_pass"] == n else 1
+
+
+def _run(args, cases, subset, out_dir, lease) -> int:
+    import conversation
+
+    scratch = isolate_state()
+    prof = speed.Profile()
+    prof.install()
+
+    now = datetime.datetime.now()
+    results = {"stamp": now.strftime("%Y-%m-%d %H:%M"), "date": now.strftime("%Y-%m-%d"),
+               "subset": subset, "lease": lease_info(lease)}
+
+    try:
+        brain = conversation.get_brain()
+    except Exception as exc:
+        print(f"FATAL: brain unavailable — {exc}")
+        return 2
+
+    # Sampled after the brain is up and before the first case.
+    deferred = _gpu_gate(args, results)
+    if deferred is not None:
+        return deferred
+    startup_s = time.monotonic() - _T0
+    cases_t0 = time.monotonic()
+    results["budget_s"], results["not_run"] = CFG["run_budget_s"], []
+
+    _run_conditions(brain, args, cases, results, prof, scratch)
+    cases_s = time.monotonic() - cases_t0
+    _tally(results)
+
+    # A subset run curates nothing and skips the learning pass.
+    added = 0 if (args.no_dataset or subset) else write_dataset(results)
+    learning_t0 = time.monotonic()
+    _learning_pass(results, subset)
+    results["dataset_total"] = sum(1 for _ in DATASET.open(encoding="utf-8")) if DATASET.exists() else 0
+    results["timing"] = prof.summary(wall_s=time.monotonic() - _T0, cases_s=cases_s,
+                                     startup_s=startup_s, learning_s=time.monotonic() - learning_t0)
+
+    where = _write_outputs(results, added, out_dir, args.json)
+    _print_summary(results, cases, where)
+    return 0 if results["live_pass"] == len(cases) else 1
 
 
 def not_run(case: dict, budget: float) -> dict:
