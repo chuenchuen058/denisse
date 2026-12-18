@@ -335,12 +335,9 @@ def _take(pattern: str, s: str):
     return m, (s[:m.start()] + " " + s[m.end():])
 
 
-def _extract(s: str) -> tuple[_Bits, str]:
-    b = _Bits()
-    if re.match(_BEFORE_RE, s):
-        b.before = True
-
-    # ---- day (the JSON lists day words in priority order)
+def _extract_day(b: _Bits, s: str) -> str:
+    """Day words, part-of-day-means-today words and a weekday into `b`."""
+    # the JSON lists day words in priority order
     for phrase, offset in _DAY_WORDS.items():
         m, s = _take(r"\b" + re.escape(phrase) + r"\b", s)
         if m:
@@ -360,8 +357,11 @@ def _extract(s: str) -> tuple[_Bits, str]:
         b.weekday = WEEKDAYS.index(w) if w in WEEKDAYS else _WD_ALT[w]
         mod = m.group(1) or ""
         b.wd_mod = _NEXT if mod in _WD_NEXT else (_THIS if mod else None)
+    return s
 
-    # ---- explicit dates
+
+def _extract_date(b: _Bits, s: str) -> str:
+    """An explicit date (ISO, slashed, "3rd of May", "May 3rd", "the 3rd") into `b`."""
     m, s = _take(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b", s)
     if m:
         b.year, b.month, b.dom = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -387,15 +387,21 @@ def _extract(s: str) -> tuple[_Bits, str]:
         m, s = _take(r"\b(\d{1,2})" + _ORD_SUFFIX_RE + r"\b", s)
         if m:
             b.dom = int(m.group(1))
+    return s
 
-    # ---- part of day
+
+def _extract_part(b: _Bits, s: str) -> str:
+    """A part of day ("morning", "evening") into `b`, dropping its lead word."""
     if b.part is None:
         m, s = _take(_PART_RE, s)
         if m:
             b.part = _PART_ALIASES.get(m.group(1), m.group(1))
             s = re.sub(r"\b(?:" + _PART_LEAD + r")\s*$|\b(?:" + _PART_LEAD + r")\b(?=\s*$)", " ", s)
+    return s
 
-    # ---- clock time
+
+def _extract_clock(b: _Bits, s: str) -> str:
+    """A clock time (named, "quarter to four", 15:30, 3pm, "at 3", "3", "half four")."""
     m, s = _take(r"\b(" + _alt(_NAMED_TIMES) + r")\b", s)
     if m:
         t = _NAMED_TIMES[m.group(1)]
@@ -437,7 +443,17 @@ def _extract(s: str) -> tuple[_Bits, str]:
         m, s = _take(r"\b(" + _alt(_HALF_HOUR) + r")\s+" + _HOUR_TOKEN + r"\b", s)
         if m:
             b.hour, b.minute = _hour_val(m.group(2)), _HALF_HOUR[m.group(1)]
+    return s
 
+
+def _extract(s: str) -> tuple[_Bits, str]:
+    b = _Bits()
+    if re.match(_BEFORE_RE, s):
+        b.before = True
+    s = _extract_day(b, s)
+    s = _extract_date(b, s)
+    s = _extract_part(b, s)
+    s = _extract_clock(b, s)
     left = " ".join(w for w in s.split() if w not in _FILLER)
     return b, left
 
@@ -488,6 +504,131 @@ def describe(when: datetime, now_: datetime | None = None) -> str:
     return _SAY["describe"].format(date=day, time=_fmt_time(when.time()))
 
 
+def _time_of_day(b: _Bits) -> tuple[time | None, bool, str | None]:
+    """(clock, has_time, question). clock None with no question = unusable hour."""
+    if b.hour is not None:
+        if b.hour > 23 or b.minute > 59:
+            return None, True, None
+        h, question = _hour24(b)
+        if question:
+            return None, True, question
+        return time(h, b.minute), True, None
+    if b.part:
+        return part_time(b.part), True, None
+    return END_OF_DAY, False, None
+
+
+def _step_month(month: int, year: int) -> tuple[int, int]:
+    return (1, year + 1) if month == 12 else (month + 1, year)
+
+
+def _next_dom(dom: int, today: date, clock: time, ref: datetime):
+    """'the 12th' with no month: (day, question). (None, None) = no such day."""
+    # the next such day, skipping months without one
+    month, year = today.month, today.year
+    for _ in range(13):
+        try:
+            cand = date(year, month, dom)
+        except ValueError:
+            cand = None
+        if cand is not None and cand >= today:
+            break
+        month, year = _step_month(month, year)
+    if cand is None:
+        return None, None
+    if cand == today and _wall(cand, clock) > ref:
+        return None, _SAY["day_of_month_is_today"].format(
+            nth=f"{dom}{_suffix(dom)}", time=_fmt_time(clock))
+    if cand != today:
+        return cand, None
+    day = None  # passed today: the next one
+    month, year = _step_month(month, year)
+    for _ in range(12):
+        try:
+            day = date(year, month, dom)
+            break
+        except ValueError:
+            month, year = _step_month(month, year)
+    return day, None
+
+
+def _dom_day(b: _Bits, today: date, ref: datetime, clock: time, has_time: bool):
+    """The day for a day-of-month phrase: (day, question); (None, None) = give up."""
+    year = b.year or today.year
+    try:
+        if b.month is None:
+            day, question = _next_dom(b.dom, today, clock, ref)
+            if question:
+                return None, question
+        else:
+            day = date(year, b.month, b.dom)
+            if b.year is None and day < today:
+                day = date(year + 1, b.month, b.dom)
+    except ValueError:
+        return None, None
+    if b.weekday is not None and day.weekday() != b.weekday:
+        return None, _SAY["weekday_does_not_match_date"].format(
+            nth=f"{day.day}{_suffix(day.day)}", month=_month_name(day.month),
+            actual=WEEKDAYS[day.weekday()].title(), said=WEEKDAYS[b.weekday].title())
+    if b.before and not has_time:
+        day -= timedelta(days=1)
+    return day, None
+
+
+def _weekday_day(b: _Bits, today: date, ref: datetime, clock: time, has_time: bool):
+    """The day for a weekday phrase: (day, question)."""
+    ahead = (b.weekday - today.weekday()) % 7
+    name = WEEKDAYS[b.weekday].title()
+    if b.wd_mod == _NEXT and ahead == 0:
+        ahead = 7
+    elif b.wd_mod is None and ahead == 0:
+        if _wall(today, clock) > ref:
+            when_s = _fmt_time(clock) if has_time else _SAY["no_time_given"]
+            return None, _SAY["weekday_is_today"].format(
+                weekday=name, when=when_s,
+                next=describe(_wall(today + timedelta(days=7), clock), ref))
+        ahead = 7
+    return today + timedelta(days=ahead), None
+
+
+def _day_word_day(b: _Bits, today: date, ref: datetime, clock: time):
+    """The day for 'today' / 'tomorrow' style words: (day, question)."""
+    if b.day_offset == 0:
+        return today, None
+    if ref.hour < _SMALL_HOURS_END:
+        return None, _SAY["after_midnight"].format(
+            day_word=b.day_word, today=describe(_wall(today, clock), ref))
+    return today + timedelta(days=b.day_offset), None
+
+
+def _bare_time_day(b: _Bits, today: date, ref: datetime, clock: time):
+    """A time with no day: the next time it comes round. (day, clock)."""
+    day = today
+    if _wall(today, clock) <= ref:
+        bare = (b.hour is not None and b.meridiem is None and not b.explicit_24h
+                and b.part is None)
+        other = time(clock.hour + 12, clock.minute) if 0 < clock.hour < 12 else None
+        if bare and other and _wall(today, other) > ref:
+            clock = other  # "at 8" said at 18:00 is 20:00
+        else:
+            day = today + timedelta(days=1)
+    return day, clock
+
+
+def _resolve_day(b: _Bits, today: date, ref: datetime, clock: time, has_time: bool):
+    """(day, clock, question); day None with no question = give up."""
+    if b.dom is not None:
+        day, question = _dom_day(b, today, ref, clock, has_time)
+    elif b.weekday is not None:
+        day, question = _weekday_day(b, today, ref, clock, has_time)
+    elif b.day_word is not None:
+        day, question = _day_word_day(b, today, ref, clock)
+    else:
+        day, clock = _bare_time_day(b, today, ref, clock)
+        question = None
+    return day, clock, question
+
+
 def parse(text: str, now_: datetime | None = None) -> Parsed:
     ref = _aware(now_) if now_ is not None else now()
     s = _clean(text)
@@ -507,108 +648,24 @@ def parse(text: str, now_: datetime | None = None) -> Parsed:
     if not have_day and b.hour is None and b.part is None:
         return Parsed(leftover=left)
 
-    today = ref.date()
+    clock, has_time, question = _time_of_day(b)
+    if question:
+        return Parsed(question=question, leftover=left)
+    if clock is None:
+        return Parsed(leftover=left)
 
-    # ---- the time of day
-    question = None
-    if b.hour is not None:
-        if b.hour > 23 or b.minute > 59:
-            return Parsed(leftover=left)
-        h, question = _hour24(b)
-        if question:
-            return Parsed(question=question, leftover=left)
-        clock = time(h, b.minute)
-        has_time = True
-    elif b.part:
-        clock, has_time = part_time(b.part), True
-    else:
-        clock, has_time = END_OF_DAY, False
-
-    def ask(q):
-        return Parsed(question=q, has_time=has_time, leftover=left)
-
-    # ---- the day
-    day = None
-    if b.dom is not None:
-        year = b.year or today.year
-        month = b.month
-        try:
-            if month is None:
-                # "on the 12th": the next 12th, skipping months without one.
-                month, year = today.month, today.year
-                for _ in range(13):
-                    try:
-                        cand = date(year, month, b.dom)
-                    except ValueError:
-                        cand = None
-                    if cand is not None and cand >= today:
-                        break
-                    month, year = (1, year + 1) if month == 12 else (month + 1, year)
-                if cand is None:
-                    return Parsed(leftover=left)
-                day = cand
-                if day == today and _wall(day, clock) > ref:
-                    return ask(_SAY["day_of_month_is_today"].format(
-                        nth=f"{b.dom}{_suffix(b.dom)}", time=_fmt_time(clock)))
-                if day == today:
-                    day = None  # passed today: the next one
-                    month, year = (1, year + 1) if month == 12 else (month + 1, year)
-                    for _ in range(12):
-                        try:
-                            day = date(year, month, b.dom)
-                            break
-                        except ValueError:
-                            month, year = (1, year + 1) if month == 12 else (month + 1, year)
-            else:
-                day = date(year, month, b.dom)
-                if b.year is None and day < today:
-                    day = date(year + 1, month, b.dom)
-        except ValueError:
-            return Parsed(leftover=left)
-        if b.weekday is not None and day.weekday() != b.weekday:
-            return ask(_SAY["weekday_does_not_match_date"].format(
-                nth=f"{day.day}{_suffix(day.day)}", month=_month_name(day.month),
-                actual=WEEKDAYS[day.weekday()].title(), said=WEEKDAYS[b.weekday].title()))
-        if b.before and not has_time:
-            day -= timedelta(days=1)
-    elif b.weekday is not None:
-        ahead = (b.weekday - today.weekday()) % 7
-        name = WEEKDAYS[b.weekday].title()
-        if b.wd_mod == _NEXT and ahead == 0:
-            ahead = 7
-        elif b.wd_mod is None and ahead == 0:
-            if _wall(today, clock) > ref:
-                when_s = _fmt_time(clock) if has_time else _SAY["no_time_given"]
-                return ask(_SAY["weekday_is_today"].format(
-                    weekday=name, when=when_s,
-                    next=describe(_wall(today + timedelta(days=7), clock), ref)))
-            ahead = 7
-        day = today + timedelta(days=ahead)
-    elif b.day_word is not None:
-        if b.day_offset == 0:
-            day = today
-        else:
-            if ref.hour < _SMALL_HOURS_END:
-                return ask(_SAY["after_midnight"].format(
-                    day_word=b.day_word, today=describe(_wall(today, clock), ref)))
-            day = today + timedelta(days=b.day_offset)
-    else:
-        # A time with no day: the next time it comes round.
-        day = today
-        if _wall(today, clock) <= ref:
-            bare = (b.hour is not None and b.meridiem is None and not b.explicit_24h
-                    and b.part is None)
-            other = time(clock.hour + 12, clock.minute) if 0 < clock.hour < 12 else None
-            if bare and other and _wall(today, other) > ref:
-                clock = other  # "at 8" said at 18:00 is 20:00
-            else:
-                day = today + timedelta(days=1)
+    day, clock, question = _resolve_day(b, ref.date(), ref, clock, has_time)
+    if question:
+        return Parsed(question=question, has_time=has_time, leftover=left)
+    if day is None:
+        return Parsed(leftover=left)
 
     when = _wall(day, clock)
     if when <= ref:
         # "today at 9" at 10:00, "this Tuesday at 9" on Tuesday at 10:00, a
         # dated day already gone: never quietly set a reminder in the past.
-        return ask(_SAY["already_passed"].format(when=describe(when, ref)))
+        return Parsed(question=_SAY["already_passed"].format(when=describe(when, ref)),
+                      has_time=has_time, leftover=left)
     return Parsed(when=when, has_time=has_time, leftover=left)
 
 
