@@ -1,0 +1,712 @@
+{
+ "bar_full_pct": 100,
+ "cards": [
+  {
+   "cls": "agent",
+   "html": "<h3>Claude</h3><div class=\"name\">Working <span class=\"badge\">1 of 2</span></div><div class=\"task\">Heron nest survey</div><div class=\"prog\"><i></i></div><div class=\"meta\" data-timer data-start-h=\"11.6667\" data-timeout-s=\"2700\"></div><div class=\"meta end\">1 queued</div><div class=\"more\"><div><div class=\"mh\">Files touched</div><div class=\"none\">no data yet</div><div class=\"mh\">Latest from the runner</div><div class=\"lg\"><span class=\"t\">11:40</span><span class=\"x\">START lane=claude weight=heavy timeout=2700s attempt=1</span></div><div class=\"lg\"><span class=\"t\">11:41</span><span class=\"x\">CONSULT: Don asked (every task) path=model -&gt; high confidence by local after 29s</span></div><div class=\"mh\">Queued for this lane</div><div class=\"lg\" data-task=\"t-next\"><span class=\"x\">Otter holt census</span></div></div></div><details class=\"src ok\" data-src=\"lanes\"><summary class=\"src-s\">sources · oldest under a minute (state.json)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "lane:claude",
+   "section": "lane",
+   "style": "--c:#e8875b"
+  },
+  {
+   "cls": "agent  idle",
+   "html": "<h3>Copilot</h3><div class=\"name\">Limited</div><div class=\"meta end\">resets 17:00</div><div class=\"more\"><div><div class=\"mh\">Finished today</div><div class=\"lg\" data-task=\"t-partial\"><span class=\"t\">09:50</span><span class=\"x\">Quartz import tidy</span><span class=\"why warn\">PARTIAL</span></div></div></div><details class=\"src ok\" data-src=\"lanes\"><summary class=\"src-s\">sources · oldest under a minute (state.json)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "lane:copilot",
+   "section": "lane",
+   "style": "--c:#a78bfa"
+  },
+  {
+   "cls": "agent  idle",
+   "html": "<h3>Codex</h3><div class=\"name\">Limited</div><div class=\"meta end\">resets 15:00 · 1 queued</div><div class=\"more\"><div><div class=\"mh\">Finished today</div><div class=\"none idle\">No runs today · Codex is limited (until 15:00)</div><div class=\"mh\">Queued for this lane</div><div class=\"lg\" data-task=\"t-codex\"><span class=\"x\">Lynx den audit</span></div></div></div><details class=\"src ok\" data-src=\"lanes\"><summary class=\"src-s\">sources · oldest under a minute (state.json)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "lane:codex",
+   "section": "lane",
+   "style": "--c:#5fb3f2"
+  },
+  {
+   "cls": "agent  idle",
+   "html": "<h3>Prof</h3><div class=\"name\">Unavailable</div><div class=\"task\">Ollama not running</div><div class=\"more\"><div><div class=\"mh\">Finished today</div><div class=\"none idle\">On battery · Orchestra starts no new runs · last run 10:00</div></div></div><details class=\"src ok\" data-src=\"lanes\"><summary class=\"src-s\">sources · oldest under a minute (state.json)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "lane:local",
+   "section": "lane",
+   "style": "--c:#4fd1a5"
+  },
+  {
+   "cls": "card-do_next span4 first",
+   "html": "<h3>Do next</h3><span class=\"sg-mode\">rules, model busy</span><ul class=\"do-next\"><li class=\"sg admin\" data-id=\"a0a137cd4050\"><b class=\"t\">Sign the heron permit</b><span class=\"why\">waiting on you in hot.md</span><span class=\"meta\"><span class=\"pill\">15 min</span><a class=\"src\" href=\"obsidian://open?vault=vault&amp;file=hot\">hot.md</a></span><span class=\"acts\"><button type=\"button\" data-suggest=\"done\" data-id=\"a0a137cd4050\" data-url=\"/suggest\">Done</button><button type=\"button\" data-suggest=\"snooze\" data-id=\"a0a137cd4050\" data-url=\"/suggest\">Snooze 2h</button></span><span class=\"sg-said\" role=\"status\" data-sg-said=\"a0a137cd4050\" data-busy=\"Saving...\"></span></li><li class=\"sg admin\" data-id=\"933d9cb561d4\"><b class=\"t\">Approve draft task: Vole run sketch (change Queue: draft to auto)</b><span class=\"why\">waiting on you in Orchestra</span><span class=\"meta\"><span class=\"pill\">15 min</span><span class=\"src\">Orchestra</span></span><span class=\"acts\"><button type=\"button\" data-suggest=\"done\" data-id=\"933d9cb561d4\" data-url=\"/suggest\">Done</button><button type=\"button\" data-suggest=\"snooze\" data-id=\"933d9cb561d4\" data-url=\"/suggest\">Snooze 2h</button></span><span class=\"sg-said\" role=\"status\" data-sg-said=\"933d9cb561d4\" data-busy=\"Saving...\"></span></li><li class=\"sg admin\" data-id=\"2b4c402e3c0a\"><b class=\"t\">Parked: Badger sett repair - gate failed twice</b><span class=\"why\">waiting on you in Orchestra</span><span class=\"meta\"><span class=\"pill\">15 min</span><span class=\"src\">Orchestra</span></span><span class=\"acts\"><button type=\"button\" data-suggest=\"done\" data-id=\"2b4c402e3c0a\" data-url=\"/suggest\">Done</button><button type=\"button\" data-suggest=\"snooze\" data-id=\"2b4c402e3c0a\" data-url=\"/suggest\">Snooze 2h</button></span><span class=\"sg-said\" role=\"status\" data-sg-said=\"2b4c402e3c0a\" data-busy=\"Saving...\"></span></li></ul><details class=\"why-these\"><summary>why these?</summary><ul><li><b>hot.md</b> Sign the heron permit</li><li><b>Orchestra</b> Approve draft task: Vole run sketch (change Queue: draft to auto)</li><li><b>Orchestra</b> Parked: Badger sett repair - gate failed twice</li></ul></details><details class=\"src ok\" data-src=\"do_next\"><summary class=\"src-s\">sources · oldest under a minute (the task folders)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>the task folders: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd idle\"></i><span>the Do next notes: read 12:00 · several notes, each read again when it changes: no one time for them all</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "do_next",
+   "section": "do_next",
+   "style": ""
+  },
+  {
+   "cls": "ws span2 tall",
+   "heading": "Live · who's editing what",
+   "html": "<h3>Live · who&#x27;s editing what</h3><div class=\"where\"><div class=\"rows\"><div class=\"row task-row\" title=\"Heron nest survey\"><span class=\"t\">Heron nest survey</span><span class=\"cur seat\" data-seat=\"claude:1\" style=\"--c:#e8875b\"><svg viewBox=\"0 0 10 14\" aria-hidden=\"true\"><path d=\"M0.5 0.5V12.5L3.8 9.4L6 13.6L8 12.7L5.8 8.6H10Z\"/></svg><b>Claude</b></span></div><div class=\"none\">No files touched yet</div><details class=\"src live\" data-src=\"cursors\"><summary class=\"src-s\">read live</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the worktrees: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details></div><div class=\"layer\" aria-hidden=\"true\"></div></div>",
+   "key": "cursors",
+   "rows": "<div class=\"row task-row\" title=\"Heron nest survey\"><span class=\"t\">Heron nest survey</span><span class=\"cur seat\" data-seat=\"claude:1\" style=\"--c:#e8875b\"><svg viewBox=\"0 0 10 14\" aria-hidden=\"true\"><path d=\"M0.5 0.5V12.5L3.8 9.4L6 13.6L8 12.7L5.8 8.6H10Z\"/></svg><b>Claude</b></span></div><div class=\"none\">No files touched yet</div><details class=\"src live\" data-src=\"cursors\"><summary class=\"src-s\">read live</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the worktrees: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "section": "cursors",
+   "style": ""
+  },
+  {
+   "cls": "card-merged",
+   "html": "<h3>Merged today</h3><div class=\"big\">1</div><div class=\"why\">tasks merged · of 1 task(s) passed today (2 runs)</div><details class=\"src ok\" data-src=\"merged\"><summary class=\"src-s\">sources · oldest under a minute (state.json)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "merged",
+   "section": "merged",
+   "style": ""
+  },
+  {
+   "cls": "alert",
+   "html": "<h3>Needs a look</h3><div class=\"big\">2</div><div class=\"why\">1 parked · 1 draft(s) to approve</div><ul class=\"needs\"><li data-task=\"t-parked\" data-status=\"Parked\" data-need-alert=\"\"><span class=\"sd warn\"></span><b>Parked</b><span class=\"t\">Badger sett repair</span><span class=\"why\">gate failed twice</span></li><li data-task=\"t-draft\" data-status=\"Draft\"><span class=\"sd idle\"></span><b>Draft</b><span class=\"t\">Vole run sketch</span><span class=\"why\">waiting for your approval</span></li></ul><details class=\"src failed\" data-src=\"needs_look\"><summary class=\"src-s\">can’t read the loop logs</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>the task folders: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the loop logs: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "needs_look",
+   "section": "needs_look",
+   "style": ""
+  },
+  {
+   "cls": "card-up_next span2",
+   "html": "<h3>Up next</h3><ul><li data-task=\"t-next\"><span class=\"t\">Otter holt census</span><span class=\"why\">Claude · on battery</span></li><li data-task=\"t-codex\"><span class=\"t\">Lynx den audit</span><span class=\"why\">Codex · lane limited</span></li></ul><details class=\"src ok\" data-src=\"up_next\"><summary class=\"src-s\">the task folders · under a minute old</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>the task folders: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "up_next",
+   "section": "up_next",
+   "style": ""
+  },
+  {
+   "cls": "card-sponsors span2",
+   "html": "<h3>KCLMSoc sponsors</h3><div class=\"none cant\">Can&#x27;t read the sponsor tracker export (Atlas/Clubs/KCLMSoc/Sponsor tracker.csv).</div><details class=\"src failed\" data-src=\"sponsors\"><summary class=\"src-s\">can’t read the sponsor tracker export</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd bad\"></i><span>the sponsor tracker export: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "sponsors",
+   "section": "sponsors",
+   "style": ""
+  },
+  {
+   "cls": "card-tree span4",
+   "html": "<h3>What to work on</h3><div class=\"tools\"><div class=\"seg\" data-filter><i class=\"slide\"></i><button type=\"button\" data-seg=\"all\" data-groups=\"[]\">All</button><button type=\"button\" data-seg=\"you\" data-groups=\"[&quot;you&quot;]\">Waiting on you</button><button type=\"button\" data-seg=\"orchestra\" data-groups=\"[&quot;orchestra&quot;]\">Orchestra</button><button type=\"button\" data-seg=\"reels\" data-groups=\"[&quot;reels&quot;]\">Reels</button><button type=\"button\" data-seg=\"roblox\" data-groups=\"[&quot;roblox&quot;]\">Roblox</button></div><span class=\"qn\" data-matches role=\"status\" aria-live=\"polite\" hidden></span><label class=\"qb\"><input class=\"q\" id=\"q\" type=\"search\" autocomplete=\"off\" placeholder=\"Filter\" aria-label=\"Filter tasks, projects and loops by text\"><kbd aria-hidden=\"true\">/</kbd></label></div><div class=\"tree\" style=\"--tree-n:2\"><ul data-group=\"you\"><li><span class=\"nd\">Waiting on you</span><ul><li data-run=\"hot\" data-group=\"Waiting on you\" data-text=\"Sign the heron permit\"><span class=\"nd s\"><i></i>Sign the heron permit</span></li></ul></li></ul><ul data-group=\"orchestra\"><li><span class=\"nd\">Orchestra</span><ul><li><span class=\"nd s\"><i></i>Queued <small>2</small></span><ul><li data-task=\"t-codex\" data-status=\"Queued\"><span class=\"nd s\"><i></i>Lynx den audit <small>Codex</small></span></li><li data-task=\"t-next\" data-status=\"Queued\"><span class=\"nd u\"><i></i>Otter holt census <small>Claude</small></span></li></ul></li><li><span class=\"nd u\"><i></i>Parked <small>1</small></span><ul><li data-task=\"t-parked\" data-status=\"Parked\"><span class=\"nd u\"><i></i>Badger sett repair <small>Claude</small></span></li></ul></li><li><span class=\"nd l\"><i></i>Drafts to approve <small>1</small></span><ul><li data-task=\"t-draft\" data-status=\"Drafts to approve\"><span class=\"nd l\"><i></i>Vole run sketch <small>Claude</small></span></li></ul></li></ul></li></ul></div><div class=\"none\" data-none hidden>no data yet</div><div class=\"leg\"><span class=\"nd u\"><i></i>urgent / parked</span><span class=\"nd s\"><i></i>open</span><span class=\"nd l\"><i></i>later</span><span class=\"nd d\"><i></i>done</span></div><details class=\"src failed\" data-src=\"tree\"><summary class=\"src-s\">can’t read the project roadmaps and repos</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>hot.md: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the task folders: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the project roadmaps and repos: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "tree",
+   "section": "tree",
+   "style": ""
+  },
+  {
+   "cls": "card-roadmaps span4",
+   "html": "<h3>Projects</h3><div class=\"none\">No projects listed (config: live.board.roadmaps.projects)</div><details class=\"src failed\" data-src=\"roadmaps\"><summary class=\"src-s\">can’t read the project roadmaps and repos · 1 more</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd bad\"></i><span>the project roadmaps and repos: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the loop logs: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "roadmaps",
+   "section": "roadmaps",
+   "style": ""
+  },
+  {
+   "cls": "card-loop span4",
+   "html": "<h3>Claude Code loop</h3><div class=\"none\">No loop listed (config: live.board.loop.projects)</div><details class=\"src failed\" data-src=\"loop\"><summary class=\"src-s\">can’t read the loop logs</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd bad\"></i><span>the loop logs: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "loop",
+   "section": "loop",
+   "style": ""
+  },
+  {
+   "cls": "card-today span2",
+   "html": "<h3>Today</h3><div class=\"why\">1 running · 2 done</div><ul><li data-today=\"running\" data-task=\"t-run\"><b>11:40</b><span class=\"t\">Heron nest survey</span><span class=\"why \">Orchestra · running</span></li><li data-today=\"done\" data-task=\"t-partial\"><b>09:50</b><span class=\"t\">Quartz import tidy</span><span class=\"why warn\">Orchestra · PARTIAL</span></li><li data-today=\"done\" data-task=\"t-pass\"><b>09:00</b><span class=\"t\">Zebra crossing repaint</span><span class=\"why ok\">Orchestra · PASS</span></li></ul><details class=\"src failed\" data-src=\"today\"><summary class=\"src-s\">can’t read the loop logs</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the loop logs: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "today",
+   "section": "today",
+   "style": ""
+  },
+  {
+   "cls": "card-dive span2",
+   "html": "<h3>Prof&#x27;s dive</h3><div class=\"dive\" data-dive style=\"--c:var(--accent)\"><div class=\"dv-head\"><span class=\"lstate\"><span class=\"sd idle\"></span>No dive yet today: 7 prompts, 25 s each</span><span class=\"cd sub\">no best depth yet</span><span class=\"lbtn dv-go\"><button type=\"button\" data-dive-act=\"start\" data-confirm=\"Start today&#x27;s dive?\n\n7 open prompts, 25 s each, one answer each. Prof marks each one from your notes as you go. One scored dive a day.\">Dive</button></span><a class=\"dv-link\" href=\"dive\">Full screen</a></div><div class=\"dv-stage\" data-dive-stage></div><div class=\"lsaid\" data-dive-said role=\"status\"></div></div>",
+   "key": "dive",
+   "section": "dive",
+   "style": ""
+  },
+  {
+   "cls": "card-activity span2",
+   "html": "<h3>Live activity</h3><details class=\"fold bare\" data-fold=\"activity\" open><summary class=\"mh\">The last 6 events</summary><ul id=\"feed\"><li><span class=\"t\">11:41</span><span>Prof gave an opinion (high confidence): Heron nest survey</span></li><li><span class=\"t\">11:40</span><span>Claude started: Heron nest survey</span></li><li><span class=\"t\">10:05</span><span>Codex limited until 15:00</span></li><li><span class=\"t\">09:31</span><span>Merged: Zebra crossing repaint</span></li><li><span class=\"t\">09:30</span><span>PASS: Zebra crossing repaint</span></li><li><span class=\"t\">09:00</span><span>Claude started: Zebra crossing repaint</span></li></ul></details><details class=\"src ok\" data-src=\"activity\"><summary class=\"src-s\">runner.log · under a minute old</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "activity",
+   "section": "activity",
+   "style": ""
+  },
+  {
+   "cls": "card-limits span2",
+   "html": "<h3>Limits &amp; resets</h3><div class=\"reset\" style=\"--c:#e8875b\"><b>Claude</b><div class=\"bar\"><i style=\"width:0%\"></i></div><span class=\"cd sub\">not limited</span></div><div class=\"reset\" style=\"--c:#a78bfa\"><b>Copilot</b><div class=\"bar\"><i style=\"width:0%\"></i></div><span class=\"cd bad\">until 17:00</span></div><div class=\"reset\" style=\"--c:#5fb3f2\"><b>Codex</b><div class=\"bar\"><i style=\"width:25%\"></i></div><span class=\"cd bad\">until 15:00</span></div><div class=\"reset\" style=\"--c:#4fd1a5\"><b>Prof</b><div class=\"bar\"><i style=\"width:0%\"></i></div><span class=\"cd sub\">not limited</span></div><div class=\"why allow\">Allowance (what the providers report)</div><div class=\"reset\" style=\"--c:#5fb3f2\"><b>Codex</b><div class=\"bar\"><i style=\"width:0%\"></i></div><span class=\"cd bad\">used up until 15:00 (from a reset record)</span></div><div class=\"why note\">Codex lane limited until 15:00</div><div class=\"reset\" style=\"--c:#e8875b\"><b>Claude</b><div class=\"bar\"><i style=\"width:0%\"></i></div><span class=\"cd sub\">remaining unknown · its logs report no allowance</span></div><details class=\"src failed\" data-src=\"limits\"><summary class=\"src-s\">can’t read the token ledger · 1 more</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the running tasks and lane slots: asked afresh at every build, no time of its own</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the token ledger: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the loop logs: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "limits",
+   "section": "limits",
+   "style": ""
+  },
+  {
+   "cls": "card-progress span2",
+   "html": "<h3>Progress</h3><div class=\"reset wide\" style=\"--c:var(--ok)\"><b>Tasks today</b><div class=\"bar\"><i style=\"width:20.0%\"></i></div><span class=\"cd\">1 of 5 done</span></div><div class=\"reset wide\" style=\"--c:#5fb3f2\"><b>Study notes written</b><div class=\"bar\"><i style=\"width:0%\"></i></div><span class=\"cd\">0 of 0 weeks</span></div><div class=\"reset wide\" style=\"--c:#e8875b\"><b>Spend today</b><div class=\"bar\"><i style=\"width:30.0%\"></i></div><span class=\"cd\">$17 of $58</span></div><details class=\"src ok\" data-src=\"progress\"><summary class=\"src-s\">sources · oldest under a minute (state.json)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>the spend table: asked afresh at every build, no time of its own</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "progress",
+   "section": "progress",
+   "style": ""
+  },
+  {
+   "cls": "card-local span4",
+   "html": "<h3>Local agents · on this laptop</h3><div class=\"local\"><div class=\"lt\"><div class=\"n\"><span class=\"sd run\"></span>Ollama</div><div class=\"s\">healthy</div><div class=\"m\">modelx:7b</div><div class=\"f\">3.0 GB in VRAM</div></div><div class=\"lt\"><div class=\"n\"><span class=\"sd \"></span>GPU</div><div class=\"s\">37% busy</div><div class=\"m\">5.0 / 8.0 GB VRAM</div></div><div class=\"lt\"><div class=\"n\"><span class=\"sd \"></span>Prof</div><div class=\"s\">1 consult(s) today</div><div class=\"f\">last 11:41 · high confidence</div></div><div class=\"lt\"><div class=\"n\"><span class=\"sd \"></span>Local evals</div><div class=\"s\">5 of 6 passed</div><div class=\"m\">modelx:7b 3/4 · modely:9b 2/2</div><div class=\"f\">last run 08:15</div></div><div class=\"lt\"><div class=\"n\"><span class=\"sd \"></span>Atrium digest</div><div class=\"s\">last saved 11:02</div></div></div><details class=\"src ok\" data-src=\"local\"><summary class=\"src-s\">sources · oldest under a minute (runner.log)</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>Ollama and the GPU: asked afresh at every build, no time of its own</span></div><div class=\"src-r\"><i class=\"sd \"></i><span>runner.log: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "local",
+   "section": "local",
+   "style": ""
+  },
+  {
+   "cls": "card-tokens span4",
+   "html": "<h3>Tokens spent</h3><div class=\"none cant\">can’t read the token ledger: file missing</div><div class=\"cells\"><div><div class=\"big mid\">7.2 Mil</div><div class=\"why\">today · 35.2k fresh</div></div><div><div class=\"big mid\">7.2 Mil</div><div class=\"why\">last 7 days</div></div><div><div class=\"big mid\">7.2 Mil</div><div class=\"why\">this month</div></div><div><div class=\"big mid\">7.2 Mil</div><div class=\"why\">all time · since 01 May (data from 02 May)</div></div></div><div class=\"why note\">Claude 7.2 Mil · Copilot n/a · Codex n/a · Prof n/a · most is cached re-reads; &quot;fresh&quot; = new tokens</div><details class=\"src failed\" data-src=\"tokens\"><summary class=\"src-s\">can’t read the token ledger</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-r\"><i class=\"sd bad\"></i><span>the token ledger: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "tokens",
+   "section": "tokens",
+   "style": ""
+  },
+  {
+   "cls": "card-credits span4",
+   "html": "<h3>Credits per task · today</h3><ul><li data-task=\"t-partial\"><span class=\"t\">Quartz import tidy</span><span class=\"why\">Copilot · tokens n/a · cost unknown</span></li><li data-task=\"t-pass\"><span class=\"t\">Zebra crossing repaint</span><span class=\"why\">Claude · 7.2 Mil tokens · $3.21</span></li></ul><details class=\"src ok\" data-src=\"credits\"><summary class=\"src-s\">state.json · under a minute old</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>state.json: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "credits",
+   "section": "credits",
+   "style": ""
+  },
+  {
+   "cls": "card-projects span2",
+   "html": "<h3>Active right now</h3><ul><li><b>Chuen</b><span>Kestrel box build is under way</span><span class=\"why\">14 Jun</span></li></ul><details class=\"src ok\" data-src=\"projects\"><summary class=\"src-s\">hot.md · under a minute old</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd \"></i><span>hot.md: written 18 Dec 00:03 · under a minute ago · read 12:00</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "projects",
+   "section": "projects",
+   "style": ""
+  },
+  {
+   "cls": "card-markets span2",
+   "html": "<h3>Markets</h3><div class=\"none\">No markets data yet · markets.json is written by the first snapshot</div><div class=\"none\">Markets snapshot: not run yet · the hub runs it by itself while it is open</div><details class=\"src failed\" data-src=\"markets\"><summary class=\"src-s\">can’t read markets.json</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd bad\"></i><span>markets.json: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "markets",
+   "section": "markets",
+   "style": ""
+  },
+  {
+   "cls": "card-funds span4",
+   "html": "<h3>Who&#x27;s trading what</h3><div class=\"none\">no data yet</div><details class=\"src failed\" data-src=\"funds\"><summary class=\"src-s\">can’t read funds.json</summary><div class=\"src-l\"><div class=\"src-r\"><i class=\"sd bad\"></i><span>funds.json: can’t read it (file missing) · not read since the hub started</span></div><div class=\"src-b\">card built 12:00 (the header’s time); the times above are its sources’ own</div></div></details>",
+   "key": "funds",
+   "section": "funds",
+   "style": ""
+  }
+ ],
+ "clock": {
+  "date": {
+   "day": "numeric",
+   "month": "long",
+   "weekday": "long"
+  },
+  "join": " · ",
+  "locale": "en-GB",
+  "tick_ms": 1000,
+  "time": {
+   "hour": "2-digit",
+   "minute": "2-digit"
+  }
+ },
+ "compact": {
+  "compact_at": "phone",
+  "first": [
+   "needs_look",
+   "roadmaps",
+   "loop"
+  ],
+  "storage_key": "atrium-opened",
+  "vars": {
+   "tap": "44px"
+  },
+  "widths": {
+   "narrow": 900,
+   "phone": 560
+  }
+ },
+ "cursor_cfg": {
+  "arrow_px": 13,
+  "glide_ms": 350,
+  "row_px": 26,
+  "tag_px": 10.5
+ },
+ "favicon": {
+  "arcs": [
+   "#e8875b",
+   "#a78bfa",
+   "#5fb3f2",
+   "#4fd1a5"
+  ],
+  "bg_bottom": "#0b0b0d",
+  "bg_top": "#2c2c2e",
+  "corner": 15,
+  "dot": "#16a34a",
+  "dot_r": 6,
+  "radius": 19,
+  "scheme": "light",
+  "size": 64,
+  "stroke": 6
+ },
+ "focus": {
+  "cards": [
+   "do_next",
+   "today",
+   "needs_look"
+  ],
+  "day_off": false,
+  "due": "li[data-today=\"due\"]",
+  "due_attr": "data-sg",
+  "due_card": "today",
+  "due_fallback": 1,
+  "folds": "details[data-fold], details[data-src], details.why-these",
+  "keep": "[data-focus-pick], [data-focus-due], li[data-today=\"failed\"], li[data-need-alert]",
+  "override": "boundary",
+  "pick": "li.sg.study",
+  "pick_card": "do_next",
+  "pick_fallback": "li.sg",
+  "rows": {
+   "do_next": "ul.do-next > li",
+   "needs_look": "ul.needs > li",
+   "today": "ul > li"
+  },
+  "slots": [
+   {
+    "from": "13:00",
+    "from_h": 13.0,
+    "to": "15:00",
+    "to_h": 15.0
+   },
+   {
+    "from": "17:00",
+    "from_h": 17.0,
+    "to": "19:00",
+    "to_h": 19.0
+   }
+  ],
+  "storage_key": "atrium-focus",
+  "words": {
+   "day_off": "none today, a day off",
+   "label_off": "Focus",
+   "label_on": "Focus until {to}",
+   "midnight": "midnight",
+   "no_slots": "none set",
+   "slot": "{from} to {to}",
+   "slots_join": ", ",
+   "title_hand_off": "Focus off by hand until {to}. Press to go back to your slots",
+   "title_hand_on": "Focus on by hand until {to}. Press to go back to your slots",
+   "title_off": "Study focus: only the study task, its deadline and what failed. Comes on by itself in your study slots ({slots})",
+   "title_slot": "In your study slot until {to}. Press to leave focus until then"
+  }
+ },
+ "header": "<div><div class=\"date\"><span id=\"clock\"></span><span class=\"sep\"> · </span><span id=\"verdict\" class=\"ok\">1 of 4 agents available · limited: Copilot, Codex</span><span id=\"stamp\"></span></div><h1 data-section=\"title\">Atrium hub</h1></div><div class=\"right\"><div class=\"pill\" data-section=\"pill\"><span class=\"dot ok\" id=\"dot\"></span><span>1 working · 0 stuck · on battery 64%</span><span id=\"state\"></span></div><button class=\"theme\" id=\"refresh\" type=\"button\" title=\"Pull fresh data now (key: r)\"><span class=\"spin\" aria-hidden=\"true\"></span><span class=\"lbl\">Refresh</span></button><button class=\"theme\" id=\"focus\" type=\"button\" aria-pressed=\"false\" title=\"Study focus: only the study task, its deadline and what failed. Comes on by itself in your study slots ({slots})\" aria-keyshortcuts=\"f\">Focus</button><button class=\"theme\" id=\"theme\" type=\"button\">Theme</button><button class=\"theme\" id=\"keyhelp\" type=\"button\" title=\"Keyboard shortcuts\" aria-keyshortcuts=\"?\">Keys</button></div>",
+ "ix": {
+  "count": {
+   "ms": 500,
+   "selector": ".rg .v, .big"
+  },
+  "expand": "[data-section=\"lane\"]",
+  "expand_rows": "[data-open]",
+  "filter": {
+   "default": "all",
+   "rows": ".tree li:not(:has(li)), [data-key=\"up_next\"] li, [data-key=\"credits\"] li, [data-key=\"today\"] li, [data-key=\"activity\"] li, [data-key=\"roadmaps\"] .proj, [data-key=\"loop\"] .proj",
+   "skip": "button, .lsaid, .more, details.fold",
+   "storage_key": "atrium-filter",
+   "words": {
+    "count": "{n} of {total} match",
+    "none": "Nothing matches \"{q}\""
+   }
+  },
+  "keyboard": {
+   "activate": [
+    "Enter",
+    " "
+   ],
+   "cycle": "Tab",
+   "editable": "input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])",
+   "focusable": "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex=\"-1\"])",
+   "help": [
+    {
+     "keys": [
+      "Tab",
+      "Shift+Tab"
+     ],
+     "text": "Move to the next or previous row, card or button"
+    },
+    {
+     "key": "activate",
+     "text": "Open the focused task row or card; a bullet asks before it runs"
+    },
+    {
+     "key": "close",
+     "text": "Close the drawer; in the filter, clear it"
+    },
+    {
+     "key": "filter",
+     "text": "Jump to the filter"
+    },
+    {
+     "key": "theme",
+     "text": "Switch the theme"
+    },
+    {
+     "key": "focus",
+     "text": "Turn the study focus view on or off"
+    },
+    {
+     "key": "refresh",
+     "text": "Refresh the data now"
+    },
+    {
+     "key": "gamemode",
+     "text": "Turn game mode on or off"
+    },
+    {
+     "key": "help",
+     "text": "Show these keys"
+    }
+   ],
+   "ids": [
+    "id",
+    "data-task",
+    "data-open",
+    "data-seg",
+    "data-loop-act",
+    "data-loop-key",
+    "data-suggest",
+    "data-id",
+    "data-run-task",
+    "data-text",
+    "data-fold",
+    "data-today",
+    "data-key"
+   ],
+   "key_names": {
+    " ": "Space",
+    "Enter": "Enter",
+    "Escape": "Esc",
+    "Shift+Tab": "Shift+Tab",
+    "Tab": "Tab"
+   },
+   "native": "a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable=\"false\"])",
+   "rows": "[data-task], li[data-run]",
+   "scopes": "#grid > [data-key], #top, #legend",
+   "words": {
+    "drawer": "Task details",
+    "or": " / ",
+    "title": "Keyboard shortcuts"
+   }
+  },
+  "keys": {
+   "close": "Escape",
+   "filter": "/",
+   "focus": "f",
+   "help": "?",
+   "refresh": "r",
+   "theme": "t"
+  },
+  "path": "/task",
+  "rows": "[data-task]",
+  "tips": [
+   {
+    "selector": "[data-ring=\"pass\"]",
+    "text": "Runs that ended PASS today, out of every run that finished today."
+   },
+   {
+    "selector": "[data-ring=\"slots\"]",
+    "text": "Lane slots running a task right now, out of the slots Orchestra may use."
+   },
+   {
+    "selector": "[data-ring=\"ready\"]",
+    "text": "Agents that are neither limited nor down, out of the agents configured."
+   },
+   {
+    "selector": "[data-ring=\"spend\"]",
+    "text": "Today's notional cost of Orchestra's runs, against the daily cap."
+   },
+   {
+    "selector": "[data-key=\"tokens\"] .cells > div:nth-child(1)",
+    "text": "Every token counted today: input, output, cache reads and cache writes. Fresh = input + output only."
+   },
+   {
+    "selector": "[data-key=\"tokens\"] .cells > div:nth-child(2)",
+    "text": "The same count over the last week, today included."
+   },
+   {
+    "selector": "[data-key=\"tokens\"] .cells > div:nth-child(3)",
+    "text": "The same count since the first of this month."
+   },
+   {
+    "selector": "[data-key=\"tokens\"] .cells > div:nth-child(4)",
+    "text": "The same count since the all-time start date; the records may begin later."
+   }
+  ],
+  "vars": {
+   "drawer": "260ms",
+   "drawer-w": "460px",
+   "expand": "240ms",
+   "feed": "500ms",
+   "hover": "160ms",
+   "page-max": "1560px",
+   "pill": "280ms",
+   "ring": "700ms",
+   "tip": "120ms",
+   "tip-wait": "350ms",
+   "title-lines": "3",
+   "tree-col": "340px"
+  },
+  "words": {
+   "close": "Close · Esc",
+   "failed": "Could not read this task",
+   "loading": "Reading…"
+  }
+ },
+ "layout": {
+  "columns": {
+   "narrow": 2,
+   "phone": 1,
+   "wide": 4
+  },
+  "count": {
+   "do_next": {
+    "inner": "ul.do-next",
+    "items": "ul.do-next > li",
+    "max": 4,
+    "min": 1,
+    "per": 1
+   }
+  },
+  "default_width": "wide",
+  "fill": true,
+  "fit": true,
+  "light": {
+   "chars": 160,
+   "except": [
+    "tree",
+    "cursors",
+    "dive"
+   ],
+   "skip": "h3, details[data-src], .sg-mode",
+   "span": 1
+  },
+  "on": true,
+  "rings": {
+   "columns": {
+    "narrow": 2,
+    "phone": 1,
+    "wide": 5
+   },
+   "join": " · ",
+   "lead": "{idle}",
+   "quiet_span": 2,
+   "text": "{value} {label}"
+  },
+  "row_px": 4,
+  "spans": {
+   "span2": 2,
+   "span4": 4
+  }
+ },
+ "legend": "<span class=\"lk\"><i class=\"sd \"></i>ok or running</span><span class=\"lk\"><i class=\"sd warn\"></i>waiting</span><span class=\"lk\"><i class=\"sd bad\"></i>needs a look</span><span class=\"lk\"><i class=\"sd idle\"></i>idle</span>",
+ "look": {
+  "bars": ".bar i",
+  "vars": {
+   "alert-edge": "48%",
+   "alert-fill": "4%",
+   "bar-h": "8px",
+   "btn-h": "32px",
+   "chev": "6px",
+   "chev-drop": "3px",
+   "chev-stroke": "1.5px",
+   "col-name": "88px",
+   "col-name-wide": "152px",
+   "col-proj": "220px",
+   "col-time": "56px",
+   "col-val": "112px",
+   "col-val-wide": "232px",
+   "corner": "squircle",
+   "corner-scale": "1.45",
+   "ctl-h": "36px",
+   "dot": "8px",
+   "dot-drop": ".42em",
+   "ease": "cubic-bezier(.22,1,.36,1)",
+   "ease-tick": "linear",
+   "focus-w": "2px",
+   "font": "\"Segoe UI Variable Text\", \"Segoe UI Variable\", \"Segoe UI\", -apple-system, \"SF Pro Text\", system-ui, sans-serif",
+   "fs-big": "40px",
+   "fs-lg": "16px",
+   "fs-md": "14px",
+   "fs-sm": "13px",
+   "fs-title": "28px",
+   "fs-xl": "20px",
+   "fs-xs": "12px",
+   "fw": "400",
+   "fw-bold": "600",
+   "fw-mid": "500",
+   "hair": "1px",
+   "head-min": "360px",
+   "icon": "16px",
+   "lane-h": "152px",
+   "lh": "1.45",
+   "lh-tight": "1.15",
+   "lift": "0 1px 2px",
+   "lift-drawer": "-16px 0 48px",
+   "lift-float": "0 8px 24px",
+   "mono": "\"Cascadia Mono\", ui-monospace, \"SF Mono\", Consolas, monospace",
+   "nudge": "2px",
+   "press": ".98",
+   "prog-h": "4px",
+   "pulse-r": "6px",
+   "q-w": "208px",
+   "rad-card": "16px",
+   "rad-ctl": "10px",
+   "rad-key": "4px",
+   "rad-row": "8px",
+   "rad-tag": "6px",
+   "ring": "64px",
+   "rise": "6px",
+   "row-h": "36px",
+   "small-drop": ".08em",
+   "sp-1": "4px",
+   "sp-2": "8px",
+   "sp-3": "12px",
+   "sp-4": "16px",
+   "sp-5": "20px",
+   "sp-6": "24px",
+   "sp-8": "32px",
+   "t-fast": "160ms",
+   "t-fill": "600ms",
+   "t-pulse": "1800ms",
+   "t-tick": "1000ms",
+   "tile-h": "120px",
+   "tip-w": "280px",
+   "today-title-max": "50%",
+   "track-big": "-0.02em"
+  }
+ },
+ "rings": "<div class=\"w rg\" data-ring=\"pass\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--ok)\" stroke-linecap=\"round\" stroke-dasharray=\"47.1 94.2\"/></svg><div><div class=\"v\">50%</div><div class=\"l\">run pass rate today · 1 of 2 runs</div></div></div><div class=\"w rg\" data-ring=\"slots\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--accent-text)\" stroke-linecap=\"round\" stroke-dasharray=\"31.1 94.2\"/></svg><div><div class=\"v\">1 of 3</div><div class=\"l\">slots in use</div></div></div><div class=\"w rg\" data-ring=\"ready\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--accent-text)\" stroke-linecap=\"round\" stroke-dasharray=\"23.6 94.2\"/></svg><div><div class=\"v\">1 of 4</div><div class=\"l\">agents ready</div></div></div><div class=\"w rg\" data-ring=\"spend\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--accent-text)\" stroke-linecap=\"round\" stroke-dasharray=\"28.3 94.2\"/></svg><div><div class=\"v\">$17</div><div class=\"l\">of $58 today · notional</div></div></div><div class=\"rg-quiet\" data-ring-quiet data-span=\"2\"><span class=\"sd idle\"></span><span class=\"t\">no loops configured</span></div>",
+ "running_n": 1,
+ "theme": {
+  "clear": {
+   "accent": "#4c5fe8",
+   "accent-text": "#9db0ff",
+   "bad": "#f87171",
+   "bad-text": "#fca5a5",
+   "bg": "#05070f",
+   "bg-image": "radial-gradient(1100px 640px at 12% -10%, rgba(64,88,200,.28), transparent 62%), linear-gradient(180deg, #0a0f24, #05070f)",
+   "blur": "22px",
+   "card": "rgba(255,255,255,.035)",
+   "card-border": "rgba(255,255,255,.10)",
+   "edge": "rgba(255,255,255,.24)",
+   "hover": "rgba(255,255,255,.06)",
+   "later": "#4a5280",
+   "line": "rgba(255,255,255,.08)",
+   "ok": "#34d399",
+   "on-accent": "#ffffff",
+   "on-lane": "#14141a",
+   "panel": "#0c1128",
+   "scrim": "rgba(2,4,12,.6)",
+   "shadow": "rgba(0,0,0,0)",
+   "shadow-float": "rgba(0,0,0,.45)",
+   "sub": "#b3bbdb",
+   "text": "#e8ecff",
+   "warn": "#fbbf24"
+  },
+  "dark": {
+   "accent": "#1f6feb",
+   "accent-text": "#6ea8ff",
+   "bad": "#e5484d",
+   "bad-text": "#f2555a",
+   "bg": "#141415",
+   "card": "#19191b",
+   "card-border": "rgba(237,237,237,.08)",
+   "edge": "rgba(237,237,237,.24)",
+   "hover": "rgba(255,255,255,.05)",
+   "later": "#5a5a5f",
+   "line": "rgba(237,237,237,.08)",
+   "ok": "#4cc38a",
+   "on-accent": "#ffffff",
+   "on-lane": "#14141a",
+   "panel": "#232325",
+   "scrim": "rgba(0,0,0,.55)",
+   "shadow": "rgba(0,0,0,0)",
+   "shadow-float": "rgba(0,0,0,.45)",
+   "sub": "#a1a1a6",
+   "text": "#ededed",
+   "warn": "#f5a524"
+  },
+  "light": {
+   "accent": "#0066d6",
+   "accent-text": "#0066d6",
+   "bad": "#dc2626",
+   "bad-text": "#b91c1c",
+   "bg": "#f4f4f5",
+   "card": "#ffffff",
+   "card-border": "rgba(23,23,23,.08)",
+   "edge": "rgba(23,23,23,.24)",
+   "hover": "rgba(0,0,0,.04)",
+   "later": "#b4b4b9",
+   "line": "rgba(23,23,23,.08)",
+   "ok": "#16a34a",
+   "ok-text": "#15803d",
+   "on-accent": "#ffffff",
+   "on-lane": "#14141a",
+   "panel": "#ffffff",
+   "scrim": "rgba(0,0,0,.28)",
+   "shadow": "rgba(0,0,0,.05)",
+   "shadow-float": "rgba(0,0,0,.10)",
+   "sub": "#525252",
+   "text": "#171717",
+   "warn": "#d97706",
+   "warn-text": "#b45309"
+  },
+  "midnight": {
+   "accent": "#4458e6",
+   "accent-text": "#9db0ff",
+   "bad": "#f87171",
+   "bad-text": "#fca5a5",
+   "bg": "#070b1a",
+   "bg-image": "radial-gradient(1100px 620px at 12% -12%, rgba(70,96,255,.26), transparent 62%), linear-gradient(180deg, #0b1230 0%, #070b1a 65%)",
+   "blur": "14px",
+   "card": "rgba(20,28,62,.55)",
+   "card-border": "rgba(130,150,255,.16)",
+   "edge": "rgba(140,160,255,.42)",
+   "hover": "rgba(130,150,255,.1)",
+   "later": "#4a5280",
+   "line": "rgba(120,140,255,.16)",
+   "ok": "#34d399",
+   "on-accent": "#ffffff",
+   "on-lane": "#14141a",
+   "panel": "#0e1533",
+   "scrim": "rgba(3,6,18,.6)",
+   "shadow": "rgba(0,0,0,0)",
+   "shadow-float": "rgba(0,0,0,.45)",
+   "sub": "#a3abcf",
+   "text": "#e8ecff",
+   "warn": "#fbbf24"
+  },
+  "violet": {
+   "accent": "#6d28d9",
+   "accent-text": "#6d28d9",
+   "bad": "#dc2626",
+   "bad-text": "#b91c1c",
+   "bg": "#f6f3ff",
+   "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.34), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.30), transparent 62%), linear-gradient(180deg, #f8f5ff, #efe9ff)",
+   "blur": "18px",
+   "card": "rgba(255,255,255,.68)",
+   "card-border": "rgba(124,58,237,.14)",
+   "edge": "rgba(109,40,217,.38)",
+   "hover": "rgba(124,58,237,.06)",
+   "later": "#bdb3d6",
+   "line": "rgba(91,33,182,.10)",
+   "ok": "#16a34a",
+   "ok-text": "#15803d",
+   "on-accent": "#ffffff",
+   "on-lane": "#14141a",
+   "panel": "#ffffff",
+   "scrim": "rgba(30,22,51,.30)",
+   "shadow": "rgba(76,29,149,.06)",
+   "shadow-float": "rgba(76,29,149,.16)",
+   "sub": "#574a73",
+   "text": "#1e1633",
+   "warn": "#d97706",
+   "warn-text": "#b45309"
+  }
+ },
+ "theme_cycle": [
+  "violet",
+  "clear",
+  "midnight",
+  "light",
+  "dark"
+ ],
+ "theme_default": "violet",
+ "theme_storage_key": "atrium-theme-3",
+ "title": "Atrium hub",
+ "verdict": {
+  "level": "ok",
+  "pill": "1 working · 0 stuck · on battery 64%",
+  "text": "1 of 4 agents available · limited: Copilot, Codex"
+ },
+ "words": {
+  "timer": "{elapsed} elapsed",
+  "timer_limit": "{elapsed} elapsed · of {limit} min limit"
+ }
+}
