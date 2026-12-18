@@ -39,18 +39,20 @@ def _title(p: Path) -> str:
         return p.stem
 
 
-def build() -> str:
-    state = R.load_state()
-    now = R.now()
-    out = [f"## STATE NOW", f"_generated {now.isoformat(sep=' ', timespec='minutes')} by orchestra/state_now.py — do not edit by hand_", ""]
+def _header(now: dt.datetime) -> list[str]:
+    return ["## STATE NOW",
+            f"_generated {now.isoformat(sep=' ', timespec='minutes')} by orchestra/state_now.py — do not edit by hand_", ""]
 
+
+def _campaign_section() -> list[str]:
     try:
         line = R.campaign.campaign_line(R.REVIEW, rules=R.C.get("standing_campaigns") if R.aftercare_on() else None)
     except Exception as e:  # a bad campaign file must not take STATE NOW down with it
         line = f"**Sprint:** (campaign line failed: {e})"
-    if line:
-        out += [line, ""]
+    return [line, ""] if line else []
 
+
+def _running_section() -> list[str]:
     running = "nothing"
     if R.LOCK_FILE.exists():
         try:
@@ -58,8 +60,10 @@ def build() -> str:
             running = f"{lk.get('task', '(starting)')} since {lk.get('since', '?')}"
         except json.JSONDecodeError:
             running = "(lock file unreadable)"
-    out += ["**Running:** " + running, ""]
+    return ["**Running:** " + running, ""]
 
+
+def _limited_lanes_section(state: dict) -> list[str]:
     limited = []
     for lane in sorted(state.get("lanes", {})):
         until = R.lane_limited(state, lane)
@@ -67,8 +71,11 @@ def build() -> str:
             fb = (R.C.get("lane_fallback", {"codex": "claude"}) or {}).get(lane)
             limited.append(f"{lane} until {until.isoformat(sep=' ', timespec='minutes')}"
                            + (f" (tasks fall back to {fb} unless Lane-Fixed)" if fb else ""))
-    out += ["**Limited lanes:** " + ("; ".join(limited) or "none"), ""]
+    return ["**Limited lanes:** " + ("; ".join(limited) or "none"), ""]
 
+
+def _master_and_branch_section() -> list[str]:
+    out = []
     master = R.master_health.state_line(R)  # red master holds every task but bug fixes (audit 10 Nov, H1)
     if master:
         out += [master, ""]
@@ -78,31 +85,45 @@ def build() -> str:
             out += [f"**Default branch:** {off}: no dispatch and no merge until it is switched back", ""]
     except Exception as e:  # git trouble must never break STATE NOW
         out += [f"**Default branch:** unknown ({e})", ""]
+    return out
 
+
+def _allowance_section(state: dict) -> list[str]:
     try:  # the allowance plan (orchestra/allowance.py): left, next reset, held / conserved / spent down
         rows = R.allowance_rows(state)
-        out += ["**Allowance:** " + ("; ".join(f"{a['why']} [{a['mode']}]" for a in rows) or "no model"), ""]
+        return ["**Allowance:** " + ("; ".join(f"{a['why']} [{a['mode']}]" for a in rows) or "no model"), ""]
     except Exception as e:  # never break STATE NOW
-        out += [f"**Allowance:** unknown ({e})", ""]
+        return [f"**Allowance:** unknown ({e})", ""]
 
+
+def _power_section() -> list[str]:
     try:
         import power
-        out += ["**Power:** " + power.describe(power.power_status(), R.C), ""]
+        return ["**Power:** " + power.describe(power.power_status(), R.C), ""]
     except Exception as e:  # a power reading must never break STATE NOW
-        out += [f"**Power:** unknown ({e})", ""]
+        return [f"**Power:** unknown ({e})", ""]
+
+
+def _power_override_section(now: dt.datetime) -> list[str]:
     try:  # a one-task battery override, pending or just used (power.py allow-once)
         import power
         ov = power.override_line(R.REVIEW, R.C, now)
-        if ov:
-            out += [power.text(R.C, "state_now_label") + ov, ""]
+        return [power.text(R.C, "state_now_label") + ov, ""] if ov else []
     except Exception as e:  # a bad grant file must never break STATE NOW
-        out += [f"**Battery override:** unreadable ({e})", ""]
+        return [f"**Battery override:** unreadable ({e})", ""]
 
+
+def _parked_waiting() -> list[str]:
     waiting = []
     for why in sorted(R.PARKED.glob("*.why.txt")) if R.PARKED.exists() else []:
         slug = why.name[: -len(".why.txt")]
         reason = why.read_text(encoding="utf-8").strip().split(" ", 1)[-1]
         waiting.append(f"- {_title(R.PARKED / (slug + '.md'))} — {reason}")
+    return waiting
+
+
+def _merge_waiting_lines(state: dict) -> list[str]:
+    waiting = []
     try:
         R.drop_landed(state)  # a branch since merged (or gone) leaves the list
     except Exception as e:  # git trouble must not take STATE NOW down; list them as before
@@ -111,6 +132,11 @@ def build() -> str:
         m = ts.get("merge", "")
         if R.merge_waiting(m):  # another repo's branch (config repos) is named with its repo
             waiting.append(f"- merge `review/{slug}`" + (f" in repo {ts['repo']}" if ts.get("repo") else "") + f" — {m}")
+    return waiting
+
+
+def _run_flag_lines(state: dict) -> list[str]:
+    waiting = []
     for slug, ts in state.get("tasks", {}).items():
         last = (ts.get("history") or [{}])[-1]
         if last.get("denied"):
@@ -123,34 +149,54 @@ def build() -> str:
             waiting.append(f"- `{slug}`: the guard hook never fired in its run — check `claude --settings` still loads hooks")
         if str(last.get("premise", "")).lower().startswith("wrong"):
             waiting.append(f"- `{slug}`: report says the task's premise was {last['premise']}")
-    out += ["**Waiting on Chuen:**"] + (waiting or ["- nothing"]) + [""]
+    return waiting
 
+
+def _waiting_section(state: dict) -> list[str]:
+    waiting = _parked_waiting() + _merge_waiting_lines(state) + _run_flag_lines(state)
+    return ["**Waiting on Chuen:**"] + (waiting or ["- nothing"]) + [""]
+
+
+def _queue_section(state: dict) -> list[str]:
     queue = R.load_queue() if R.QUEUE.exists() else []
-    out.append(f"**Open queue:** {len(queue)} task(s)")
+    out = [f"**Open queue:** {len(queue)} task(s)"]
     for t in queue[:10]:
         ts = state.get("tasks", {}).get(t.slug, {})
         why = R.why_not_runnable(t, state) or "runnable"
         repo = R.repos.name_of(t.fields, R.C)
         out.append(f"- [{t.priority}/{t.kind}{', repo ' + repo if repo else ''}] {t.title} — "
                    f"attempts {ts.get('attempts', 0)}, {why}")
-    out.append("")
+    return out + [""]
 
+
+def _closed_section(now: dt.datetime) -> list[str]:
     closed = []
     for day in (now.date(), now.date() - dt.timedelta(days=1)):
         d = R.ARCHIVE / day.isoformat()
         if d.exists():
             closed += [f"- {day.isoformat()}: {_title(p)}" for p in sorted(d.glob("*.md"))
                        if not p.name.endswith(".report.md") and _is_task(p)]
-    out += ["**Closed (today + yesterday):**"] + (closed or ["- nothing"]) + [""]
+    return ["**Closed (today + yesterday):**"] + (closed or ["- nothing"]) + [""]
 
+
+def _usage_lines(state: dict) -> list[str]:
     u = R.today_usage(state)
     total = u["work_s"] + u["maint_s"]
     share = f"{100 * u['maint_s'] / total:.0f}%" if total else "n/a"
-    out.append(f"**Today's runtime:** {u['work_s'] // 60} min his work, {u['maint_s'] // 60} min "
-               f"maintenance (maintenance share {share}, cap {int(R.C['maint_share'] * 100)}%)")
     est = f", {u['estimated_runs']} run(s) estimated because they were killed before reporting" if u["estimated_runs"] else ""
-    out.append(f"**Spend today:** ${u['cost_usd']:.2f} of the ${R.C['daily_spend_cap_usd']:.2f} cap{est}. "
-               "From claude's own cost figures; check the real balance in the dashboards now and then.")
+    return [f"**Today's runtime:** {u['work_s'] // 60} min his work, {u['maint_s'] // 60} min "
+            f"maintenance (maintenance share {share}, cap {int(R.C['maint_share'] * 100)}%)",
+            f"**Spend today:** ${u['cost_usd']:.2f} of the ${R.C['daily_spend_cap_usd']:.2f} cap{est}. "
+            "From claude's own cost figures; check the real balance in the dashboards now and then."]
+
+
+def build() -> str:
+    state = R.load_state()
+    now = R.now()
+    out = (_header(now) + _campaign_section() + _running_section() + _limited_lanes_section(state)
+           + _master_and_branch_section() + _allowance_section(state) + _power_section()
+           + _power_override_section(now) + _waiting_section(state) + _queue_section(state)
+           + _closed_section(now) + _usage_lines(state))
     return "\n".join(out) + "\n"
 
 
