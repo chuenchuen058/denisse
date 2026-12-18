@@ -39,9 +39,10 @@ def main_checkout(root: Path = ROOT) -> Path:
     return Path(common).parent if r.returncode == 0 and common else root
 
 
-def git_merges(root: Path, since: dt.datetime) -> list[tuple[str, dt.datetime, str]]:
-    """(hash, committer time, subject) of every merge commit since `since`."""
-    r = subprocess.run(["git", "log", "--merges", f"--since={since.isoformat()}",
+def git_merges(root: Path, since: dt.datetime, until: dt.datetime | None = None) -> list[tuple[str, dt.datetime, str]]:
+    """(hash, committer time, subject) of every merge commit in [since, until]; no upper bound when until is None."""
+    bound = [f"--until={until.isoformat()}"] if until else []
+    r = subprocess.run(["git", "log", "--merges", f"--since={since.isoformat()}", *bound,
                         f"--format=%H{SEP}%cI{SEP}%s"], cwd=root, capture_output=True, text=True,
                        encoding="utf-8", timeout=120, check=True)
     out = []
@@ -51,13 +52,13 @@ def git_merges(root: Path, since: dt.datetime) -> list[tuple[str, dt.datetime, s
     return out
 
 
-def orchestra_prs(merges, cfg: dict, branch_prefix: str, since: dt.datetime) -> list[dict]:
+def orchestra_prs(merges, cfg: dict, branch_prefix: str, since: dt.datetime, until: dt.datetime | None = None) -> list[dict]:
     """The PR merges that came from Orchestra: subject matches and the branch starts with the prefix."""
     rx = re.compile(cfg["merge_subject_regex"])
     prs = []
     for h, when, subject in merges:
         m = rx.match(subject)
-        if not m or not m.group("branch").startswith(branch_prefix) or when < since:
+        if not m or not m.group("branch").startswith(branch_prefix) or when < since or (until and when > until):
             continue
         prs.append({"hash": h, "when": when, "pr": int(m.group("pr")),
                     "slug": m.group("branch")[len(branch_prefix):]})
@@ -165,7 +166,7 @@ def readme_merge_total(readme: str, cfg: dict) -> int | None:
 def build(cfg: dict, root: Path, end: dt.datetime) -> tuple[str, int]:
     since = end - dt.timedelta(days=cfg["window_days"])
     prefix = json.loads((HERE / "config.json").read_text(encoding="utf-8")).get("pr_branch_prefix", "orchestra/")
-    prs = orchestra_prs(git_merges(root, since), cfg, prefix, since)
+    prs = orchestra_prs(git_merges(root, since, end), cfg, prefix, since, end)
     state_path = main_checkout(root) / cfg["state_relative"]
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
