@@ -616,30 +616,30 @@ def _allowance() -> dict:
         return {}
 
 
-def _usage(running: list[dict]) -> list[dict]:
-    """One row per model: can it take work now, and what it did today, plus Orchestra's
-    allowance plan for the lane (allowance_*: estimated % left, next reset, held / conserve /
-    spend / spread; None where it has no model or reading)."""
-    c = _c()
-    words = c["usage_status"]
-    limit_re = re.compile(c["limit_pattern"], re.I)
-    st = _state()
-    today = dt.date.today().isoformat()
-    slots = _slots()
-    per = {}
+_NO_RUNS = {"runs": 0, "pass": 0, "minutes": 0.0, "cost": 0.0, "last": ""}
+
+
+def _runs_today(st: dict, today: str) -> dict[str, dict]:
+    """lane -> what its tasks did today, from the state's task histories."""
+    per: dict[str, dict] = {}
     for ts in st.get("tasks", {}).values():
         for h in ts.get("history", []):
             if not str(h.get("end", "")).startswith(today):
                 continue
-            p = per.setdefault(h.get("lane", "?"), {"runs": 0, "pass": 0, "minutes": 0.0, "cost": 0.0, "last": ""})
+            p = per.setdefault(h.get("lane", "?"), dict(_NO_RUNS))
             p["runs"] += 1
             p["pass"] += h.get("result") == "PASS"
             p["minutes"] += h.get("seconds", 0) / 60
             p["cost"] += _cost_num(h.get("spent", ""))
             p["last"] = max(p["last"], str(h.get("end", ""))[11:16])
-    # last limit message seen in each lane's most recent logs
-    limits, said = {}, {}  # said: lane -> the reset its limit message gives, still ahead
-    now = dt.datetime.now()
+    return per
+
+
+def _log_limits(st: dict, c: dict, now: dt.datetime, limits: dict, said: dict) -> None:
+    """The last limit message seen in each lane's most recent logs, into limits (lane -> words)
+    and said (lane -> the reset its message gives, still ahead)."""
+    words = c["usage_status"]
+    limit_re = re.compile(c["limit_pattern"], re.I)
     for log in sorted((REVIEW / "reports").glob("*.lane.log"), key=lambda p: p.stat().st_mtime)[-c["lane_logs"]:]:
         try:
             tail = tail_chars(log, c["lane_log_chars"])
@@ -670,7 +670,11 @@ def _usage(running: list[dict]) -> list[dict]:
             else:
                 said.pop(lane, None)
             limits[lane] = words["until"].format(time=m.group(2).strip()) if m.group(2) else m.group(1)
-    # the runner's own record (orchestra: "LIMITED <slug> lane=<lane> until <time>")
+
+
+def _runner_limits(c: dict, today: str, now: dt.datetime, limits: dict, said: dict) -> None:
+    """The runner's own record (orchestra: "LIMITED <slug> lane=<lane> until <time>"), today's."""
+    words = c["usage_status"]
     try:
         for l in tail_lines(REVIEW / "runner.log", c["runner_log_lines"]):
             m = re.match(r"^(\S+) LIMITED \S+ lane=(\w+) until (\S+ )?(\d{1,2}:\d{2})", l)
@@ -689,42 +693,78 @@ def _usage(running: list[dict]) -> list[dict]:
                 limits[m.group(2)] = words["until"].format(time=m.group(4))
     except OSError:
         pass
+
+
+def _lane_limits(st: dict, c: dict, now: dt.datetime, today: str) -> tuple[dict, dict, dict]:
+    """(limits, said, resets): lane -> limit words, lane -> the reset a log or runner line gave,
+    lane -> the reset in the runner's state. Logs first, then runner.log, then the state."""
+    limits, said = {}, {}
+    _log_limits(st, c, now, limits, said)
+    _runner_limits(c, today, now, limits, said)
     # the runner's own record wins: it is what dispatch obeys (11 Nov 2026: a Codex limit hit
     # on 10 Nov until 12:08 on the 11th showed "available", as runner.log was read for today only)
     resets = lane_limits(st)
     for lane, until in resets.items():
         fmt = c["until_format"] if until.date() == dt.date.today() else c["until_day_format"]
-        limits[lane] = words["until"].format(time=until.strftime(fmt))
-    busy = {}
+        limits[lane] = c["usage_status"]["until"].format(time=until.strftime(fmt))
+    return limits, said, resets
+
+
+def _busy_lanes(running: list[dict]) -> dict[str, int]:
+    busy: dict[str, int] = {}
     for r in running:
         if r["task"]:  # idle slot rows don't count
             busy[r["lane"]] = busy.get(r["lane"], 0) + 1
-    o = c["ollama"]
+    return busy
+
+
+def _ollama_status(o: dict) -> str:
+    """What the local model server says it has loaded: words from config, down if unreachable."""
     try:
         import urllib.request
         with urllib.request.urlopen(o["url"], timeout=o["timeout_s"]) as resp:
             loaded = [m.get("name") for m in json.loads(resp.read()).get("models", [])]
-        local = o["loaded"].format(models=", ".join(loaded)) if loaded else o["empty"]
+        return o["loaded"].format(models=", ".join(loaded)) if loaded else o["empty"]
     except Exception:
-        local = o["down"]
+        return o["down"]
+
+
+def _lane_status(u: dict, c: dict, local: str, limits: dict, busy: dict, n_slots: int) -> str:
+    words = c["usage_status"]
+    lane = u["lane"]
+    if u.get("source") == "ollama":
+        return local
+    if u.get("status"):
+        return u["status"]
+    if lane in limits:
+        return words["limited"].format(limit=limits[lane])
+    if busy.get(lane):
+        return words["working"].format(busy=busy[lane], slots=n_slots)
+    return words["available"]
+
+
+def _usage(running: list[dict]) -> list[dict]:
+    """One row per model: can it take work now, and what it did today, plus Orchestra's
+    allowance plan for the lane (allowance_*: estimated % left, next reset, held / conserve /
+    spend / spread; None where it has no model or reading)."""
+    c = _c()
+    st = _state()
+    today = dt.date.today().isoformat()
+    slots = _slots()
+    per = _runs_today(st, today)
+    limits, said, resets = _lane_limits(st, c, dt.datetime.now(), today)
+    busy = _busy_lanes(running)
+    local = _ollama_status(c["ollama"])
     exam_rates = _exam_pass_rates()
     plan = _allowance()
     bad = tuple(c["bad_status_prefixes"])
     rows = []
     for u in c["usage"]:
         lane = u["lane"]
-        p = per.get(lane, {"runs": 0, "pass": 0, "minutes": 0.0, "cost": 0.0, "last": ""})
+        p = per.get(lane, _NO_RUNS)
         n_slots = int(slots.get(lane, 0)) if u.get("slots") else 0
-        if u.get("source") == "ollama":
-            status = local
-        elif u.get("status"):
-            status = u["status"]
-        elif lane in limits:
-            status = words["limited"].format(limit=limits[lane])
-        elif busy.get(lane):
-            status = words["working"].format(busy=busy[lane], slots=n_slots)
-        else:
-            status = words["available"]
+        status = _lane_status(u, c, local, limits, busy, n_slots)
+        pl = plan.get(lane) or {}
         rows.append({"model": u["label"], "lane": lane, "status": status, "plan": u["plan"],
                      "busy": busy.get(lane, 0), "slots": n_slots, "runs_today": p["runs"],
                      "passed_today": p["pass"], "minutes_today": round(p["minutes"]),
@@ -734,11 +774,11 @@ def _usage(running: list[dict]) -> list[dict]:
                      "limited_until": (_iso_local(resets[lane]) if lane in resets
                                        else _iso_local(said[lane]) if lane in said and lane in limits
                                        else "") if not u.get("status") else "",
-                     "allowance_left_pct": (plan.get(lane) or {}).get("left_pct"),
-                     "allowance_window": (plan.get(lane) or {}).get("window"),
-                     "allowance_resets": (plan.get(lane) or {}).get("resets"),
-                     "allowance_plan": (plan.get(lane) or {}).get("mode"),
-                     "allowance_why": (plan.get(lane) or {}).get("why"),
+                     "allowance_left_pct": pl.get("left_pct"),
+                     "allowance_window": pl.get("window"),
+                     "allowance_resets": pl.get("resets"),
+                     "allowance_plan": pl.get("mode"),
+                     "allowance_why": pl.get("why"),
                      "state": ("bad" if status.startswith(bad)
                                else "busy" if busy.get(lane) else "ok")})
     return rows
