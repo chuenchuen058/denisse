@@ -54,6 +54,7 @@ import traceback
 import uuid
 import dataclasses
 from dataclasses import dataclass
+from types import SimpleNamespace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -4226,13 +4227,17 @@ def _record_crash(state: dict, task: Task, e: BaseException) -> None:
         log(f"could not record the crash for {task.slug}: {e2!r}")
 
 
-def _tick(dry_run: bool = False) -> str:
-    if gamemode.is_on(REVIEW):  # first: Chuen is playing, so no git, no lanes, no reconcile, no autopilot
-        if dry_run:
-            print(f"would run: nothing ({gamemode.CFG['tick_result']})")
-        else:  # only a .review file and a log line: game mode left on for long still gets noticed
-            watchdog_step(None)
-        return gamemode.CFG["tick_result"]
+def _tick_game_mode(dry_run: bool) -> str:
+    """Game mode is on: no git, no lanes, no reconcile, no autopilot."""
+    if dry_run:
+        print(f"would run: nothing ({gamemode.CFG['tick_result']})")
+    else:  # only a .review file and a log line: game mode left on for long still gets noticed
+        watchdog_step(None)
+    return gamemode.CFG["tick_result"]
+
+
+def _tick_setup(dry_run: bool):
+    """Folders, tick bookkeeping, fresh campaign limits; returns (state, routed tasks)."""
     for d in (QUEUE, REPORTS, ARCHIVE, PARKED):
         d.mkdir(parents=True, exist_ok=True)
     if not dry_run:  # first: the gap since the last tick is downtime that reconcile must not charge
@@ -4249,68 +4254,88 @@ def _tick(dry_run: bool = False) -> str:
         auto_requeue_review_step()
     state = load_state()
     tasks = route(load_queue(), state)  # off a limited lane onto its fallback, if allowed
-    if dry_run:
-        import power
-        for t in tasks:
-            why = why_not_runnable(t, state)
-            print(f"{t.slug}: {why or 'runnable'}"
-                  f" [{t.priority}/{t.weight}/{t.kind}/{t.lane}, gate commands: {len(t.gate_commands)}]")
-            p = getattr(t, "pick", None)
-            if why is None and p is not None:  # the scores per lane and the winner (lane_pick)
-                print(lane_pick.table(p.scores))
-                print(f"    -> {p.lane}: {p.why}")
-        off = default_branch.off_default(REPO, C)
-        t = None if off else pick(tasks, state, dry_run=True)
-        if off:
-            print(f"nothing would run or merge: {off}")
-        print(f"would run: {t.slug if t else 'nothing'}; spend left today ${spend_left(state):.2f}; "
-              f"power: {power.describe(power.power_status(), C)}")
-        return "dry-run"
+    return state, tasks
+
+
+def _tick_dry_run(tasks, state) -> str:
+    import power
+    for t in tasks:
+        why = why_not_runnable(t, state)
+        print(f"{t.slug}: {why or 'runnable'}"
+              f" [{t.priority}/{t.weight}/{t.kind}/{t.lane}, gate commands: {len(t.gate_commands)}]")
+        p = getattr(t, "pick", None)
+        if why is None and p is not None:  # the scores per lane and the winner (lane_pick)
+            print(lane_pick.table(p.scores))
+            print(f"    -> {p.lane}: {p.why}")
+    off = default_branch.off_default(REPO, C)
+    t = None if off else pick(tasks, state, dry_run=True)
+    if off:
+        print(f"nothing would run or merge: {off}")
+    print(f"would run: {t.slug if t else 'nothing'}; spend left today ${spend_left(state):.2f}; "
+          f"power: {power.describe(power.power_status(), C)}")
+    return "dry-run"
+
+
+def _tick_pre_dispatch(state):
+    """Hook, hub, watchdog, reconcile, default-branch and battery gates.
+    Returns (early result or None, gate) where gate carries parallel/orphans/grant/on_batt/batt_grant."""
+    global _BASE
     install_pre_push()
     if atrium_live_enabled():  # before the battery return: starting the hub page is cheap and read-only
         atrium_live_step()
     watchdog_step(state)  # before every early return below: an idle or paused Orchestra is always noticed
-    global LOCK_FILE, _BASE, TARGET
-    parallel = bool(C.get("parallel_lanes") and aftercare_on())
-    if parallel:
+    g = SimpleNamespace(parallel=bool(C.get("parallel_lanes") and aftercare_on()),
+                        orphans=set(), grant=None, on_batt=None, batt_grant=None)
+    if g.parallel:
         _BASE = json.loads(json.dumps(state))
     # Reconcile before dispatching: a killed tick's orphaned lane or leftover report.
     # Allowed on battery: collecting a finished lane is short and saves its work.
-    orphans = {s for s, r in reconcile(state).items() if r == "orphan running"}
-    park_unknown_repos(orphans)  # a Repo: name not in config repos: parked with the reason, never run here
+    g.orphans = {s for s, r in reconcile(state).items() if r == "orphan running"}
+    park_unknown_repos(g.orphans)  # a Repo: name not in config repos: parked with the reason, never run here
     # Off the default branch (someone ran `git switch` in the main checkout): start no lane. A
     # finished lane was collected above; integrate() parked it unmerged, branch kept.
     if default_branch.dispatch_block(REPO, REVIEW, C, log):
         save_state(state)
         write_state_now()
-        return "off default branch"
+        return "off default branch", g
     # On battery a one-task grant (power.py allow-once) lets exactly one new lane start; it is
     # re-checked and consumed under the dispatch lock below, so two ticks can't both use it.
-    grant = None
     if battery_pause():
-        grant = power_override()
-        if not grant:
+        g.grant = power_override()
+        if not g.grant:
             save_state(state)
             write_state_now()
-            return "on battery"
+            return "on battery", g
     # Dispatching on battery (dispatch_on_battery, above the floor): light work only, at most
     # battery_lane_slots lanes at once. A grant is its own rule: exactly one task, any weight.
-    on_batt = None if grant else battery_rules()
+    g.on_batt = None if g.grant else battery_rules()
     # There a grant lets one task past those rules (a heavy one, or one over the slot cap), and
     # it is only used up if the task picked needed it (12 Nov 2026, Codex review).
-    batt_grant = power_override() if on_batt else None
+    g.batt_grant = power_override() if g.on_batt else None
+    return None, g
+
+
+def _tick_candidates(state, g) -> list:
+    """Background steps, then the routed queue narrowed by any battery grant or rules."""
+    grant, on_batt, batt_grant = g.grant, g.on_batt, g.batt_grant
     if not grant and exams_enabled():  # background; returns at once, holds no lane slot
         exams_step(state)
     master_health.step(sys.modules[__name__], state)  # background baseline run; never raises, never waits
     if not grant and autopilot_enabled() and not campaign.dispatch_block(REVIEW):  # queue empty: write the next tasks
         autopilot_step(state)
-    tasks =[t for t in route(load_queue(), state) if t.slug not in orphans]
+    tasks =[t for t in route(load_queue(), state) if t.slug not in g.orphans]
     if grant:
         tasks = [t for t in tasks if granted_for(grant, t)]
     if on_batt:
         tasks = [t for t in tasks if t.weight in on_batt["weights"]
                  or (batt_grant and granted_for(batt_grant, t))]
-    if parallel:
+    return tasks
+
+
+def _tick_take_lane(state, tasks, g):
+    """Take the runner lock (one per lane when parallel). Returns (early result or None, tasks)."""
+    global LOCK_FILE
+    if g.parallel:
         # One runner per lane at a time (Chuen, 2 Nov 2026: use Claude and Codex together).
         # Each lane has its own lock; state saves merge, and merges are serialised.
         order = []
@@ -4330,130 +4355,180 @@ def _tick(dry_run: bool = False) -> str:
                 tasks = [t for t in tasks if slot_lane(t) == lane]
                 break
         else:
-            return "busy" if order else "idle"
+            return ("busy" if order else "idle"), tasks
     elif not take_lock(state):
-        return "busy"
-    task = None
-    try:
-        # Pick and claim under one dispatch lock, and read the other slots' locks *there*: two
-        # ticks starting together each scanned before the other had written its task, took
-        # different slots and both picked the same top task (race seen in review, soak 3 Nov 2026).
-        with _dispatch_lock():
-            running = running_tasks()
-            # Then re-read the state, under the lock: the tick that just freed a slot saved its
-            # entry (LIMITED, NO_REPORT, ...) after this one loaded its copy. Dispatching from the
-            # stale copy overwrote that task record wholesale (save_state merges per task) and ran
-            # the task on the very lane it had just found limited (soak test, seed 1, 3 Nov 2026).
-            # Everything this tick changed so far (reconcile) was saved already, so nothing is lost.
-            state = load_state()
-            if parallel:
-                _BASE = json.loads(json.dumps(state))
-            lane_of = {t.slug: slot_lane(t) for t in tasks}  # the lane this slot was taken for, after route()
-            tasks = [t for t in route(load_queue(), state)
-                     if lane_of.get(t.slug) == slot_lane(t) and t.slug not in running]
-            if grant:  # still there, unexpired, above the floor? Another tick may have used it.
-                import power
-                pst = power.power_status()
-                live = power.usable_grant(REVIEW, C, pst, now())
-                if live is None or live.get("created") != grant.get("created"):
-                    save_state(state)
-                    return "on battery"
-                tasks = [t for t in tasks if granted_for(live, t)]
-            batt_ok = lambda t: True  # noqa: E731  (does the task fit the battery rules without a grant?)
-            if on_batt:  # slots read under the lock: no two ticks race past them
-                free = len(running) < on_batt["slots"]
-                batt_ok = lambda t: free and t.weight in on_batt["weights"]  # noqa: E731
-                live = None
-                if batt_grant:  # still there, unexpired, above the floor? Another tick may have used it.
-                    import power
-                    pst = power.power_status()
-                    live = power.usable_grant(REVIEW, C, pst, now())
-                    if live is not None and live.get("created") != batt_grant.get("created"):
-                        live = None
-                tasks = [t for t in tasks if batt_ok(t) or (live and granted_for(live, t))]
-                if not tasks and not free:
-                    save_state(state)
-                    return "on battery"
-            task = pick(tasks, state)
-            if not task:
-                save_state(state)
-                return "idle"
-            if grant or (on_batt and not batt_ok(task)):
-                log(power.consume(REVIEW, C, live, task.slug, pst.get("battery_percent"), now()))
-            timeout = timeout_for(task.weight, state)
-            ts = task_state(state, task)
-            ts["attempts"] += 1
-            ts["last_start"] = now().isoformat()
-            mtxt = "" if is_merge_only(task) else pick_model(task, state)  # saved with the attempt below
-            where = use_target(task)  # from here on git, worktrees and the merge are in the task's repo
-            if not where.home:
-                ts["repo"] = where.name  # drop_landed() and STATE NOW look for its branch there
-            save_state(state)  # count the attempt before running, so a crash still counts
-            run = set_lock_task(task.slug, task.lane, timeout=timeout,
+        return "busy", tasks
+    return None, tasks
+
+
+def _tick_battery_recheck(state, tasks, running, g, lk):
+    """Under the dispatch lock: re-check the grant and the battery rules. Returns (tasks, early result).
+    lk (live grant, power status, batt_ok) is filled in for the consume step after the pick."""
+    grant, on_batt, batt_grant = g.grant, g.on_batt, g.batt_grant
+    if grant:  # still there, unexpired, above the floor? Another tick may have used it.
+        import power
+        lk.pst = power.power_status()
+        lk.live = power.usable_grant(REVIEW, C, lk.pst, now())
+        if lk.live is None or lk.live.get("created") != grant.get("created"):
+            save_state(state)
+            return tasks, "on battery"
+        tasks = [t for t in tasks if granted_for(lk.live, t)]
+    if on_batt:  # slots read under the lock: no two ticks race past them
+        free = len(running) < on_batt["slots"]
+        lk.batt_ok = lambda t: free and t.weight in on_batt["weights"]  # noqa: E731
+        lk.live = None
+        if batt_grant:  # still there, unexpired, above the floor? Another tick may have used it.
+            import power
+            lk.pst = power.power_status()
+            lk.live = power.usable_grant(REVIEW, C, lk.pst, now())
+            if lk.live is not None and lk.live.get("created") != batt_grant.get("created"):
+                lk.live = None
+        tasks = [t for t in tasks if lk.batt_ok(t) or (lk.live and granted_for(lk.live, t))]
+        if not tasks and not free:
+            save_state(state)
+            return tasks, "on battery"
+    return tasks, None
+
+
+def _tick_claim(ctx, tasks, g):
+    """Pick and claim one task under the dispatch lock. Returns an early result, or None with
+    ctx.task/ts/timeout/mtxt/run filled in."""
+    global _BASE
+    # Pick and claim under one dispatch lock, and read the other slots' locks *there*: two
+    # ticks starting together each scanned before the other had written its task, took
+    # different slots and both picked the same top task (race seen in review, soak 3 Nov 2026).
+    with _dispatch_lock():
+        running = running_tasks()
+        # Then re-read the state, under the lock: the tick that just freed a slot saved its
+        # entry (LIMITED, NO_REPORT, ...) after this one loaded its copy. Dispatching from the
+        # stale copy overwrote that task record wholesale (save_state merges per task) and ran
+        # the task on the very lane it had just found limited (soak test, seed 1, 3 Nov 2026).
+        # Everything this tick changed so far (reconcile) was saved already, so nothing is lost.
+        state = ctx.state = load_state()
+        if g.parallel:
+            _BASE = json.loads(json.dumps(state))
+        lane_of = {t.slug: slot_lane(t) for t in tasks}  # the lane this slot was taken for, after route()
+        tasks = [t for t in route(load_queue(), state)
+                 if lane_of.get(t.slug) == slot_lane(t) and t.slug not in running]
+        lk = SimpleNamespace(live=None, pst=None, batt_ok=lambda t: True)
+        tasks, early = _tick_battery_recheck(state, tasks, running, g, lk)
+        if early:
+            return early
+        task = pick(tasks, state)
+        if not task:
+            save_state(state)
+            return "idle"
+        ctx.task = task
+        if g.grant or (g.on_batt and not lk.batt_ok(task)):
+            import power
+            log(power.consume(REVIEW, C, lk.live, task.slug, lk.pst.get("battery_percent"), now()))
+        ctx.timeout = timeout_for(task.weight, state)
+        ctx.ts = ts = task_state(state, task)
+        ts["attempts"] += 1
+        ts["last_start"] = now().isoformat()
+        ctx.mtxt = "" if is_merge_only(task) else pick_model(task, state)  # saved with the attempt below
+        where = use_target(task)  # from here on git, worktrees and the merge are in the task's repo
+        if not where.home:
+            ts["repo"] = where.name  # drop_landed() and STATE NOW look for its branch there
+        save_state(state)  # count the attempt before running, so a crash still counts
+        ctx.run = set_lock_task(task.slug, task.lane, timeout=ctx.timeout,
                                 **({"merge_only": True} if is_merge_only(task) else {}),
                                 **({} if where.home else {"repo": where.name}))
-        start_watchdog(timeout + C["tick_watchdog_extra_s"])
-        fb = ""
-        if task.fields.get("lane-from"):
-            was = lane_limited(state, task.fields["lane-from"])
-            if task.fields.get("lane-from-why"):  # held by the allowance plan, not LIMITED
-                fb = f" (fallback: {task.fields['lane-from-why']})"
-            else:
-                fb = (f" (fallback: lane {task.fields['lane-from']} limited until "
-                      f"{was:%H:%M})" if was else f" (fallback: lane {task.fields['lane-from']} was limited)")
-        record_pick(task)
-        if is_merge_only(task):  # before fresh_worktree: that would replace the branch to merge
-            result = merge_only(task, state, ts)
-            save_state(state)
-            write_vault_note(task, ts, result)
-            return result
-        if task.fields.get("route-why"):
-            fb += f" ({task.fields['route-why']}; header lane {task.fields['lane-routed']})"
-        elif not fb:
-            fb = f" ({allowance_note(task)})"
-        log(f"START {task.slug} lane={task.lane}{fb}{mtxt} weight={task.weight} timeout={timeout}s attempt={ts['attempts']}")
-        visible.lane_started(task, C, REVIEW, REPO, log, alive=proc_created)  # never raises
-        try:
-            wt, branch = fix_round_worktree(task) if fix_base(task) else fresh_worktree(task)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-            log(f"worktree failed for {task.slug}: {(getattr(e, 'stderr', '') or str(e)).strip()}")
-            ts.update(last_end=now().isoformat(), last_result="WORKTREE_FAILED")
-            if ts["attempts"] > C["infra_retries"]:
-                park(task, "could not create its worktree", None)
-            save_state(state)
-            visible.lane_finished(task, "WORKTREE_FAILED", C, log)
-            return "WORKTREE_FAILED"
-        # paused, or the checkout switched off the default branch, while the worktree was being made
-        block = campaign.dispatch_block(REVIEW) or default_branch.off_default(REPO, C)
-        if block:
-            log(f"{task.slug}: not started, {block}")
-            ts["attempts"] -= 1
-            remove_worktree(wt, branch, delete_branch=True)
-            save_state(state)
-            return "paused"
-        if not target().home:
-            install_pre_push(target().path, only_if_missing=True)  # never overwrite another repo's own hook
-            update_lock(worktree=str(wt))  # the hub's cursors find a worktree outside this repo's -wt folder
-        before = main_checkout_status()
-        update_lock(before=sorted(before))  # reconcile() needs it to judge stray writes
-        prov: dict = {}
-        outcome, seconds = run_lane(task, wt, REPORTS / f"{task.slug}.md", timeout, prov)
-        if outcome.startswith("LANE_MISSING"):
-            log(f"{task.slug}: {outcome}")
-            ts.update(last_end=now().isoformat(), last_result="LANE_MISSING")
-            if ts["attempts"] > C["infra_retries"]:
-                park(task, outcome, None)
-            save_state(state)
-            visible.lane_finished(task, "LANE_MISSING", C, log)
-            return "LANE_MISSING"
-        result = finish(task, state, wt, branch, outcome, seconds, before, prov, run, timeout)
+    return None
+
+
+def _tick_fallback_note(task, state) -> str:
+    fb = ""
+    if task.fields.get("lane-from"):
+        was = lane_limited(state, task.fields["lane-from"])
+        if task.fields.get("lane-from-why"):  # held by the allowance plan, not LIMITED
+            fb = f" (fallback: {task.fields['lane-from-why']})"
+        else:
+            fb = (f" (fallback: lane {task.fields['lane-from']} limited until "
+                  f"{was:%H:%M})" if was else f" (fallback: lane {task.fields['lane-from']} was limited)")
+    return fb
+
+
+def _tick_run(ctx) -> str:
+    """Start the claimed task: worktree, lane, finish, state and notes. Returns the tick result."""
+    state, task, ts, timeout = ctx.state, ctx.task, ctx.ts, ctx.timeout
+    start_watchdog(timeout + C["tick_watchdog_extra_s"])
+    fb = _tick_fallback_note(task, state)
+    record_pick(task)
+    if is_merge_only(task):  # before fresh_worktree: that would replace the branch to merge
+        result = merge_only(task, state, ts)
         save_state(state)
         write_vault_note(task, ts, result)
-        visible.lane_finished(task, result, C, log)
         return result
+    if task.fields.get("route-why"):
+        fb += f" ({task.fields['route-why']}; header lane {task.fields['lane-routed']})"
+    elif not fb:
+        fb = f" ({allowance_note(task)})"
+    log(f"START {task.slug} lane={task.lane}{fb}{ctx.mtxt} weight={task.weight} timeout={timeout}s attempt={ts['attempts']}")
+    visible.lane_started(task, C, REVIEW, REPO, log, alive=proc_created)  # never raises
+    try:
+        wt, branch = fix_round_worktree(task) if fix_base(task) else fresh_worktree(task)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+        log(f"worktree failed for {task.slug}: {(getattr(e, 'stderr', '') or str(e)).strip()}")
+        ts.update(last_end=now().isoformat(), last_result="WORKTREE_FAILED")
+        if ts["attempts"] > C["infra_retries"]:
+            park(task, "could not create its worktree", None)
+        save_state(state)
+        visible.lane_finished(task, "WORKTREE_FAILED", C, log)
+        return "WORKTREE_FAILED"
+    # paused, or the checkout switched off the default branch, while the worktree was being made
+    block = campaign.dispatch_block(REVIEW) or default_branch.off_default(REPO, C)
+    if block:
+        log(f"{task.slug}: not started, {block}")
+        ts["attempts"] -= 1
+        remove_worktree(wt, branch, delete_branch=True)
+        save_state(state)
+        return "paused"
+    if not target().home:
+        install_pre_push(target().path, only_if_missing=True)  # never overwrite another repo's own hook
+        update_lock(worktree=str(wt))  # the hub's cursors find a worktree outside this repo's -wt folder
+    before = main_checkout_status()
+    update_lock(before=sorted(before))  # reconcile() needs it to judge stray writes
+    prov: dict = {}
+    outcome, seconds = run_lane(task, wt, REPORTS / f"{task.slug}.md", timeout, prov)
+    if outcome.startswith("LANE_MISSING"):
+        log(f"{task.slug}: {outcome}")
+        ts.update(last_end=now().isoformat(), last_result="LANE_MISSING")
+        if ts["attempts"] > C["infra_retries"]:
+            park(task, outcome, None)
+        save_state(state)
+        visible.lane_finished(task, "LANE_MISSING", C, log)
+        return "LANE_MISSING"
+    result = finish(task, state, wt, branch, outcome, seconds, before, prov, ctx.run, timeout)
+    save_state(state)
+    write_vault_note(task, ts, result)
+    visible.lane_finished(task, result, C, log)
+    return result
+
+
+def _tick(dry_run: bool = False) -> str:
+    global TARGET
+    if gamemode.is_on(REVIEW):  # first: Chuen is playing, so no git, no lanes, no reconcile, no autopilot
+        return _tick_game_mode(dry_run)
+    state, tasks = _tick_setup(dry_run)
+    if dry_run:
+        return _tick_dry_run(tasks, state)
+    early, g = _tick_pre_dispatch(state)
+    if early:
+        return early
+    tasks = _tick_candidates(state, g)
+    early, tasks = _tick_take_lane(state, tasks, g)
+    if early:
+        return early
+    ctx = SimpleNamespace(state=state, task=None, ts=None, timeout=None, mtxt="", run=None)
+    try:
+        early = _tick_claim(ctx, tasks, g)
+        if early:
+            return early
+        return _tick_run(ctx)
     except Exception as e:
-        if task is not None:  # dispatched, then the runner itself failed: count it, don't just re-dispatch
-            _record_crash(state, task, e)
+        if ctx.task is not None:  # dispatched, then the runner itself failed: count it, don't just re-dispatch
+            _record_crash(ctx.state, ctx.task, e)
         raise
     finally:
         TARGET = None  # this repo again for everything after the task (STATE NOW, the next tick's reads)
