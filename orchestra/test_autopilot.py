@@ -229,6 +229,31 @@ class LaneTabTest(unittest.TestCase):
 
 # ---------------------------------------------------------------- the planner
 
+CHARACTERISATION = {
+    "made": [("TS-fix-the-tray.md", "auto", "claude"),
+             ("TS-email-the-module-lead-about-week-5.md", "draft", "codex")],
+    "logs": [
+        "AUTOPILOT created TS-fix-the-tray.md lane=claude (fewest recent runs (claude 0, codex 0, "
+        "copilot 0)) auto: repo-only, gate runnable; from inbox Atlas/Task Ideas.md line 4",
+        "AUTOPILOT created TS-email-the-module-lead-about-week-5.md lane=codex (fewest recent runs "
+        "(claude 1, codex 0, copilot 0)) draft: not shown to be repo-only (may send, spend, delete, sign in or act "
+        "outside the repo); from inbox Atlas/Task Ideas.md line 5",
+        "AUTOPILOT dropped inbox a2ef6a6a9cd3e719: not actionable (fake): Just a thought about colours",
+        "AUTOPILOT held 'Tidy the board file': overlaps TS-fix-the-tray on atrium/board.py",
+        "AUTOPILOT moved 2 Inbox line(s) to Turned into tasks: TS-fix-the-tray, "
+        "TS-email-the-module-lead-about-week-5",
+        "REFILL 2 task(s) from Atlas/Task Ideas.md",
+    ],
+    "entries": [
+        ("created", "inbox", "Email the module lead about week 5",
+         "draft: not shown to be repo-only (may send, spend, delete, sign in or act outside the repo)"),
+        ("created", "inbox", "Fix the tray", "auto: repo-only, gate runnable"),
+        ("dropped", "inbox", "Just a thought about colours", "not actionable (fake)"),
+        ("held", "inbox", "Tidy the board file", "overlaps TS-fix-the-tray on atrium/board.py"),
+    ],
+}
+
+
 class PlannerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="autopilot-"))
@@ -315,6 +340,27 @@ class PlannerTest(unittest.TestCase):
         made = self.refill()
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertTrue(any("could not classify" in l for l in self.logs))
+
+    def test_refill_characterisation_fixed_input(self):
+        """Pins refill's whole observable output on one fixed input (written before the split into
+        step helpers): the tasks, their queue/lane headers, the log lines and the ledger entries."""
+        self.inbox("Fix the tray", "Email the module lead about week 5", "Just a thought about colours",
+                   "Tidy the board file")
+        self.answers["Email the module lead about week 5"] = {"repo_only": False}
+        self.answers["Just a thought about colours"] = {"actionable": False}
+        self.answers["Tidy the board file"] = {"files": ["atrium/board.py"]}
+        self.answers["Fix the tray"] = {"files": ["atrium/board.py"]}
+        made = self.refill(autopilot_gate=self.known_gate())
+        ledger = AP.load_ledger(self.review)
+        got = {
+            "made": [(p.name, self.header(p, "Queue"), self.header(p, "Lane")) for p in made],
+            "logs": [l for l in self.logs],
+            "entries": sorted((e["status"], e["source"], e["text"], e["why"]) for e in ledger["entries"]),
+        }
+        stamp = lambda x: re.sub(r"\d{4}-\d\d-\d\dT\d{4}-", "TS-", x)  # new_task stamps the real clock
+        got = {"made": [tuple(map(stamp, m)) for m in got["made"]], "logs": [stamp(l) for l in got["logs"]],
+               "entries": sorted(tuple(map(stamp, e)) for e in got["entries"])}
+        self.assertEqual(got, CHARACTERISATION)
 
     def test_not_actionable_is_dropped_once(self):
         self.inbox("Just a thought about colours")
