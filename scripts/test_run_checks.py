@@ -102,6 +102,7 @@ class GitHubSummary(unittest.TestCase):
             with self.subTest(status=status), \
                  patch.object(sys, "argv", ["run_checks.py"]), \
                  patch.object(sys, "platform", "win32"), \
+                 patch.dict(os.environ, {run_checks.RETRIES_ENV: "0"}), \
                  patch.object(run_checks, "discover", return_value=[module, module]), \
                  patch.object(run_checks, "markers", return_value={}), \
                  patch.object(run_checks, "run_one", side_effect=[row("scripts/test_fixture.py", status),
@@ -121,6 +122,7 @@ class GitHubSummary(unittest.TestCase):
             with self.subTest(status=status), \
                  patch.object(sys, "argv", ["run_checks.py", "--report", str(report)]), \
                  patch.object(sys, "platform", "win32"), \
+                 patch.dict(os.environ, {run_checks.RETRIES_ENV: "0"}), \
                  patch.object(run_checks, "discover", return_value=[module]), \
                  patch.object(run_checks, "markers", return_value={}), \
                  patch.object(run_checks, "run_one", return_value=row("scripts/test_fixture.py", status)), \
@@ -131,6 +133,22 @@ class GitHubSummary(unittest.TestCase):
             result = json.loads(report.read_text(encoding="utf-8"))["results"][0]
             self.assertEqual(result["status"], status)
             self.assertNotIn("output", result)
+
+
+    def test_a_failure_that_passes_alone_is_flaky_not_red(self):
+        """CI sets RUN_CHECKS_RETRIES=1 (17 Dec 2026); the tests above pin it to 0, so this one covers it."""
+        module = run_checks.ROOT / "scripts" / "test_fixture.py"
+        out = io.StringIO()
+        with patch.object(sys, "argv", ["run_checks.py", "--retries", "1"]), \
+             patch.object(sys, "platform", "win32"), \
+             patch.object(run_checks, "discover", return_value=[module]), \
+             patch.object(run_checks, "markers", return_value={}), \
+             patch.object(run_checks, "run_one", side_effect=[row("scripts/test_fixture.py", "FAIL"),
+                                                              row("scripts/test_fixture.py")]), \
+             redirect_stdout(out):
+            self.assertEqual(run_checks.main(), 0)
+        self.assertIn("FLAKY", out.getvalue())
+        self.assertNotIn("not passed", out.getvalue())
 
 
 class ArgumentsAndSelection(unittest.TestCase):
