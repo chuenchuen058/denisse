@@ -1422,6 +1422,216 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse(self.R.EXAMS_LOCK.exists(), "a failed start frees the lock")
         self.assertIn("already ran today", self.R.exams_step(self.R.load_state(), spawn=spawn))
 
+    # --- run_lane, pinned before it was split into helpers (direct calls, fake lane)
+
+    DUMP_LANE = textwrap.dedent("""
+        import os, sys, json, pathlib
+        prompt = sys.stdin.read()
+        pathlib.Path(os.environ["ORCHESTRA_REPORT"]).write_text("RESULT: PASS\\n")
+        pathlib.Path(os.environ["DUMP_OUT"]).write_text(json.dumps(
+            {"argv": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
+             "env": {k: v for k, v in os.environ.items()
+                     if k.startswith(("ORCHESTRA_", "CLAUDE", "ANTHROPIC_"))}}))
+    """)
+
+    def lane_task(self, slug="rl", lane="fake", **fields):
+        self.add(slug, lane=lane)
+        task = next(t for t in self.R.load_queue() if t.slug == slug)
+        task.fields.update(fields)
+        wt = self.tmp / f"wt-{slug}"
+        wt.mkdir()
+        self.R.REPORTS.mkdir(parents=True, exist_ok=True)
+        return task, wt, self.R.REPORTS / f"{slug}.md"
+
+    def dump_lane(self, name="fake"):
+        lanes = {"fake": [sys.executable, "-c", FAKE], name: [sys.executable, "-c", self.DUMP_LANE]}
+        (self.R.REVIEW / "lanes.json").write_text(json.dumps(lanes))
+        out = self.tmp / "dump.json"
+        os.environ["DUMP_OUT"] = str(out)
+        self.addCleanup(os.environ.pop, "DUMP_OUT", None)
+        return out
+
+    def test_run_lane_unknown_lane_is_lane_missing(self):
+        task, wt, report = self.lane_task(lane="nolane")
+        self.assertEqual(self.R.run_lane(task, wt, report, 5), ("LANE_MISSING: no lane called 'nolane'", 0))
+        self.assertFalse((wt / ".review").exists())
+
+    def test_run_lane_missing_executable_is_lane_missing(self):
+        (self.R.REVIEW / "lanes.json").write_text(json.dumps({"fake": ["no-such-exe-orchestra"]}))
+        task, wt, report = self.lane_task()
+        outcome, secs = self.R.run_lane(task, wt, report, 5)
+        self.assertTrue(outcome.startswith("LANE_MISSING: no-such-exe-orchestra not on PATH"), outcome)
+        self.assertEqual(secs, 0)
+
+    def test_run_lane_runs_copies_report_and_fills_provenance(self):
+        task, wt, report = self.lane_task()
+        prov = {}
+        outcome, secs = self.R.run_lane(task, wt, report, 10, prov)
+        self.assertEqual(outcome, "ran")
+        self.assertIsInstance(secs, int)
+        self.assertTrue(report.read_text().startswith("RESULT: PASS"))
+        self.assertEqual((wt / ".review" / "task.md").read_text(), task.path.read_text())
+        self.assertTrue((wt / ".review" / "report.md").exists())
+        self.assertTrue((self.R.REPORTS / "rl.lane.log").exists())
+        self.assertEqual(set(prov), {"prompt_sha", "prompt_file_sha", "base_commit"})
+        self.assertTrue(prov["prompt_sha"])
+
+    def test_run_lane_writes_the_lock_and_passes_the_prompt_on_stdin(self):
+        out = self.tmp / "prompt.txt"
+        os.environ["FAKE_PROMPT_OUT"] = str(out)
+        task, wt, report = self.lane_task()
+        with mock.patch.object(self.R, "update_lock") as ul:
+            self.R.run_lane(task, wt, report, 10)
+        kw = ul.call_args.kwargs
+        self.assertEqual({"lane_pid", "lane_created", "lane_since", "lane_job", "prompt_sha"} - set(kw), set())
+        prompt = out.read_text(encoding="utf-8")
+        self.assertIn(".review/task.md", prompt)
+        self.assertIn(".review/report.md", prompt)
+
+    def test_run_lane_clears_a_stale_report_so_a_silent_lane_is_no_report(self):
+        task, wt, report = self.lane_task()
+        report.write_text("RESULT: PASS\nstale from an earlier attempt\n")
+        (wt / ".review").mkdir()
+        (wt / ".review" / "report.md").write_text("RESULT: PASS\nstale too\n")
+        os.environ["FAKE_RESULT"] = "NONE"
+        self.assertEqual(self.R.run_lane(task, wt, report, 10)[0], "ran")
+        self.assertFalse(report.exists())
+        self.assertFalse((wt / ".review" / "report.md").exists())
+
+    def test_run_lane_timeout_kills_the_lane(self):
+        task, wt, report = self.lane_task()
+        os.environ["FAKE_SLEEP"] = "30"
+        outcome, secs = self.R.run_lane(task, wt, report, 1)
+        self.assertEqual(outcome, "TIMEOUT")
+        self.assertLess(secs, 25)
+
+    def test_run_lane_env_strips_secrets_and_sets_orchestra_vars(self):
+        out = self.dump_lane()
+        task, wt, report = self.lane_task()
+        planted = {"CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "x", "ANTHROPIC_API_KEY": "k",
+                   "ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "u"}
+        with mock.patch.dict(os.environ, planted):
+            self.R.run_lane(task, wt, report, 10)
+        got = json.loads(out.read_text())
+        self.assertEqual(set(planted) & set(got["env"]), set())
+        self.assertEqual(got["env"]["ORCHESTRA_TASK"], str(wt / ".review" / "task.md"))
+        self.assertEqual(got["env"]["ORCHESTRA_REPORT"], str(wt / ".review" / "report.md"))
+        self.assertEqual(got["env"]["ORCHESTRA_WORKTREE"], str(wt))
+        self.assertEqual(got["env"]["ORCHESTRA_MAIN"], str(self.R.target().path))
+        self.assertEqual(Path(got["cwd"]).resolve(), wt.resolve())
+
+    def test_run_lane_claude_lane_gets_hook_settings_and_model(self):
+        out = self.dump_lane("claude")
+        task, wt, report = self.lane_task(lane="claude", **{"model-chosen": "sonnet"})
+        self.R.run_lane(task, wt, report, 10)
+        argv = json.loads(out.read_text())["argv"]
+        self.assertEqual(argv[argv.index("--settings") + 1], str(wt / ".review" / "settings.json"))
+        self.assertTrue((wt / ".review" / "settings.json").exists())
+        self.assertIn("sonnet", argv)
+
+    def test_run_lane_non_claude_lane_gets_no_hook_settings(self):
+        out = self.dump_lane("other")
+        task, wt, report = self.lane_task(lane="other")
+        self.R.run_lane(task, wt, report, 10)
+        self.assertNotIn("--settings", json.loads(out.read_text())["argv"])
+        self.assertFalse((wt / ".review" / "settings.json").exists())
+
+    def test_run_lane_names_the_kept_branch_of_a_rerun_in_the_prompt(self):
+        out = self.dump_lane()
+        task, wt, report = self.lane_task()
+        self.R.RERUN_KEPT["rl"] = "refs/keep/rl-old"
+        self.R.run_lane(task, wt, report, 10)
+        self.assertIn("refs/keep/rl-old", json.loads(out.read_text())["prompt"])
+        self.assertNotIn("rl", self.R.RERUN_KEPT)
+
+    def test_run_lane_opens_a_tab_only_when_enabled_and_marks_it_done(self):
+        task, wt, report = self.lane_task()
+        with mock.patch.object(self.R, "tabs_enabled", return_value=True), \
+             mock.patch.object(self.R.visible, "lane_tab", return_value="opened") as lt, \
+             mock.patch.object(self.R.visible, "lane_tab_done") as done:
+            self.R.run_lane(task, wt, report, 10)
+        lt.assert_called_once()
+        done.assert_called_once()
+        self.assertEqual(done.call_args.args[1], "ran")
+        with mock.patch.object(self.R.visible, "lane_tab") as lt2:
+            self.R.run_lane(task, wt, report, 10)
+        lt2.assert_not_called()
+
+    def test_run_lane_spawns_no_git_beyond_provenance(self):
+        task, wt, report = self.lane_task()
+        calls = []
+        real = self.R.git
+        self.R.git = lambda *a, **k: (calls.append(a), real(*a, **k))[1]
+        self.R.run_lane(task, wt, report, 10)
+        self.assertEqual([a[:2] for a in calls], [("rev-parse", "HEAD")])
+
+    # --- run_lane's helpers, each called directly
+
+    def test_lane_exe_returns_argv_and_exe_or_the_missing_message(self):
+        task, wt, report = self.lane_task()
+        argv, exe, missing = self.R.lane_exe(task)
+        self.assertIsNone(missing)
+        self.assertEqual(argv, self.R.lanes()["fake"])
+        self.assertIsNot(argv, self.R.lanes()["fake"], "a copy: callers append to it")
+        self.assertTrue(Path(exe).exists())
+        task.fields["lane"] = "nolane"
+        self.assertEqual(self.R.lane_exe(task), ([], "", "LANE_MISSING: no lane called 'nolane'"))
+
+    def test_stage_lane_files_copies_the_task_and_clears_both_reports(self):
+        task, wt, report = self.lane_task()
+        report.write_text("old")
+        (wt / ".review").mkdir()
+        (wt / ".review" / "report.md").write_text("old")
+        local_report = self.R.stage_lane_files(task, wt, report)
+        self.assertEqual(local_report, wt / ".review" / "report.md")
+        self.assertFalse(local_report.exists() or report.exists())
+        self.assertEqual((wt / ".review" / "task.md").read_text(), task.path.read_text())
+
+    def test_lane_extra_argv_is_only_for_the_claude_lane(self):
+        task, wt, report = self.lane_task(lane="claude", **{"model-chosen": "sonnet"})
+        (wt / ".review").mkdir()
+        extra = self.R.lane_extra_argv(task, wt)
+        self.assertEqual(extra[:2], ["--settings", str(wt / ".review" / "settings.json")])
+        self.assertIn("sonnet", extra)
+        task.fields["lane"] = "fake"
+        self.assertEqual(self.R.lane_extra_argv(task, wt), [])
+
+    def test_lane_env_drops_the_nested_claude_markers_and_keys(self):
+        planted = {"CLAUDECODE": "1", "CLAUDE_CODE_X": "x", "ANTHROPIC_API_KEY": "k",
+                   "ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "u", "KEEP_ME": "yes"}
+        wt = self.tmp / "wt-env"
+        with mock.patch.dict(os.environ, planted):
+            env = self.R.lane_env(wt, wt / ".review")
+        self.assertEqual(set(planted) & set(env), {"KEEP_ME"})
+        self.assertEqual(env["ORCHESTRA_TASK"], str(wt / ".review" / "task.md"))
+        self.assertEqual(env["ORCHESTRA_REPORT"], str(wt / ".review" / "report.md"))
+        self.assertEqual(env["ORCHESTRA_WORKTREE"], str(wt))
+
+    def test_lane_prompt_names_the_kept_branch_once(self):
+        task, wt, report = self.lane_task()
+        (wt / ".review").mkdir()
+        self.R.RERUN_KEPT["rl"] = "refs/keep/rl-old"
+        self.assertIn("refs/keep/rl-old", self.R.lane_prompt(task, wt))
+        self.assertNotIn("refs/keep/rl-old", self.R.lane_prompt(task, wt))
+
+    def test_feed_and_wait_reports_ran_or_timeout(self):
+        def spawn(code):
+            return subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, text=True)
+        p = spawn("import sys; sys.stdin.read()")
+        self.assertEqual(self.R.feed_and_wait(p, "hi", 10), "ran")
+        p = spawn("import time; time.sleep(30)")
+        try:
+            self.assertEqual(self.R.feed_and_wait(p, "hi", 1), "TIMEOUT")
+            self.assertIsNotNone(p.poll())
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+    def test_feed_and_wait_survives_a_lane_that_closed_stdin(self):
+        p = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE, text=True)
+        p.wait()
+        self.assertEqual(self.R.feed_and_wait(p, "x" * 100000, 5), "ran")
+
 
 class GuardTest(unittest.TestCase):
     main = os.path.abspath("/x/GitHub/denisse")
