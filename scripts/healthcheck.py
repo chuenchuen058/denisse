@@ -44,91 +44,115 @@ def git(*args: str) -> str:
     ).stdout.strip()
 
 
+# Tunables for the checks below (kept out of the function bodies).
+IMPORT_MODULES = ["brain", "tools", "safety", "memory_store", "auto_organize", "obsidian_sync"]
+TRAY_PROCESS = "pythonw.exe"
+ROUND_TRIP_PROMPT = "In one short sentence, tell me what model you are."
+ROUND_TRIP_WIDTH = 90
+
+
+def _model_names() -> list[str]:
+    import ollama
+
+    return [m.get("model", m.get("name", "")) for m in ollama.list().get("models", [])]
+
+
+def check_python() -> tuple[bool, str]:
+    v = sys.version.split()[0]
+    return v.startswith("3."), f"{v} at {sys.executable}"
+
+
+def check_repo() -> tuple[bool, str]:
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    dirty = [ln for ln in git("status", "--porcelain").splitlines() if ln]
+    head = git("log", "-1", "--format=%h %s")
+    return bool(branch), f"{branch} | {len(dirty)} uncommitted | HEAD {head}"
+
+
+def check_ollama_server() -> tuple[bool, str]:
+    models = _model_names()
+    return bool(models), f"{len(models)} model(s): {', '.join(models) or 'none'}"
+
+
+def check_model_present() -> tuple[bool, str]:
+    from brain import MODEL
+
+    return any(MODEL in m for m in _model_names()), f"want {MODEL}"
+
+
+def check_imports() -> tuple[bool, str]:
+    import importlib
+
+    bad = []
+    for m in IMPORT_MODULES:
+        try:
+            importlib.import_module(m)
+        except Exception as e:
+            bad.append(f"{m}({type(e).__name__})")
+    return not bad, "all clean" if not bad else "failed: " + ", ".join(bad)
+
+
+def check_tools_registry() -> tuple[bool, str]:
+    from tools import TOOL_FUNCTIONS
+
+    return bool(TOOL_FUNCTIONS), f"{len(TOOL_FUNCTIONS)} tools registered"
+
+
+def check_tray_process() -> tuple[bool, str]:
+    out = subprocess.run(
+        ["tasklist", "/FI", f"IMAGENAME eq {TRAY_PROCESS}", "/NH"],
+        capture_output=True, text=True, timeout=30,
+    ).stdout
+    n = out.lower().count(TRAY_PROCESS)
+    return n > 0, f"{n} {TRAY_PROCESS} process(es) - tray is {'up' if n else 'DOWN'}"
+
+
+def check_conversation() -> tuple[bool, str]:
+    import conversation
+    import memory_store
+
+    stored = len(memory_store.load_history())
+    shown = conversation.replay()
+    leaked = [m for m in shown if m.get("role") == "tool" or m.get("tool_calls")]
+    return not leaked, f"{stored} stored, {len(shown)} replayed (prose only)"
+
+
+def check_voice_key() -> tuple[bool, str]:
+    # Presence only, never the value.
+    return True, "INWORLD_API_KEY " + ("set" if os.environ.get("INWORLD_API_KEY") else "absent (local fallback)")
+
+
+def check_round_trip() -> tuple[bool, str]:
+    from brain import Brain
+
+    import safety
+
+    reply, _ = Brain().respond(
+        [{"role": "user", "content": ROUND_TRIP_PROMPT}],
+        confirm=lambda name, args: name not in safety.RISKY_TOOLS,
+    )
+    one_line = " ".join(reply.split())[:ROUND_TRIP_WIDTH]
+    return bool(reply.strip()), one_line
+
+
+CHECKS = [
+    ("python", check_python),
+    ("repo", check_repo),
+    ("ollama-server", check_ollama_server),
+    ("model-present", check_model_present),
+    ("imports", check_imports),
+    ("tools-registry", check_tools_registry),
+    ("tray-process", check_tray_process),
+    ("conversation", check_conversation),
+    ("voice-key", check_voice_key),
+]
+
+
 def run_checks(do_ask: bool) -> None:
-    @check("python")
-    def _python():
-        v = sys.version.split()[0]
-        return v.startswith("3."), f"{v} at {sys.executable}"
-
-    @check("repo")
-    def _repo():
-        branch = git("rev-parse", "--abbrev-ref", "HEAD")
-        dirty = [ln for ln in git("status", "--porcelain").splitlines() if ln]
-        head = git("log", "-1", "--format=%h %s")
-        return bool(branch), f"{branch} | {len(dirty)} uncommitted | HEAD {head}"
-
-    @check("ollama-server")
-    def _ollama_server():
-        import ollama
-
-        models = [m.get("model", m.get("name", "")) for m in ollama.list().get("models", [])]
-        return bool(models), f"{len(models)} model(s): {', '.join(models) or 'none'}"
-
-    @check("model-present")
-    def _model():
-        import ollama
-
-        from brain import MODEL
-
-        models = [m.get("model", m.get("name", "")) for m in ollama.list().get("models", [])]
-        return any(MODEL in m for m in models), f"want {MODEL}"
-
-    @check("imports")
-    def _imports():
-        import importlib
-
-        mods = ["brain", "tools", "safety", "memory_store", "auto_organize", "obsidian_sync"]
-        bad = []
-        for m in mods:
-            try:
-                importlib.import_module(m)
-            except Exception as e:
-                bad.append(f"{m}({type(e).__name__})")
-        return not bad, "all clean" if not bad else "failed: " + ", ".join(bad)
-
-    @check("tools-registry")
-    def _tools():
-        from tools import TOOL_FUNCTIONS
-
-        return bool(TOOL_FUNCTIONS), f"{len(TOOL_FUNCTIONS)} tools registered"
-
-    @check("tray-process")
-    def _tray():
-        out = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq pythonw.exe", "/NH"],
-            capture_output=True, text=True, timeout=30,
-        ).stdout
-        n = out.lower().count("pythonw.exe")
-        return n > 0, f"{n} pythonw.exe process(es) - tray is {'up' if n else 'DOWN'}"
-
-    @check("conversation")
-    def _conversation():
-        import conversation
-        import memory_store
-
-        stored = len(memory_store.load_history())
-        shown = conversation.replay()
-        leaked = [m for m in shown if m.get("role") == "tool" or m.get("tool_calls")]
-        return not leaked, f"{stored} stored, {len(shown)} replayed (prose only)"
-
-    @check("voice-key")
-    def _voice():
-        # Presence only, never the value.
-        return True, "INWORLD_API_KEY " + ("set" if os.environ.get("INWORLD_API_KEY") else "absent (local fallback)")
-
+    for name, fn in CHECKS:
+        check(name)(fn)
     if do_ask:
-        @check("round-trip")
-        def _roundtrip():
-            from brain import Brain
-
-            import safety
-
-            reply, _ = Brain().respond(
-                [{"role": "user", "content": "In one short sentence, tell me what model you are."}],
-                confirm=lambda name, args: name not in safety.RISKY_TOOLS,
-            )
-            one_line = " ".join(reply.split())[:90]
-            return bool(reply.strip()), one_line
+        check("round-trip")(check_round_trip)
 
 
 def main() -> int:
