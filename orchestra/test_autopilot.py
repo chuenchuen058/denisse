@@ -230,18 +230,18 @@ class LaneTabTest(unittest.TestCase):
 # ---------------------------------------------------------------- the planner
 
 CHARACTERISATION = {
-    "made": [("2026-12-18T0105-fix-the-tray.md", "auto", "claude"),
-             ("2026-12-18T0105-email-the-module-lead-about-week-5.md", "draft", "codex")],
+    "made": [("TS-fix-the-tray.md", "auto", "claude"),
+             ("TS-email-the-module-lead-about-week-5.md", "draft", "codex")],
     "logs": [
-        "AUTOPILOT created 2026-12-18T0105-fix-the-tray.md lane=claude (fewest recent runs (claude 0, codex 0, "
+        "AUTOPILOT created TS-fix-the-tray.md lane=claude (fewest recent runs (claude 0, codex 0, "
         "copilot 0)) auto: repo-only, gate runnable; from inbox Atlas/Task Ideas.md line 4",
-        "AUTOPILOT created 2026-12-18T0105-email-the-module-lead-about-week-5.md lane=codex (fewest recent runs "
+        "AUTOPILOT created TS-email-the-module-lead-about-week-5.md lane=codex (fewest recent runs "
         "(claude 1, codex 0, copilot 0)) draft: not shown to be repo-only (may send, spend, delete, sign in or act "
         "outside the repo); from inbox Atlas/Task Ideas.md line 5",
         "AUTOPILOT dropped inbox a2ef6a6a9cd3e719: not actionable (fake): Just a thought about colours",
-        "AUTOPILOT held 'Tidy the board file': overlaps 2026-12-18T0105-fix-the-tray on atrium/board.py",
-        "AUTOPILOT moved 2 Inbox line(s) to Turned into tasks: 2026-12-18T0105-fix-the-tray, "
-        "2026-12-18T0105-email-the-module-lead-about-week-5",
+        "AUTOPILOT held 'Tidy the board file': overlaps TS-fix-the-tray on atrium/board.py",
+        "AUTOPILOT moved 2 Inbox line(s) to Turned into tasks: TS-fix-the-tray, "
+        "TS-email-the-module-lead-about-week-5",
         "REFILL 2 task(s) from Atlas/Task Ideas.md",
     ],
     "entries": [
@@ -249,7 +249,7 @@ CHARACTERISATION = {
          "draft: not shown to be repo-only (may send, spend, delete, sign in or act outside the repo)"),
         ("created", "inbox", "Fix the tray", "auto: repo-only, gate runnable"),
         ("dropped", "inbox", "Just a thought about colours", "not actionable (fake)"),
-        ("held", "inbox", "Tidy the board file", "overlaps 2026-12-18T0105-fix-the-tray on atrium/board.py"),
+        ("held", "inbox", "Tidy the board file", "overlaps TS-fix-the-tray on atrium/board.py"),
     ],
 }
 
@@ -357,6 +357,9 @@ class PlannerTest(unittest.TestCase):
             "logs": [l for l in self.logs],
             "entries": sorted((e["status"], e["source"], e["text"], e["why"]) for e in ledger["entries"]),
         }
+        stamp = lambda x: re.sub(r"\d{4}-\d\d-\d\dT\d{4}-", "TS-", x)  # new_task stamps the real clock
+        got = {"made": [tuple(map(stamp, m)) for m in got["made"]], "logs": [stamp(l) for l in got["logs"]],
+               "entries": sorted(tuple(map(stamp, e)) for e in got["entries"])}
         self.assertEqual(got, CHARACTERISATION)
 
     def test_not_actionable_is_dropped_once(self):
