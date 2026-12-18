@@ -1294,46 +1294,70 @@ def _dates_agree(reply: str, result: str, asked: str) -> bool:
     return said <= known
 
 
-def _built(c: dict) -> dict:
-    """The module values built from brain.json: every compiled pattern, word
-    set and fixed reply the functions above use. Patterns are
-    case-insensitive except those run on lower-cased text, the path
-    patterns and news.strip_prefix_pattern, which match as written."""
-    cs = 0  # case-sensitive
-    nets, paths, ev, hon, cues, q, fq, lk = (c["reply_nets"], c["paths"], c["evidence"], c["honesty"],
-                                             c["cues"], c["quick_replies"], c["file_query"], c["lookup"])
+def _built_limits(c: dict) -> dict:
+    """Built values: limits and names."""
     name = _first_name()
-    defs = _tool_definitions(c)
     return {
         "NUM_CTX": _env_int("DENISSE_NUM_CTX", c["limits"]["num_ctx"]),
         "MAX_TOOL_ROUNDS": _env_int("DENISSE_MAX_TOOL_ROUNDS", c["limits"]["max_tool_rounds"]),
         "_NAME": name,
         "_SECOND_PERSON": _second_person_rules(name, c["second_person"]),
-        # the prompt and the tools
+    }
+
+
+def _built_prompt(c: dict) -> dict:
+    """Built values: the prompt and the tools."""
+    defs = _tool_definitions(c)
+    return {
         "SYSTEM_PROMPT": _system_prompt(c["prompt"]),
         "TOOL_DEFINITIONS": defs,
         "_TOOL_NAMES": {d["function"]["name"] for d in defs if "_" in d["function"]["name"]},
-        # reply nets
+    }
+
+
+def _built_reply_nets(c: dict) -> dict:
+    """Built values: reply nets."""
+    cs = 0  # case-sensitive
+    nets = c["reply_nets"]
+    return {
         "_TOOL_NARRATION": _rx(nets["tool_narration_pattern"]),
         "_TOOL_TALK": _rx(r"\b(?:" + "|".join(nets["tool_talk_patterns"]) + r")\b" if nets["tool_talk_patterns"] else ""),
         "_TOOL_LEAD_IN": _rx(nets["tool_lead_in_pattern"]),
         "_DIDNT_CATCH": _rx(nets["didnt_catch_patterns"]),
         "_WORD": _rx(nets["word_pattern"], cs),
         "_ROLE_PREFIX": _rx(nets["role_prefix_pattern"], cs),
-        # weather and clock
+    }
+
+
+def _built_weather_clock(c: dict) -> dict:
+    """Built values: weather and clock."""
+    return {
         "_PLACE_FOLLOW_UP": _rx(c["weather"]["follow_up_place_pattern"]),
         "_NOT_A_PLACE": _rx(r"^(?:" + "|".join(c["weather"]["not_a_place"]) + ")$" if c["weather"]["not_a_place"] else ""),
         "_WEATHER_DATA": _rx(c["weather"]["data_patterns"]),
         "_WEATHER_LINE": _rx(c["weather"]["line_patterns"]),
         "_CLOCK_CLAIM": _clock_claim(c["clock"]),
-        # paths
+    }
+
+
+def _built_paths(c: dict) -> dict:
+    """Built values: paths."""
+    cs = 0  # case-sensitive
+    paths = c["paths"]
+    return {
         "_WIN_PATH": _rx(paths["windows_path_pattern"], cs),
         "_PATH_ASK": paths["ask"],
         "_WANTS_PATH": _rx(paths["wants_path_patterns"]),
         "_PATH_YES": _rx(paths["yes_pattern"]),
         "_SEARCH_MISS": _rx(paths["search_miss_pattern"], cs),
         "_ANY_PATH": _rx(paths["any_path_pattern"], cs),
-        # notes and dates
+    }
+
+
+def _built_notes_dates(c: dict) -> dict:
+    """Built values: notes and dates."""
+    cs = 0  # case-sensitive
+    return {
         "_NOTES_HEADER": _rx(c["notes"]["header_pattern"], re.MULTILINE),
         "_ASKS_DUE": _rx(c["notes"]["asks_due_pattern"]),
         "_DUE_YEAR": _rx(c["notes"]["due_year_pattern"]),
@@ -1341,15 +1365,34 @@ def _built(c: dict) -> dict:
         "_DUE_WORDS": _rx(r"\d+|\b(?:" + "|".join(c["dates"]["due_words"]) + ")" if c["dates"]["due_words"] else r"\d+"),
         "_DUE_ALIAS": {a["said"]: a["means"] for a in c["dates"]["due_aliases"]},
         "_DUE_ALWAYS": set(c["dates"]["always_allowed"]),
-        # tasks
+    }
+
+
+def _built_tasks(c: dict) -> dict:
+    """Built values: tasks."""
+    cs = 0  # case-sensitive
+    return {
         "_DEADLINE_ONLY": _rx(c["tasks"]["deadline_only_pattern"]),
         "_TASK_WORD": _rx(c["tasks"]["content_word_pattern"], cs),
         "_TASK_STOP": set(c["tasks"]["content_stop_words"]),
-        # news
+    }
+
+
+def _built_news(c: dict) -> dict:
+    """Built values: news."""
+    cs = 0  # case-sensitive
+    return {
         "_NEWS_HEAD": _rx(c["news"]["head_pattern"]),
         "_NEWS_STRIP": _rx(c["news"]["strip_prefix_pattern"], cs),
         "_NEWS_WORD": _rx(c["news"]["word_pattern"], cs),
-        # honesty
+    }
+
+
+def _built_honesty(c: dict) -> dict:
+    """Built values: honesty."""
+    cs = 0  # case-sensitive
+    hon = c["honesty"]
+    return {
         "UNCONFIRMED_REPLY": hon["unconfirmed_reply"],
         "FAILED_REPLY": hon["failed_reply"],
         "_CLAIM_NEEDS": [(_rx(n["pattern"]), set(n["tools"])) for n in hon["claim_needs"]],
@@ -1358,7 +1401,15 @@ def _built(c: dict) -> dict:
         "_NEGATED_BEFORE": _rx(hon["negated_before_pattern"], cs),
         "_DELETE_TOOLS": set(hon["delete_tools"]),
         "_STATE_TOOLS": tuple(hon["state_tools"]),
-        # evidence and lookups
+    }
+
+
+def _built_evidence(c: dict) -> dict:
+    """Built values: evidence and lookups."""
+    cs = 0  # case-sensitive
+    ev = c["evidence"]
+    lk = c["lookup"]
+    return {
         "_NO_EVIDENCE": _rx(ev["no_evidence_pattern"], cs),
         "_FOUND_NOTHING": _rx(r"^(?:" + "|".join(ev["found_nothing_patterns"]) + ")" if ev["found_nothing_patterns"] else ""),
         "_RECOVERY_SOURCES": {s["tool"]: tuple(s["then"]) for s in ev["recovery_sources"]},
@@ -1369,7 +1420,14 @@ def _built(c: dict) -> dict:
                           for w in lk["where"]},
         "_VAULT_ACCESS_DENIAL": _rx(c["vault_denial_patterns"]),
         "_FILE_ABSENCE": _rx(c["file_absence_patterns"]),
-        # requests answered before the model
+    }
+
+
+def _built_cues(c: dict) -> dict:
+    """Built values: requests answered before the model."""
+    cs = 0  # case-sensitive
+    cues = c["cues"]
+    return {
         "_NEWS_OFF": _rx(cues["news_off_pattern"]),
         "_SELF_MODEL": _rx(cues["self_model_patterns"]),
         "_BRIEFING": _rx(cues["briefing_patterns"]),
@@ -1384,7 +1442,14 @@ def _built(c: dict) -> dict:
         "_STYLE_NOTE_EXCLUDES": _rx(cues["style_note_excludes_pattern"]),
         "_VAULT_QUERIES": [([_rx(p, cs) for p in v["all_of_patterns"]], v["query"]) for v in cues["vault_queries"]],
         "_FEEDBACK_COMMANDS": {f["command"].lower(): f["reply"] for f in c["text"]["feedback_commands"]},
-        # quick replies
+    }
+
+
+def _built_quick_replies(c: dict) -> dict:
+    """Built values: quick replies."""
+    cues = c["cues"]
+    q = c["quick_replies"]
+    return {
         "_GREETING": _rx(q["greeting_pattern"]),
         "_THANKS": _rx(q["thanks_pattern"]),
         "_PLAIN_ACK": _rx(q["ack_pattern"]),
@@ -1392,7 +1457,14 @@ def _built(c: dict) -> dict:
         "_DAY_PART": _rx(q["day_part_pattern"]),
         "_VERIFY_CLAIM": _rx(cues["verify_claim_pattern"]),
         "_PROMISE": _rx(cues["promise_pattern"]),
-        # file query and skills
+    }
+
+
+def _built_file_query_skills(c: dict) -> dict:
+    """Built values: file query and skills."""
+    cs = 0  # case-sensitive
+    fq = c["file_query"]
+    return {
         "_FILE_PATH_GIVEN": _rx(fq["path_pattern"], cs),
         "_FILE_NAMED": [_rx(p, cs) for p in fq["named_patterns"]],
         "_FILE_WORD": _rx(fq["word_pattern"], cs),
@@ -1400,6 +1472,36 @@ def _built(c: dict) -> dict:
         "_GENERIC_SKILL_WORDS": set(c["skills"]["generic_words"]),
         "_SKILL_STRIP": _rx(c["skills"]["strip_prefix_pattern"]),
     }
+
+
+_BUILT_SECTIONS = (
+    _built_limits,
+    _built_prompt,
+    _built_reply_nets,
+    _built_weather_clock,
+    _built_paths,
+    _built_notes_dates,
+    _built_tasks,
+    _built_news,
+    _built_honesty,
+    _built_evidence,
+    _built_cues,
+    _built_quick_replies,
+    _built_file_query_skills,
+)
+
+
+def _built(c: dict) -> dict:
+    """The module values built from brain.json: every compiled pattern, word
+    set and fixed reply the functions above use, one section helper at a
+    time. Patterns are case-insensitive except those run on lower-cased
+    text, the path patterns and news.strip_prefix_pattern, which match as
+    written."""
+    built = {}
+    for section in _BUILT_SECTIONS:
+        built.update(section(c))
+    return built
+
 
 
 def configure(path=None) -> dict:
