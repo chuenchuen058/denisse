@@ -270,6 +270,82 @@ class Parse(unittest.TestCase):
         self.assertEqual(list(vd.targets(Path("."), notes, texts)), [f"{ROOT}/Academic/M/Topic.md"])
 
 
+class Helpers(Base):
+    """The pieces `run` is built from, called directly on the fixture vault."""
+
+    def prep(self):
+        notes = vd.all_notes(self.vault)
+        texts: dict = {}
+        tgts = vd.targets(self.vault, notes, texts, CFG)
+        logs = vd.select_logs(self.vault, notes, {}, NOW, CFG, {})
+        stems = vd.Counter(r.rsplit("/", 1)[-1][:-3] for r in notes)
+        return tgts, texts, logs, stems
+
+    def res(self):
+        return {"logs": 0, "planned": [], "written": 0, "changed": [], "locked": vd.Counter(),
+                "sensitive": 0, "unsupported": 0, "suggested": [], "failed": None, "left": [],
+                "commit": "none", "fallback_calls": 0}
+
+    def test_plan_batches_plans_facts_without_writing(self):
+        tgts, texts, logs, stems = self.prep()
+        res = self.res()
+        before = self.text(f"{PROJ}/Hackathon/Rover validation data.md")
+        read_ok, suggested = vd._plan_batches(logs, tgts, texts, stems, Fake([GOOD], subjects=["Ferrofluid Clock"]),
+                                              False, CFG, NOW, time.monotonic(), res)
+        self.assertEqual(len(read_ok), len(logs))
+        self.assertEqual(suggested, ["Ferrofluid Clock"])
+        self.assertEqual([p["source"] for p in res["planned"]], [LOG])
+        self.assertEqual(res["logs"], len(logs))
+        self.assertEqual(self.text(f"{PROJ}/Hackathon/Rover validation data.md"), before)
+
+    def test_plan_batches_stops_and_keeps_logs_when_the_model_raises(self):
+        tgts, texts, logs, stems = self.prep()
+        res = self.res()
+        read_ok, _ = vd._plan_batches(logs, tgts, texts, stems, Fake([], raise_exc=RuntimeError("down")),
+                                      False, CFG, NOW, time.monotonic(), res)
+        self.assertEqual(read_ok, [])
+        self.assertIn("RuntimeError: down", res["failed"])
+        self.assertEqual(res["left"], [x["rel"] for x in logs])
+
+    def test_plan_fact_counts_rejections(self):
+        tgts, texts, logs, stems = self.prep()
+        src = logs[0]
+        cands = [f"{PROJ}/Hackathon/Rover validation data.md", f"{ROOT}/People/Quillon Marsh.md"]
+        res, per = self.res(), vd.Counter()
+        quote = "public demo case 240 rebuilt READY"
+        vd._plan_fact("junk", [src], cands, stems, texts, per, res, CFG)  # not a dict: ignored
+        vd._plan_fact({"log": "L9", "note": "N1", "text": quote, "quote": quote}, [src], cands, stems, texts, per, res, CFG)
+        vd._plan_fact({"log": "L1", "note": "N1", "text": quote, "quote": quote, "sensitive": True}, [src], cands, stems, texts, per, res, CFG)
+        vd._plan_fact({"log": "L1", "note": "N1", "text": "invented claim", "quote": "not in the log"}, [src], cands, stems, texts, per, res, CFG)
+        vd._plan_fact({"log": "L1", "note": "N2", "text": quote, "quote": quote}, [src], cands, stems, texts, per, res, CFG)
+        self.assertEqual((res["unsupported"], res["sensitive"], len(res["planned"])), (2, 1, 0))
+        self.assertEqual(sum(res["locked"].values()), 1)
+        vd._plan_fact({"log": "L1", "note": "N1", "text": quote, "quote": quote}, [src], cands, stems, texts, per, res, CFG)
+        vd._plan_fact({"log": "L1", "note": "N1", "text": quote, "quote": quote}, [src], cands, stems, texts, per, res, CFG)
+        self.assertEqual(len(res["planned"]), 1)  # the repeat is dropped
+
+    def test_write_vault_writes_note_and_handoff_and_reports(self):
+        rover = f"{PROJ}/Hackathon/Rover validation data.md"
+        res = self.res()
+        res["logs"] = 1
+        line = "- 2026-12-02: a fixture fact ([[x]])"
+        handoff_hash = vd._write_vault(self.vault, {rover: [line]}, [], [], res, NOW, TODAY,
+                                       contextlib.nullcontext(), False, lambda *_: None, CFG)
+        self.assertIsNone(handoff_hash)
+        self.assertEqual((res["written"], res["changed"]), (1, [rover]))
+        self.assertIn(line, self.text(rover))
+        self.assertIn(res["report"], self.text(HANDOFF))
+
+    def test_save_state_records_read_logs_and_pending(self):
+        res = self.res()
+        res["left"] = ["b.md", "a.md", "a.md"]
+        vd._save_state(self.state, {"read": {"old.md": "h0"}}, {"base.md": "hb"},
+                       [{"rel": "x.md", "hash": "h1"}], "hh", "H.md", res, NOW)
+        data = json.loads(self.state.read_text(encoding="utf-8"))
+        self.assertEqual(data["read"], {"old.md": "h0", "base.md": "hb", "x.md": "h1", "H.md": "hh"})
+        self.assertEqual(data["pending"], ["a.md", "b.md"])
+
+
 class Fallback(unittest.TestCase):
     def test_off_by_default(self):
         self.assertEqual(vd.fallback_allowed(dict(CFG, claude_fallback=dict(CFG["claude_fallback"], on=False))),
