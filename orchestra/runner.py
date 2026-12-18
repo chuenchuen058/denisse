@@ -2511,18 +2511,20 @@ def kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
-def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None = None) -> tuple[str, int]:
-    """Run the lane inside the worktree: the task is copied to <wt>/.review/task.md and the
-    lane writes <wt>/.review/report.md, which is then copied to `report`.
-    Returns (outcome, seconds); outcome is 'ran', 'TIMEOUT' or 'LANE_MISSING: ...'.
-    `prov`, if given, is filled with run_provenance() (also put in the lock for reconcile())."""
+def lane_exe(task: Task) -> tuple[list[str], str, str | None]:
+    """(argv, executable, None) for the task's lane, or ([], "", 'LANE_MISSING: ...')."""
     argv = lanes().get(task.lane)
     if not argv:
-        return f"LANE_MISSING: no lane called {task.lane!r}", 0
+        return [], "", f"LANE_MISSING: no lane called {task.lane!r}"
     exe = shutil.which(argv[0]) or argv[0]
     if not Path(exe).exists() and not shutil.which(exe):
-        return (f"LANE_MISSING: {argv[0]} not on PATH (which={shutil.which(argv[0])!r}, "
-                f"npm dirs searched={[str(d) for d in npm_dirs()]}, file={__file__})"), 0
+        return [], "", (f"LANE_MISSING: {argv[0]} not on PATH (which={shutil.which(argv[0])!r}, "
+                        f"npm dirs searched={[str(d) for d in npm_dirs()]}, file={__file__})")
+    return list(argv), exe, None
+
+
+def stage_lane_files(task: Task, wt: Path, report: Path) -> Path:
+    """Copy the task into <wt>/.review/task.md and clear both report copies; returns the worktree's."""
     local = wt / ".review"
     local.mkdir(exist_ok=True)
     shutil.copyfile(task.path, local / "task.md")
@@ -2534,23 +2536,37 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
     # the gate in its bare worktree (docs/orchestra_soak.md, bug 10). A lane that writes nothing
     # must be NO_REPORT.
     unlink_retry(report)
-    argv = list(argv)
-    if task.lane == "claude":
-        argv += ["--settings", str(hook_settings(wt))]
-        # "Model: fable" (or any alias/id `claude --model` takes) in a task header picks the
-        # model for that one task. Chuen, 2 Nov 2026: Fable for really hard tasks, Claude decides.
-        # Without one, config claude_model_by_* (9-10 Nov 2026), fixed at dispatch (pick_model).
-        model = task.fields["model-chosen"] if "model-chosen" in task.fields else choose_model(task)[0]
-        argv += claude_model.argv(C, model or "")
+    return local_report
+
+
+def lane_extra_argv(task: Task, wt: Path) -> list[str]:
+    """Arguments added after the lane's own argv: the claude lane's hook settings and model."""
+    if task.lane != "claude":
+        return []
+    extra = ["--settings", str(hook_settings(wt))]
+    # "Model: fable" (or any alias/id `claude --model` takes) in a task header picks the
+    # model for that one task. Chuen, 2 Nov 2026: Fable for really hard tasks, Claude decides.
+    # Without one, config claude_model_by_* (9-10 Nov 2026), fixed at dispatch (pick_model).
+    model = task.fields["model-chosen"] if "model-chosen" in task.fields else choose_model(task)[0]
+    return extra + claude_model.argv(C, model or "")
+
+
+def lane_env(wt: Path, local: Path) -> dict:
+    """The lane's environment: ours minus nested-claude markers and API keys, plus ORCHESTRA_*."""
     # claude -p started from inside another Claude Code session returns nothing unless these
     # are stripped (Thomas's notes); harmless when they aren't set.
     # ANTHROPIC_API_KEY / AUTH_TOKEN would make claude bill the API instead of Chuen's Max plan
     # (his .env holds a key for Denisse's own code); never pass them to a lane (2 Nov 2026).
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE" and not k.startswith("CLAUDE_CODE_")
            and k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")}
-    env.update(ORCHESTRA_TASK=str(local / "task.md"), ORCHESTRA_REPORT=str(local_report),
+    env.update(ORCHESTRA_TASK=str(local / "task.md"), ORCHESTRA_REPORT=str(local / "report.md"),
                ORCHESTRA_WORKTREE=str(wt), ORCHESTRA_MAIN=str(target().path))
     env.update(lane_write_env())  # extra write roots for the worker only (guard.py)
+    return env
+
+
+def lane_prompt(task: Task, wt: Path) -> str:
+    """The prompt sent to the lane: the review prompt, repo note, rerun note and the tutor's opinion."""
     prompt = build_prompt(".review/task.md", ".review/report.md") + repo_note(task)
     kept = RERUN_KEPT.pop(task.slug, None)  # fresh_worktree saved the old branch: say where
     if kept:
@@ -2559,8 +2575,41 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
     # task, any lane); the tutor is asked first, `.review/don.md` written in the worktree and named
     # in the prompt; a busy GPU means the notes-only path, and the log line says which. Advisory:
     # a tutor that can't answer is a log line, and the prompt is exactly the one above.
-    prompt += consult.before_lane(task, wt, REPO, log, rule=C)
-    argv, _prompt_file = prompt_into_argv(argv, prompt, local, "lane")
+    return prompt + consult.before_lane(task, wt, REPO, log, rule=C)
+
+
+def feed_and_wait(proc: subprocess.Popen, prompt: str, timeout: int) -> str:
+    """Send the prompt on stdin and wait: 'ran', or 'TIMEOUT' after killing the lane's tree."""
+    try:
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=timeout)
+        return "ran"
+    except subprocess.TimeoutExpired:
+        kill_tree(proc)
+        try:
+            proc.wait(timeout=C["process_exit_wait_timeout_s"])
+        except subprocess.TimeoutExpired:
+            pass
+        return "TIMEOUT"
+
+
+def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None = None) -> tuple[str, int]:
+    """Run the lane inside the worktree: the task is copied to <wt>/.review/task.md and the
+    lane writes <wt>/.review/report.md, which is then copied to `report`.
+    Returns (outcome, seconds); outcome is 'ran', 'TIMEOUT' or 'LANE_MISSING: ...'.
+    `prov`, if given, is filled with run_provenance() (also put in the lock for reconcile())."""
+    argv, exe, missing = lane_exe(task)
+    if missing:
+        return missing, 0
+    local_report = stage_lane_files(task, wt, report)
+    argv += lane_extra_argv(task, wt)
+    env = lane_env(wt, local_report.parent)
+    prompt = lane_prompt(task, wt)
+    argv, _prompt_file = prompt_into_argv(argv, prompt, local_report.parent, "lane")
     p = run_provenance(wt, prompt)
     if prov is not None:
         prov.update(p)
@@ -2578,23 +2627,8 @@ def run_lane(task: Task, wt: Path, report: Path, timeout: int, prov: dict | None
     # lane_job names the kill-on-close job (null: no job, taskkill fallback; orphans then possible).
     update_lock(lane_pid=proc.pid, lane_created=proc_created(proc.pid), lane_since=now().isoformat(),
                 lane_job=job, **p)
-    try:
-        proc.stdin.write(prompt)
-        proc.stdin.close()
-    except OSError:
-        pass
-    try:
-        proc.wait(timeout=timeout)
-        outcome = "ran"
-    except subprocess.TimeoutExpired:
-        kill_tree(proc)
-        try:
-            proc.wait(timeout=C["process_exit_wait_timeout_s"])
-        except subprocess.TimeoutExpired:
-            pass
-        outcome = "TIMEOUT"
-    # A lane that exited normally may still have left background children in its job: they go too.
-    close_job(proc)
+    outcome = feed_and_wait(proc, prompt, timeout)
+    close_job(proc)  # a lane that exited normally may still have left background children in its job
     out.close()
     if local_report.exists():
         shutil.copyfile(local_report, report)

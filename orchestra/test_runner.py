@@ -1565,6 +1565,73 @@ class RunnerTest(unittest.TestCase):
         self.R.run_lane(task, wt, report, 10)
         self.assertEqual([a[:2] for a in calls], [("rev-parse", "HEAD")])
 
+    # --- run_lane's helpers, each called directly
+
+    def test_lane_exe_returns_argv_and_exe_or_the_missing_message(self):
+        task, wt, report = self.lane_task()
+        argv, exe, missing = self.R.lane_exe(task)
+        self.assertIsNone(missing)
+        self.assertEqual(argv, self.R.lanes()["fake"])
+        self.assertIsNot(argv, self.R.lanes()["fake"], "a copy: callers append to it")
+        self.assertTrue(Path(exe).exists())
+        task.fields["lane"] = "nolane"
+        self.assertEqual(self.R.lane_exe(task), ([], "", "LANE_MISSING: no lane called 'nolane'"))
+
+    def test_stage_lane_files_copies_the_task_and_clears_both_reports(self):
+        task, wt, report = self.lane_task()
+        report.write_text("old")
+        (wt / ".review").mkdir()
+        (wt / ".review" / "report.md").write_text("old")
+        local_report = self.R.stage_lane_files(task, wt, report)
+        self.assertEqual(local_report, wt / ".review" / "report.md")
+        self.assertFalse(local_report.exists() or report.exists())
+        self.assertEqual((wt / ".review" / "task.md").read_text(), task.path.read_text())
+
+    def test_lane_extra_argv_is_only_for_the_claude_lane(self):
+        task, wt, report = self.lane_task(lane="claude", **{"model-chosen": "sonnet"})
+        (wt / ".review").mkdir()
+        extra = self.R.lane_extra_argv(task, wt)
+        self.assertEqual(extra[:2], ["--settings", str(wt / ".review" / "settings.json")])
+        self.assertIn("sonnet", extra)
+        task.fields["lane"] = "fake"
+        self.assertEqual(self.R.lane_extra_argv(task, wt), [])
+
+    def test_lane_env_drops_the_nested_claude_markers_and_keys(self):
+        planted = {"CLAUDECODE": "1", "CLAUDE_CODE_X": "x", "ANTHROPIC_API_KEY": "k",
+                   "ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "u", "KEEP_ME": "yes"}
+        wt = self.tmp / "wt-env"
+        with mock.patch.dict(os.environ, planted):
+            env = self.R.lane_env(wt, wt / ".review")
+        self.assertEqual(set(planted) & set(env), {"KEEP_ME"})
+        self.assertEqual(env["ORCHESTRA_TASK"], str(wt / ".review" / "task.md"))
+        self.assertEqual(env["ORCHESTRA_REPORT"], str(wt / ".review" / "report.md"))
+        self.assertEqual(env["ORCHESTRA_WORKTREE"], str(wt))
+
+    def test_lane_prompt_names_the_kept_branch_once(self):
+        task, wt, report = self.lane_task()
+        (wt / ".review").mkdir()
+        self.R.RERUN_KEPT["rl"] = "refs/keep/rl-old"
+        self.assertIn("refs/keep/rl-old", self.R.lane_prompt(task, wt))
+        self.assertNotIn("refs/keep/rl-old", self.R.lane_prompt(task, wt))
+
+    def test_feed_and_wait_reports_ran_or_timeout(self):
+        def spawn(code):
+            return subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, text=True)
+        p = spawn("import sys; sys.stdin.read()")
+        self.assertEqual(self.R.feed_and_wait(p, "hi", 10), "ran")
+        p = spawn("import time; time.sleep(30)")
+        try:
+            self.assertEqual(self.R.feed_and_wait(p, "hi", 1), "TIMEOUT")
+            self.assertIsNotNone(p.poll())
+        finally:
+            if p.poll() is None:
+                p.kill()
+
+    def test_feed_and_wait_survives_a_lane_that_closed_stdin(self):
+        p = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.PIPE, text=True)
+        p.wait()
+        self.assertEqual(self.R.feed_and_wait(p, "x" * 100000, 5), "ran")
+
 
 class GuardTest(unittest.TestCase):
     main = os.path.abspath("/x/GitHub/denisse")
