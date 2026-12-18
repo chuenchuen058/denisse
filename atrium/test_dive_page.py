@@ -39,6 +39,7 @@ THEME = PG["themes"][PG["theme"]]
 TIERS = TK["tiers"]
 SHOTS = "ATRIUM_DIVE_SHOTS"  # the environment variable naming a folder for frames (atrium/design/dive_shots.py)
 SIZES = {"laptop": (1280, 665), "phone-wide": (844, 390), "phone-tall": (390, 844)}  # the roadmap item's three
+STALL_MS = 60_000  # a stall the whole-dive test sits through without it counting as "nobody could see it"
 # what dive.js sets by itself as it runs: the water, the gauge, each bubble, the ring, a row's turn
 SET_BY_SCRIPT = {"sea-top", "sea-bottom", "depth", "x", "y", "s", "ms", "delay", "sway", "o", "gone", "i"}
 
@@ -281,6 +282,10 @@ class DiveTest(PageBase):
     def test_a_whole_dive(self):
         key = DEFAULTS["submit_key"]
         f = {"count": TK["count"], "seconds": TK["seconds"], "max": metres(TK["count"] * TIERS[-1]["points"] * TK["metres_per_point"])}
+        # A browser starved by the parallel suite can miss ticks for over away.gap_ms; the page then
+        # takes the run-out prompt for one slept through and puts it back ("again", tested on its own
+        # below) instead of scoring it out of time, and the expired mark never comes (gate, 18 Dec 2026).
+        self.on(away={"gap_ms": STALL_MS})
         page = self.go()
         s = self.fits(page, "intro")
         self.assertEqual((s["screen"], s["big"], s["acts"], s["focus"]), ("intro", PW["intro_head"], ["start"], "start"))
@@ -312,7 +317,11 @@ class DiveTest(PageBase):
                 self.shot(page, "02-prompt")
             if n == timed_out:
                 page.keyboard.type("half an ans")
-                page.wait_for_selector(".mk-tier[data-state=expired]", timeout=15000)
+                try:
+                    page.wait_for_selector(".mk-tier[data-state=expired]", timeout=15000)
+                except Exception as e:  # say what the page showed instead (the "again" line, a failed press...)
+                    st = self.look(page)
+                    raise AssertionError({k: st[k] for k in ("screen", "said", "ring", "acts")}) from e
                 s = self.fits(page, "out of time")
                 self.assertEqual((s["tier"], s["pts"]), (TK["say"]["outcome"]["expired"], None))
                 # no creature for a miss: at most the last mark's, still on its way across
