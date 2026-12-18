@@ -658,6 +658,187 @@ def route_command(command: str, is_offline: bool = False, study_active=None) -> 
     return "reply", command
 
 
+class _ListenState:
+    """What run() carries between events.
+
+    `awaiting_followup`: True while a bare "Denisse" (nothing else) has just been
+    acknowledged and the *next* finalized utterance is captured as its follow-up
+    command, rather than checked against the wake-word pattern again -- still one
+    logical request, carrying the same generation (`pending_gen`), until
+    `followup_deadline`.
+
+    `wake_detected_at`: set by a "wake_detected" event (stt_vosk.py's dedicated
+    grammar-constrained spotter independently confirming her name was said -- see
+    _match_wake_word's trust_fallback), cleared once used or once stale. Both
+    recognizers process the same audio chunks in lockstep, so the confirmation and
+    the general recognizer's "final" for the same utterance land within a fraction
+    of a second of each other -- the window is generous, not tuned tight."""
+
+    def __init__(self):
+        self.awaiting_followup = False
+        self.pending_gen = None
+        self.followup_deadline = None
+        self.wake_detected_at = None
+
+    def cancel_followup(self) -> None:
+        self.awaiting_followup = False
+        self.pending_gen = None
+        self.followup_deadline = None
+
+    def start_followup(self, gen: int) -> None:
+        self.awaiting_followup = True
+        self.pending_gen = gen
+        self.followup_deadline = time.time() + FOLLOW_UP_TIMEOUT
+
+    def followup_expired(self) -> bool:
+        return self.awaiting_followup and self.followup_deadline is not None and time.time() > self.followup_deadline
+
+    def trust_wake_spotter(self) -> bool:
+        """Whether a recent "wake_detected" backs this utterance; consumes it."""
+        recent = self.wake_detected_at is not None and (time.time() - self.wake_detected_at) < _CFG["wake_detected_window_s"]
+        self.wake_detected_at = None
+        return recent
+
+
+def _start_stt():
+    """The started streaming recogniser, or None (reason printed) if it can't run.
+    WAKE_MODEL_PATH follows MODEL_PATH by default (changed 2026-09-05 -- see
+    stt_vosk.py's comment): better accuracy for hands-free commands, at the cost
+    of stt.start() blocking for the model's full load time the first time. run()
+    is on its own background thread (tray.py's _start_wake_word_listening), so
+    that only delays "Listening for Denisse..." becoming true."""
+    try:
+        stt = stt_vosk.StreamingSTT(model_path=stt_vosk.WAKE_MODEL_PATH)
+        stt.start()
+        return stt
+    except stt_vosk.ModelUnavailable as e:
+        print(f"(wake word: {e})", flush=True)
+    except Exception as e:
+        print(f"(wake word: microphone/audio error, not starting: {e})", flush=True)
+    return None
+
+
+def _init_tts():
+    try:
+        tts_engine = pyttsx3.init()
+        voice_mode._select_voice(tts_engine)
+        return tts_engine
+    except Exception:
+        return None
+
+
+def _call_on_heard(on_heard, text) -> None:
+    if on_heard:
+        try:
+            on_heard(text)
+        except Exception:
+            pass
+
+
+def _next_event(stt, state: _ListenState):
+    """The next (kind, text, alternatives) from the recogniser, or None after a
+    short poll (so stop_event is still checked responsively with nothing said)."""
+    try:
+        return stt.events.get(timeout=_CFG["events_poll_s"])
+    except queue.Empty:
+        if state.followup_expired():  # gave up waiting for the follow-up command
+            state.cancel_followup()
+        return None
+
+
+def _acknowledge_name(tts_engine) -> None:
+    """Local voice only, not voice_mode.speak()'s Inworld-first path -- that's a
+    network round-trip (~1-2s) to say a few words, which is exactly the "long
+    pause" this is for."""
+    if tts_engine is not None:
+        try:
+            tts_engine.say(WAKE_ACK)
+            tts_engine.runAndWait()
+        except Exception:
+            pass
+
+
+def _command_from_final(heard: str, alternatives, state: _ListenState, tts_engine):
+    """(command, gen) for a finalized transcript, or None if nothing is to be
+    dispatched (stop request, spoken-confirm answer, not addressed to her, or just
+    her name -- which is acknowledged and arms the follow-up wait)."""
+    import speech_control
+    if speech_control.is_stop_request(heard):
+        # Interrupt whatever's in flight (composing or speaking -- _start_new_request
+        # bumps the generation so a stale _process_command drops its result, and sets
+        # the active playback's interrupt event) without dispatching a new command.
+        # Also cancels a pending follow-up wait -- "shush" isn't a command for it.
+        interrupt()
+        state.cancel_followup()
+        return None
+    # A spoken "should I run that?" is open: this utterance is its answer
+    # (no name needed), unless it's a fresh "Denisse, ...".
+    if _offer_answer(heard, alternatives):
+        return None
+    if state.awaiting_followup:
+        gen = state.pending_gen
+        state.awaiting_followup = False
+        state.followup_deadline = None
+        return heard, gen
+    command = _match_wake_word(alternatives, trust_fallback=state.trust_wake_spotter())
+    if command is None:
+        return None  # not addressed to Denisse -- discard, never sent further
+    # A fresh mention of her name always takes priority: it interrupts anything
+    # playing/being composed (see _start_new_request), even a lone "Denisse" again.
+    gen = _start_new_request()
+    if not command:
+        # Just her name -- acknowledge and capture the follow-up on the *next*
+        # finalized utterance (Siri-style), under this same generation.
+        _acknowledge_name(tts_engine)
+        state.start_followup(gen)
+        return None
+    return command, gen
+
+
+def _handle_event(kind: str, text, alternatives, state: _ListenState, tts_engine, on_heard):
+    """Handle one recogniser event. Returns (command, gen) to route, or None."""
+    if kind == "wake_detected":
+        state.wake_detected_at = time.time()
+        return None
+    if kind == "partial":
+        # Live, word-by-word -- not matched against the wake word or added to the
+        # rolling context buffer; only the finalized transcript is (avoids
+        # double-counting text that's still being revised).
+        _call_on_heard(on_heard, text)
+        return None
+    print(f"(heard: {text!r})", flush=True)  # every transcript, matched or not -- for diagnosing missed wake words
+    _remember_recent(text)  # rolling buffer, regardless of match -- see module docs
+    _call_on_heard(on_heard, text)
+    return _command_from_final(text, alternatives, state, tts_engine)
+
+
+def _route_and_dispatch(command, gen, brain, tts_engine, stop_event, is_offline, on_exchange,
+                        on_mode_command, on_thinking, on_reply) -> bool:
+    """Act on a matched command. Returns True when the listen loop should end."""
+    action, arg = route_command(command, is_offline())
+    if action == "mode":
+        if on_mode_command:
+            on_mode_command(arg)
+        voice_mode.speak(tts_engine, _CFG[_ACTION_SAY[arg]])
+        return False
+    if action == "ignore":
+        # Manually offline -- discard everything except the mode phrases, which
+        # always get through so you can say your way back.
+        return False
+    if action == "exit":
+        voice_mode.speak(tts_engine, _CFG[_ACTION_SAY["exit"]])
+        if stop_event is not None:
+            stop_event.set()
+        return True
+    # Compose + speak on their own thread -- the mic loop goes straight back to
+    # listening, never blocked by a reply in progress (see the module docstring
+    # and _process_command).
+    threading.Thread(
+        target=_process_command, args=(command, gen, brain, tts_engine, on_exchange, on_thinking, on_reply), daemon=True
+    ).start()
+    return False
+
+
 def run(stop_event=None, on_exchange=None, on_heard=None, is_offline=None, on_mode_command=None, on_thinking=None, on_reply=None) -> None:
     """Listen forever (or until stop_event is set) for "hey Denisse".
     `on_exchange(command, reply)`, if given, is called after each handled
@@ -688,172 +869,25 @@ def run(stop_event=None, on_exchange=None, on_heard=None, is_offline=None, on_mo
     except RuntimeError as e:
         print(f"(wake word: brain unavailable, not starting: {e})", flush=True)
         return
-
-    try:
-        # WAKE_MODEL_PATH now follows MODEL_PATH by default (changed
-        # 2026-09-05 -- see stt_vosk.py's comment on it): better accuracy
-        # for hands-free commands, at the cost of stt.start() below
-        # blocking for the model's full load time the first time listening
-        # is turned on (this whole function runs on its own background
-        # thread -- see tray.py's _start_wake_word_listening -- so that
-        # delay doesn't freeze the tray icon itself, just how long it
-        # takes for "Listening for Denisse..." to actually appear/be true).
-        stt = stt_vosk.StreamingSTT(model_path=stt_vosk.WAKE_MODEL_PATH)
-        stt.start()
-    except stt_vosk.ModelUnavailable as e:
-        print(f"(wake word: {e})", flush=True)
+    stt = _start_stt()
+    if stt is None:
         return
-    except Exception as e:
-        print(f"(wake word: microphone/audio error, not starting: {e})", flush=True)
-        return
-
-    try:
-        tts_engine = pyttsx3.init()
-        voice_mode._select_voice(tts_engine)
-    except Exception:
-        tts_engine = None
-
+    tts_engine = _init_tts()
     print('Listening for "Denisse"... (Ctrl+C to stop)', flush=True)
-
-    # True while a bare "Denisse" (nothing else) has just been acknowledged
-    # and the *next* finalized utterance heard should be captured as its
-    # follow-up command, rather than checked against the wake-word pattern
-    # again -- still one logical request, carrying the same generation.
-    awaiting_followup = False
-    pending_gen = None
-    followup_deadline = None
-
-    # Set by a "wake_detected" event (stt_vosk.py's dedicated
-    # grammar-constrained spotter independently confirming her name was
-    # said -- see _match_wake_word's trust_fallback), cleared once used or
-    # once stale. Both recognizers process the same audio chunks in
-    # lockstep, so the spotter's confirmation and the general recognizer's
-    # "final" for the same utterance should land within a fraction of a
-    # second of each other -- this window is generous, not tuned tight.
-    WAKE_DETECTED_WINDOW = _CFG["wake_detected_window_s"]
-    wake_detected_at = None
-
+    state = _ListenState()
     try:
         while stop_event is None or not stop_event.is_set():
-            # Short poll so stop_event is still checked responsively even
-            # with nothing being said.
-            try:
-                kind, text, alternatives = stt.events.get(timeout=_CFG["events_poll_s"])
-            except queue.Empty:
-                if awaiting_followup and followup_deadline is not None and time.time() > followup_deadline:
-                    # Gave up waiting for the follow-up command.
-                    awaiting_followup = False
-                    pending_gen = None
-                    followup_deadline = None
+            event = _next_event(stt, state)
+            if event is None:
                 continue
-
-            if kind == "wake_detected":
-                wake_detected_at = time.time()
+            kind, text, alternatives = event
+            matched = _handle_event(kind, text, alternatives, state, tts_engine, on_heard)
+            if matched is None:
                 continue
-
-            if kind == "partial":
-                # Live, word-by-word as it's recognized -- no waiting for a
-                # full pause. Not matched against the wake word or added to
-                # the rolling context buffer; only the finalized transcript
-                # below is (avoids double-counting/matching on text that's
-                # still being revised).
-                if on_heard:
-                    try:
-                        on_heard(text)
-                    except Exception:
-                        pass
-                continue
-
-            # kind == "final"
-            heard = text
-            print(f"(heard: {heard!r})", flush=True)  # every transcript, matched or not -- for diagnosing missed wake words
-            _remember_recent(heard)  # rolling buffer, regardless of match -- see module docs
-            if on_heard:
-                try:
-                    on_heard(heard)
-                except Exception:
-                    pass
-
-            import speech_control
-            if speech_control.is_stop_request(heard):
-                # Interrupt whatever's in flight (composing or speaking --
-                # _start_new_request bumps the generation so a stale
-                # _process_command drops its result, and sets the active
-                # playback's interrupt event so in-progress audio stops
-                # too) without dispatching any new command. Also cancels a
-                # pending "just said her name" follow-up wait, if one was
-                # active -- "shush" isn't a command for that flow either.
-                interrupt()
-                awaiting_followup = False
-                pending_gen = None
-                followup_deadline = None
-                continue
-
-            # A spoken "should I run that?" is open: this utterance is its
-            # answer (no name needed), unless it's a fresh "Denisse, ...".
-            if _offer_answer(heard, alternatives):
-                continue
-
-            if awaiting_followup:
-                awaiting_followup = False
-                followup_deadline = None
-                command, gen = heard, pending_gen
-            else:
-                trust_fallback = wake_detected_at is not None and (time.time() - wake_detected_at) < WAKE_DETECTED_WINDOW
-                wake_detected_at = None
-                command = _match_wake_word(alternatives, trust_fallback=trust_fallback)
-                if command is None:
-                    continue  # not addressed to Denisse -- discard, never sent further
-
-                # A fresh mention of her name -- this always takes priority:
-                # interrupts anything currently playing/being composed (see
-                # _start_new_request), even if what follows is just "Denisse"
-                # alone again.
-                gen = _start_new_request()
-
-                if not command:
-                    # Just her name, nothing else -- acknowledge and listen
-                    # once more, Siri-style, then capture the follow-up on
-                    # the *next* finalized utterance (still the mic's only
-                    # listener -- a second concurrent stream isn't needed
-                    # here, just a state flag) under this same generation.
-                    # Local voice only, not voice_mode.speak()'s
-                    # Inworld-first path -- that's a network round-trip
-                    # (~1-2s) to say a few words, which is exactly the
-                    # "long pause" this is for.
-                    if tts_engine is not None:
-                        try:
-                            tts_engine.say(WAKE_ACK)
-                            tts_engine.runAndWait()
-                        except Exception:
-                            pass
-                    awaiting_followup = True
-                    pending_gen = gen
-                    followup_deadline = time.time() + FOLLOW_UP_TIMEOUT
-                    continue
-
-            action, arg = route_command(command, is_offline())
-            if action == "mode":
-                if on_mode_command:
-                    on_mode_command(arg)
-                voice_mode.speak(tts_engine, _CFG[_ACTION_SAY[arg]])
-                continue
-            if action == "ignore":
-                # Manually offline -- discard everything except the mode
-                # phrases, which always get through so you can say your way back.
-                continue
-            if action == "exit":
-                voice_mode.speak(tts_engine, _CFG[_ACTION_SAY["exit"]])
-                if stop_event is not None:
-                    stop_event.set()
+            command, gen = matched
+            if _route_and_dispatch(command, gen, brain, tts_engine, stop_event, is_offline,
+                                   on_exchange, on_mode_command, on_thinking, on_reply):
                 break
-
-            # Compose + speak on their own thread -- the mic loop above goes
-            # straight back to listening, never blocked by a reply in
-            # progress (see the module docstring and _process_command).
-            threading.Thread(
-                target=_process_command, args=(command, gen, brain, tts_engine, on_exchange, on_thinking, on_reply), daemon=True
-            ).start()
     finally:
         stt.stop()
 
