@@ -38,7 +38,7 @@ class PopupInit(unittest.TestCase):
         with mock.patch.object(tray, "tk"), \
              mock.patch.object(tray, "_work_area", return_value=(0, 0, 4000, 3000)), \
              mock.patch.object(popup_cls, "_follow_anchor"), \
-             mock.patch.object(tray, "root", mock.MagicMock()), \
+             mock.patch.object(tray, "root", mock.MagicMock(), create=True), \
              mock.patch.multiple(
                  popup_cls,
                  **{name: mock.Mock(side_effect=lambda *a, _n=name, **k: calls.append(_n))
@@ -59,7 +59,7 @@ class MainSetup(unittest.TestCase):
              mock.patch.object(tray, "_resolve_font_family"), \
              mock.patch.object(tray, "_resolve_dpi_scale"), \
              mock.patch.object(tray, "_tray_icon", mock.MagicMock()), \
-             mock.patch.object(tray, "root", None), \
+             mock.patch.object(tray, "root", None, create=True), \
              mock.patch.multiple(tray, **patches):
             tray.main()
         self.assertEqual(calls, list(MAIN_HELPERS) + ["mainloop"])
