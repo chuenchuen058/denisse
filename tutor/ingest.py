@@ -257,6 +257,166 @@ def _signature(hashes: list) -> str:
 
 # -- the job -----------------------------------------------------------------
 
+def _reader(pdf_ocr, digests: dict):
+    """(read, text_of): the cached file reader, and its text-only form."""
+    texts = {}
+
+    def read(path):
+        if path not in texts:
+            texts[path] = extract.read(path, ocr_session=pdf_ocr, digest=digests.get(path))
+        return texts[path]
+
+    return read, (lambda path: read(path)[0])
+
+
+def _record_file(path, parts, home, modules, state, pdf_ocr, read, digest, now, say):
+    """Place one file, say what happened, and record it in the state.
+    Returns (record, module, week)."""
+    known = state["files"].get(digest)
+    placement = known
+    if extract.kind(path) == "pdf":
+        info = (known or {}).get("extraction", {})
+        if info.get("settings") != pdf_ocr.settings or info.get("retry"):
+            placement = None
+            read(path)  # retry old scans and refresh mixed PDFs after OCR changes
+    module, week, why = _place(path, parts, home, modules, placement, read)
+    rec = {"path": path, "module": module.slug if module else None, "week": week,
+           "status": "matched" if module and week else "unmatched", "why": why, "seen": now}
+    info = pdf_ocr.records.get(digest) or (known or {}).get("extraction")
+    if info:
+        rec["extraction"] = info
+    name = os.path.basename(path)
+    if known and known.get("status") == "matched" and known.get("module") == rec["module"] \
+            and known.get("week") == week:
+        say(_SAY["skipped"].format(name=name))
+    elif rec["status"] == "matched":
+        say(_SAY["file"].format(status="matched", module=module.title, week=week, name=name))
+    else:
+        say(_SAY["unmatched"].format(name=name, why=why))
+    state["files"][digest] = rec
+    return rec, module, week
+
+
+def _group_files(files_, modules, state, pdf_ocr, read, digests, now, say) -> tuple:
+    """(groups, unmatched): the matched files by (module slug, week), and
+    the records of those that could not be placed."""
+    groups = {}      # (slug, week) -> {"module", "files": [(path, hash)]}
+    unmatched = []
+    seen_digests = set()
+    for path, parts, home in files_:
+        digest = extract.sha256(path)
+        digests[path] = digest
+        if digest in seen_digests:
+            continue  # the same file twice (inbox and Week folder): read once
+        seen_digests.add(digest)
+        rec, module, week = _record_file(path, parts, home, modules, state, pdf_ocr, read,
+                                         digest, now, say)
+        if rec["status"] == "matched":
+            g = groups.setdefault((module.slug, week), {"module": module, "files": []})
+            g["files"].append((path, digest))
+        else:
+            unmatched.append(rec)
+    return groups, unmatched
+
+
+def _week_signature(g: dict, state: dict) -> str:
+    return _signature([h + state["files"][h].get("extraction", {}).get("signature", "")
+                       for _, h in g["files"]])
+
+
+def _extract_week(paths, g, slug, week, text, sources, note, state, today, now, call, num_ctx, say):
+    """Read one week through the model and write its note; returns
+    (written path, incomplete chunk numbers). Model or file errors escape."""
+    module = g["module"]
+    missed = []
+
+    def chunk_said(n, parts, why):
+        if why is not None:
+            say(_SAY["chunk_failed"].format(module=module.title, week=week, n=n, parts=parts, why=why))
+
+    result, n_chunks = model.extract_lecture(module.title, module.code, week,
+                                             [os.path.basename(p) for p in sources], text,
+                                             call=call, num_ctx=num_ctx, say=chunk_said, failed=missed)
+    provenance = {p: state["files"][h].get("extraction", {}) for p, h in g["files"]}
+    body = notes.render(paths.vault, module, week, result, sources, today, provenance=provenance,
+                        missing=[n for n, _why in missed], chunks=n_chunks)
+    path, kept = notes.write(note, body, state["written"])
+    say(_SAY["kept"].format(path=note, copy=path) if kept else _SAY["wrote"].format(path=path))
+    state["lectures"].setdefault(slug, {})[str(week)] = {
+        "signature": _week_signature(g, state), "note": note, "written": path,
+        "copy": path if kept else None, "files": sources,
+        "topics": result["topics"], "updated": now,
+        "incomplete": [n for n, _why in missed]}
+    if missed:
+        say(_SAY["incomplete"].format(module=module.title, week=week, failed=len(missed), parts=n_chunks))
+    return path, [n for n, _why in missed]
+
+
+def _write_weeks(paths, groups, state, text_of, apply, today, now, call, num_ctx, say) -> dict:
+    """Each week's note, in order. One week's error is that week's failure."""
+    out = {"written": [], "unchanged": [], "failed": [], "incomplete": [], "changed": {}}
+    model_errors = model.model_errors()
+    for (slug, week), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        module = g["module"]
+        rec = state["lectures"].setdefault(slug, {}).get(str(week), {})
+        note = notes.note_path(module, week)
+        if rec.get("signature") == _week_signature(g, state) and os.path.exists(rec.get("written") or "") \
+                and not rec.get("incomplete"):
+            say(_SAY["unchanged"].format(module=module.title, week=week))
+            out["unchanged"].append((slug, week))
+            continue
+        sources = [p for p, _ in g["files"]]
+        text = "\n\n".join(CONFIG["extract"]["source_heading"].format(name=os.path.basename(p))
+                           + "\n" + text_of(p) for p in sources)
+        say(_SAY["lecture"].format(module=module.title, week=week, n=len(sources), chars=len(text),
+                                   chunks=len(model.chunks(text, model.chunk_chars(num_ctx)))))
+        if not apply:
+            say(_SAY["dry"].format(path=note))
+            continue
+        try:
+            path, missed = _extract_week(paths, g, slug, week, text, sources, note, state,
+                                         today, now, call, num_ctx, say)
+        except model_errors as exc:
+            say(_SAY["failed"].format(module=module.title, week=week, why=exc))
+            out["failed"].append((slug, week, str(exc)))
+            continue
+        if missed:
+            out["incomplete"].append((slug, week, missed))
+        out["written"].append(path)
+        out["changed"][slug] = module
+        save_state(paths, state)  # progress survives a crash on the next week
+    return out
+
+
+def _publish(paths, state, modules, changed_modules, today, say) -> list:
+    """Topic maps, Don's notes and the module indexes; returns what was touched."""
+    touched = []
+    for slug, module in changed_modules.items():
+        lectures = state["lectures"].get(slug, {})
+        path = topics.save(paths, module, topics.build(module, lectures, today))
+        touched.append(path)
+        say(_SAY["topics"].format(path=path))
+    # Don's own notes first, so each index can link the hub on its first run.
+    touched += don.refresh(paths, state, modules, today, say=say)
+    for slug, module in changed_modules.items():
+        lectures = state["lectures"].get(slug, {})
+        topic_map = topics.load(paths, module) or {}
+        extra = [don.hub_link(paths)] if os.path.isfile(don.hub_path(paths)) else []
+        index = notes.render_index(paths.vault, module, lectures, topic_map, today, extra)
+        try:
+            path, _kept = notes.write(notes.index_path(module), index, state["written"])
+            touched.append(path)
+            say(_SAY["index"].format(path=path))
+            don.said_ours(state, notes.index_path(module))
+        except (OSError, FileExistsError) as exc:
+            don.not_ours(state, notes.index_path(module), exc, say, module=module.title, week="index")
+    if changed_modules:  # the hub and progress notes can link the new indexes now
+        touched += don.refresh(paths, state, modules, today, say=lambda _s: None)
+    save_state(paths, state)
+    touched.append(paths.state_file())
+    return touched
+
+
 def run(paths: Paths, call=None, apply: bool = True, today: dt.date | None = None,
         say=print, num_ctx: int | None = None, ocr_factory=None) -> dict:
     """The whole ingest. Returns counts: notes, unchanged, unmatched, failed,
@@ -272,137 +432,22 @@ def run(paths: Paths, call=None, apply: bool = True, today: dt.date | None = Non
     if not n_boxes and not files_:
         say(_SAY["no_inbox"].format(module=CONFIG["paths"]["inboxes"]["module"],
                                     shared=", ".join(paths.shared_inboxes) or "-"))
-    texts = {}
     digests = {}
     pdf_ocr = ocr.Session(paths.data(CONFIG["extract"]["ocr"]["cache_dir"]),
                           say=say, write=apply, factory=ocr_factory)
-
-    def read(path):
-        if path not in texts:
-            texts[path] = extract.read(path, ocr_session=pdf_ocr, digest=digests.get(path))
-        return texts[path]
-
-    def text_of(path):
-        return read(path)[0]
-
+    read, text_of = _reader(pdf_ocr, digests)
     say(_SAY["scan"].format(n=len(files_), inboxes=n_boxes, folders=n_own))
-    groups = {}      # (slug, week) -> {"module", "files": [(path, hash)]}
-    unmatched = []
-    seen_digests = set()
-    for path, parts, home in files_:
-        digest = extract.sha256(path)
-        digests[path] = digest
-        if digest in seen_digests:
-            continue  # the same file twice (inbox and Week folder): read once
-        seen_digests.add(digest)
-        known = state["files"].get(digest)
-        placement = known
-        if extract.kind(path) == "pdf":
-            info = (known or {}).get("extraction", {})
-            if info.get("settings") != pdf_ocr.settings or info.get("retry"):
-                placement = None
-                read(path)  # retry old scans and refresh mixed PDFs after OCR changes
-        module, week, why = _place(path, parts, home, modules, placement, read)
-        rec = {"path": path, "module": module.slug if module else None, "week": week,
-               "status": "matched" if module and week else "unmatched", "why": why, "seen": now}
-        info = pdf_ocr.records.get(digest) or (known or {}).get("extraction")
-        if info:
-            rec["extraction"] = info
-        if known and known.get("status") == "matched" and known.get("module") == rec["module"] \
-                and known.get("week") == week:
-            say(_SAY["skipped"].format(name=os.path.basename(path)))
-        elif rec["status"] == "matched":
-            say(_SAY["file"].format(status="matched", module=module.title, week=week, name=os.path.basename(path)))
-        else:
-            say(_SAY["unmatched"].format(name=os.path.basename(path), why=why))
-            unmatched.append(rec)
-        state["files"][digest] = rec
-        if rec["status"] == "matched":
-            g = groups.setdefault((module.slug, week), {"module": module, "files": []})
-            g["files"].append((path, digest))
-
-    written, unchanged, failed, incomplete, changed_modules = [], [], [], [], {}
-    model_errors = model.model_errors()
-    for (slug, week), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-        module = g["module"]
-        lectures = state["lectures"].setdefault(slug, {})
-        rec = lectures.get(str(week), {})
-        signature = _signature([h + state["files"][h].get("extraction", {}).get("signature", "")
-                                for _, h in g["files"]])
-        note = notes.note_path(module, week)
-        if rec.get("signature") == signature and os.path.exists(rec.get("written") or "")                 and not rec.get("incomplete"):
-            say(_SAY["unchanged"].format(module=module.title, week=week))
-            unchanged.append((slug, week))
-            continue
-        sources = [p for p, _ in g["files"]]
-        text = "\n\n".join(CONFIG["extract"]["source_heading"].format(name=os.path.basename(p))
-                           + "\n" + text_of(p) for p in sources)
-        pieces = model.chunks(text, model.chunk_chars(num_ctx))
-        say(_SAY["lecture"].format(module=module.title, week=week, n=len(sources), chars=len(text),
-                                   chunks=len(pieces)))
-        if not apply:
-            say(_SAY["dry"].format(path=note))
-            continue
-        missed = []
-
-        def chunk_said(n, parts, why, module=module, week=week):
-            if why is not None:
-                say(_SAY["chunk_failed"].format(module=module.title, week=week, n=n, parts=parts, why=why))
-        try:
-            result, n_chunks = model.extract_lecture(module.title, module.code, week,
-                                                     [os.path.basename(p) for p in sources], text,
-                                                     call=call, num_ctx=num_ctx, say=chunk_said, failed=missed)
-            provenance = {p: state["files"][h].get("extraction", {}) for p, h in g["files"]}
-            body = notes.render(paths.vault, module, week, result, sources, today, provenance=provenance,
-                                missing=[n for n, _why in missed], chunks=n_chunks)
-            path, kept = notes.write(note, body, state["written"])
-        except model_errors as exc:
-            say(_SAY["failed"].format(module=module.title, week=week, why=exc))
-            failed.append((slug, week, str(exc)))
-            continue
-        say(_SAY["kept"].format(path=note, copy=path) if kept else _SAY["wrote"].format(path=path))
-        lectures[str(week)] = {"signature": signature, "note": note, "written": path,
-                               "copy": path if kept else None, "files": sources,
-                               "topics": result["topics"], "updated": now,
-                               "incomplete": [n for n, _why in missed]}
-        if missed:
-            say(_SAY["incomplete"].format(module=module.title, week=week, failed=len(missed), parts=n_chunks))
-            incomplete.append((slug, week, [n for n, _why in missed]))
-        written.append(path)
-        changed_modules[slug] = module
-        save_state(paths, state)  # progress survives a crash on the next week
-
-    touched = list(written) + pdf_ocr.touched
+    groups, unmatched = _group_files(files_, modules, state, pdf_ocr, read, digests, now, say)
+    weeks = _write_weeks(paths, groups, state, text_of, apply, today, now, call, num_ctx, say)
+    touched = list(weeks["written"]) + pdf_ocr.touched
     if apply:
-        for slug, module in changed_modules.items():
-            lectures = state["lectures"].get(slug, {})
-            topic_map = topics.build(module, lectures, today)
-            path = topics.save(paths, module, topic_map)
-            touched.append(path)
-            say(_SAY["topics"].format(path=path))
-        # Don's own notes first, so each index can link the hub on its first run.
-        touched += don.refresh(paths, state, modules, today, say=say)
-        for slug, module in changed_modules.items():
-            lectures = state["lectures"].get(slug, {})
-            topic_map = topics.load(paths, module) or {}
-            extra = [don.hub_link(paths)] if os.path.isfile(don.hub_path(paths)) else []
-            index = notes.render_index(paths.vault, module, lectures, topic_map, today, extra)
-            try:
-                path, _kept = notes.write(notes.index_path(module), index, state["written"])
-                touched.append(path)
-                say(_SAY["index"].format(path=path))
-                don.said_ours(state, notes.index_path(module))
-            except (OSError, FileExistsError) as exc:
-                don.not_ours(state, notes.index_path(module), exc, say, module=module.title, week="index")
-        if changed_modules:  # the hub and progress notes can link the new indexes now
-            touched += don.refresh(paths, state, modules, today, say=lambda _s: None)
-        save_state(paths, state)
-        touched.append(paths.state_file())
+        touched += _publish(paths, state, modules, weeks["changed"], today, say)
     else:
         say(_SAY["dry_model"])
     ocr_pages = sum(len(r.get("ocr_pages", [])) for r in pdf_ocr.records.values())
-    say(_SAY["done"].format(notes=len(written), incomplete=len(incomplete), unchanged=len(unchanged),
-                            unmatched=len(unmatched), failed=len(failed), ocr=ocr_pages))
-    return {"notes": written, "unchanged": unchanged, "unmatched": unmatched, "failed": failed,
-            "incomplete": incomplete, "ocr_pages": ocr_pages,
-            "modules": sorted(changed_modules), "touched": touched if apply else []}
+    say(_SAY["done"].format(notes=len(weeks["written"]), incomplete=len(weeks["incomplete"]),
+                            unchanged=len(weeks["unchanged"]), unmatched=len(unmatched),
+                            failed=len(weeks["failed"]), ocr=ocr_pages))
+    return {"notes": weeks["written"], "unchanged": weeks["unchanged"], "unmatched": unmatched,
+            "failed": weeks["failed"], "incomplete": weeks["incomplete"], "ocr_pages": ocr_pages,
+            "modules": sorted(weeks["changed"]), "touched": touched if apply else []}
