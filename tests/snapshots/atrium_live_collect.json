@@ -1,0 +1,379 @@
+{
+ "agents": [
+  {
+   "colour": "#1",
+   "fill": 0,
+   "held": "held",
+   "label": "Claude",
+   "lane": "claude",
+   "limit_note": "",
+   "limit_source": "runner",
+   "queued": "2 queued",
+   "quota": "",
+   "since": "",
+   "state": "bad",
+   "status": "rate limited",
+   "until": "2026-12-18T14:00:00+00:00",
+   "why": "lim"
+  },
+  {
+   "colour": "#2",
+   "fill": 100,
+   "held": "",
+   "label": "Codex",
+   "lane": "codex",
+   "limit_note": "allowance note",
+   "limit_source": "allowance",
+   "queued": "",
+   "quota": "",
+   "since": "2026-12-18T11:00:00+00:00",
+   "state": "bad",
+   "status": "until 15:00",
+   "until": "2026-12-18T15:00:00+00:00",
+   "why": ""
+  },
+  {
+   "colour": "#3",
+   "fill": 0,
+   "held": "held",
+   "label": "Gemini",
+   "lane": "gemini",
+   "limit_note": "",
+   "limit_source": "message",
+   "queued": "1 queued",
+   "quota": "",
+   "since": "",
+   "state": "bad",
+   "status": "until 15:00",
+   "until": "2026-12-18T15:00:00+00:00",
+   "why": "lim"
+  }
+ ],
+ "board": {
+  "built_from": {
+   "agents": [
+    {
+     "colour": "#1",
+     "fill": 0,
+     "held": "held",
+     "label": "Claude",
+     "lane": "claude",
+     "limit_note": "",
+     "limit_source": "runner",
+     "queued": "2 queued",
+     "quota": "",
+     "since": "",
+     "state": "bad",
+     "status": "rate limited",
+     "until": "2026-12-18T14:00:00+00:00",
+     "why": "lim"
+    },
+    {
+     "colour": "#2",
+     "fill": 100,
+     "held": "",
+     "label": "Codex",
+     "lane": "codex",
+     "limit_note": "allowance note",
+     "limit_source": "allowance",
+     "queued": "",
+     "quota": "",
+     "since": "2026-12-18T11:00:00+00:00",
+     "state": "bad",
+     "status": "until 15:00",
+     "until": "2026-12-18T15:00:00+00:00",
+     "why": ""
+    },
+    {
+     "colour": "#3",
+     "fill": 0,
+     "held": "held",
+     "label": "Gemini",
+     "lane": "gemini",
+     "limit_note": "",
+     "limit_source": "message",
+     "queued": "1 queued",
+     "quota": "",
+     "since": "",
+     "state": "bad",
+     "status": "until 15:00",
+     "until": "2026-12-18T15:00:00+00:00",
+     "why": "lim"
+    }
+   ],
+   "counts": {
+    "args": 3,
+    "tasks_done": 3,
+    "tasks_today": 4
+   },
+   "failed": {
+    "x": "y"
+   },
+   "gamemode": {
+    "on": false
+   },
+   "insiders": {
+    "i": 1
+   },
+   "live_words": {
+    "free": "free",
+    "held": "held",
+    "queued": "{n} queued",
+    "until": "until {time}",
+    "why_battery": "bat",
+    "why_full": "full",
+    "why_limited": "lim",
+    "why_none": "none",
+    "working": "working"
+   },
+   "markets": [
+    {
+     "t": "X"
+    }
+   ],
+   "markets_info": {
+    "file": "m.json"
+   },
+   "markets_job": {
+    "job": "idle"
+   },
+   "now": "2026-12-18 12:00:00",
+   "power": {
+    "ac": false,
+    "battery_percent": 40
+   },
+   "progress": [
+    {
+     "colour": "#a",
+     "key": "tasks",
+     "label": "Tasks",
+     "pct": 75.0,
+     "text": "3/4"
+    },
+    {
+     "colour": "#b",
+     "key": "spend",
+     "label": "Spend",
+     "pct": 25.0,
+     "text": "$1.5 of $6"
+    },
+    {
+     "colour": "#c",
+     "key": "other",
+     "label": "Other",
+     "pct": 0,
+     "text": "0/0"
+    }
+   ],
+   "state": {
+    "lanes": {
+     "claude": {
+      "limited_until": "2026-12-18T14:00:00"
+     },
+     "codex": "junk"
+    }
+   },
+   "t": {
+    "running": [
+     {
+      "id": "r1",
+      "lane": "codex",
+      "task": "t-run"
+     },
+     {
+      "id": "r2",
+      "lane": "x",
+      "task": ""
+     }
+    ],
+    "spend": [
+     {
+      "cap_usd": 6,
+      "cost_usd": 1.5
+     }
+    ],
+    "tasks": [
+     {
+      "id": "q1",
+      "lane": "claude",
+      "status": "queued"
+     },
+     {
+      "id": "q2",
+      "lane": "claude",
+      "status": "queued"
+     },
+     {
+      "id": "r1",
+      "lane": "codex",
+      "status": "queued"
+     },
+     {
+      "id": "q3",
+      "lane": "gemini",
+      "status": "queued"
+     },
+     {
+      "id": "d1",
+      "lane": "claude",
+      "status": "done"
+     }
+    ],
+    "usage": [
+     {
+      "busy": 0,
+      "lane": "claude",
+      "limited_until": "",
+      "slots": 2,
+      "state": "bad",
+      "status": "rate limited"
+     },
+     {
+      "busy": 1,
+      "lane": "codex",
+      "slots": 1,
+      "state": "ok",
+      "status": ""
+     },
+     {
+      "busy": 0,
+      "lane": "gemini",
+      "limited_until": "2026-12-18T15:00:00",
+      "slots": 1,
+      "state": "ok",
+      "status": ""
+     }
+    ]
+   },
+   "timeline": [
+    {
+     "n": 2
+    }
+   ],
+   "titles": {
+    "q1": "Title"
+   },
+   "usage": {
+    "claude": {
+     "busy": 0,
+     "lane": "claude",
+     "limited_until": "",
+     "slots": 2,
+     "state": "bad",
+     "status": "rate limited"
+    },
+    "codex": {
+     "busy": 1,
+     "lane": "codex",
+     "slots": 1,
+     "state": "ok",
+     "status": ""
+    },
+    "gemini": {
+     "busy": 0,
+     "lane": "gemini",
+     "limited_until": "2026-12-18T15:00:00",
+     "slots": 1,
+     "state": "ok",
+     "status": ""
+    }
+   },
+   "where": {
+    "cursors": [],
+    "files": [],
+    "icon": "O",
+    "more_files": "",
+    "overlaps": [
+     {
+      "text": "clash"
+     }
+    ]
+   }
+  }
+ },
+ "headings": {
+  "h": "H"
+ },
+ "markets": [
+  {
+   "t": "X"
+  }
+ ],
+ "needs": [
+  {
+   "icon": "O",
+   "item": "clash",
+   "kind": "overlap"
+  },
+  {
+   "icon": "K",
+   "item": "w1",
+   "kind": "task"
+  }
+ ],
+ "panels": [
+  "p1"
+ ],
+ "power": {
+  "ac": false,
+  "battery_percent": 40
+ },
+ "progress": [
+  {
+   "colour": "#a",
+   "key": "tasks",
+   "label": "Tasks",
+   "pct": 75.0,
+   "text": "3/4"
+  },
+  {
+   "colour": "#b",
+   "key": "spend",
+   "label": "Spend",
+   "pct": 25.0,
+   "text": "$1.5 of $6"
+  },
+  {
+   "colour": "#c",
+   "key": "other",
+   "label": "Other",
+   "pct": 0,
+   "text": "0/0"
+  }
+ ],
+ "subtitle": "S",
+ "timeline": [
+  {
+   "n": 2
+  }
+ ],
+ "timeline_cfg": {
+  "end_hour": 22,
+  "pad_hours": 1,
+  "start_hour": 6,
+  "tick_hours": 2
+ },
+ "title": "T",
+ "where": {
+  "cursors": [],
+  "files": [],
+  "icon": "O",
+  "more_files": "",
+  "overlaps": [
+   {
+    "text": "clash"
+   }
+  ]
+ },
+ "words": {
+  "free": "free",
+  "held": "held",
+  "queued": "{n} queued",
+  "until": "until {time}",
+  "why_battery": "bat",
+  "why_full": "full",
+  "why_limited": "lim",
+  "why_none": "none",
+  "working": "working"
+ }
+}
