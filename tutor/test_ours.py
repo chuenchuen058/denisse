@@ -186,7 +186,7 @@ class StaleStateTests(DonFixture):
         ingest.save_state(self.paths, short_run)
         other = os.path.join(self.paths.don_dir, "Don - other.md")
         don.write_note(other, NOTE, long_run, self.out)
-        ingest.save_state(self.paths, long_run)  # used to put the old fingerprint of consults back
+        ingest.save_state(self.paths, long_run)  # must not put the old fingerprint of consults back
         saved = ingest.load_state(self.paths)["written"]
         self.assertEqual(saved[self.path], notes.fingerprint(NEWER))
         self.assertEqual(saved[other], notes.fingerprint(NOTE))

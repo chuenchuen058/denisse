@@ -8,7 +8,7 @@ Topics come from what the model listed for each week (state.lectures);
 a topic named in two weeks is one topic covering both. Coursework links
 come from the module's Coursework note read by study_brief.read_coursework
 -- the same reader the study brief uses -- by word overlap between a
-question's topic and the topic's name. Later tasks (2-4) read this map to
+question's topic and the topic's name. The later parts read this map to
 pick what to teach, what to ask and where he is.
 """
 from __future__ import annotations

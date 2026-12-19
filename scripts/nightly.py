@@ -168,8 +168,8 @@ if not pending:
 
 # -- 4. promote live failures into draft cases ------------------------------
 # This closes the loop the roadmap asked for ("every bug found becomes a
-# case"): learning.py labels live turns, and until now a human had to read the
-# eval report and remember. Drafts only -- the assertion is a judgement, so
+# case"): learning.py labels live turns, so no human has to read the eval
+# report and remember. Drafts only -- the assertion is a judgement, so
 # nothing lands in eval/cases.py without being looked at. The output quotes
 # his real conversation, so eval/proposed_cases.py is gitignored; the repo is
 # public.

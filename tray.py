@@ -233,8 +233,8 @@ def _apply_timing(timing: dict) -> None:
     REMINDER_HOUR = _env_number("DENISSE_REMINDER_HOUR", timing["reminder_hour"])
     NEWS_POLL_SECONDS = timing["news_poll_s"]  # how often to check whether today's briefing is due
     THINKING_MAX_MS = timing["thinking_max_ms"]  # never leave "thinking" stuck if a "done" gets lost
-    # How long the "heard: ..." live indicator stays up -- was 2.5s (too
-    # quick to read), lengthened on request.
+    # How long the "heard: ..." live indicator stays up -- long enough to
+    # read (2.5s was too quick).
     HEARD_DISPLAY_MS = _env_number("DENISSE_HEARD_DISPLAY_MS", timing["heard_display_ms"])
     # Longest the streamed voice waits for the Tk thread to reveal the reply
     # bubble before speaking anyway (normally a few ms).
@@ -252,7 +252,7 @@ def _resolve_font_family():
 
 
 # Raw pixel constants above (bubble radius, padding, window size, ...) are
-# sized for a 96-DPI (100%-scale) screen. Now that the process is DPI-aware
+# sized for a 96-DPI (100%-scale) screen. Since the process is DPI-aware
 # (see SetProcessDpiAwareness above), Tk stops relying on Windows to scale
 # the window for us, so those pixel values need scaling by hand to still
 # match the display's actual DPI -- _px() does that everywhere they're used.
@@ -296,8 +296,7 @@ def _panel_image(
     """A dark-glass Tron-style panel: chamfered (not rounded) corners, a
     barely-there tinted fill so the black void still shows through, and a
     crisp outline -- optionally with a soft glow bled out from behind it.
-    Drawn at 4x scale then downsampled for anti-aliasing, same reasoning as
-    the old rounded-rect helper this replaces."""
+    Drawn at SUPERSAMPLE scale then downsampled for anti-aliasing."""
     scale = SUPERSAMPLE
     w, h = max(w, 1), max(h, 1)
     pts = _chamfered_points(w * scale, h * scale, chamfer * scale)
@@ -1131,7 +1130,7 @@ def _remind_due_tasks(startup: bool = False):
 
 def _news_briefing_loop():
     while not _news_stop_event.is_set():
-        # Checked every poll, not just at startup: Denisse can now switch
+        # Checked every poll, not just at startup: Denisse can switch
         # the briefing off when asked (brain._NEWS_OFF), and that has to
         # take effect without a tray restart.
         if news.briefing_enabled() and news.is_daily_briefing_due():
@@ -1145,12 +1144,9 @@ def _news_briefing_loop():
                 news.mark_daily_briefing_done()
                 _show_reply(reply)
 
-                # The briefing used to also write a dated note into the
-                # vault's News/ folder. Removed 2026-09-06 at Chuen's
-                # request: he never went back and read them, and a new
-                # file every day was quietly accumulating clutter (each
-                # one an unlinked node in Obsidian's graph). The briefing
-                # itself still runs and still notifies.
+                # No dated note in the vault's News/ folder (Chuen,
+                # 2026-09-06): he never read them, and a file a day was
+                # clutter (each an unlinked node in Obsidian's graph).
 
                 if _tray_icon is not None:
                     try:
@@ -1180,9 +1176,7 @@ def _stop_news_briefing():
 
 
 def _toggle_news_briefing(icon, item):
-    # Persisted, so "off" survives the restart at every login -- main()
-    # used to start the briefing unconditionally, so switching it off here
-    # only lasted until the next boot.
+    # Persisted, so "off" survives the restart at every login.
     if _is_news_briefing_active():
         _stop_news_briefing()
         news.set_briefing_enabled(False)
@@ -1285,7 +1279,7 @@ class ChatPopup:
                   activeforeground=POPUP_TEXT, relief="flat", bd=0,
                   font=(FONT_FAMILY, fonts["stop_voice"]), cursor="hand2").pack(side="right")
 
-        # Thin glowing line standing in for the header's old filled bar --
+        # Thin glowing line instead of a filled header bar --
         # the one place a Tron panel actually earns a solid glow, since it
         # marks a real boundary (header vs. chat body) rather than filling
         # a whole surface.

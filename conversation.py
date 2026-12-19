@@ -145,7 +145,7 @@ def _drop_failed(groups: list) -> list:
     Traced 2026-10-30: "do you like rainy days?" got "I didn't catch that.
     Could you rephrase?" 4/4 against the live replay and 0/4 with one bad
     turn removed ("hows my internship tracker" -> "I don't have any
-    information about your internship tracker"). Three kinds go:
+    information about your internship tracker"). Four kinds go:
 
     - a turn whose reply was a deflection (_deflection());
     - a turn he complained about ("thats not what im asking"), and the
@@ -153,8 +153,7 @@ def _drop_failed(groups: list) -> list:
       unless that reply asks which one he meant (2026-10-30);
     - a turn he marked /bad;
     - her skills list given to something that wasn't a skills question
-      ("plan my internship applications", 2026-10-29) -- execute() refuses
-      that now, but the old turns are still on disk.
+      ("plan my internship applications", 2026-10-29).
     """
     try:
         from brain import _COMPLAINT, _SKILL_QUESTION

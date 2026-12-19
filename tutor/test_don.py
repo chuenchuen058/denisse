@@ -549,7 +549,7 @@ class CheckTests(DonFixture):
         path = self.paths.data(CFG["don"]["card_file"].format(slug=self.em.slug))
         deck = json.loads(self.read(path))
         src = deck["sources"][self.em_rel]
-        src["cards"] = [cards.as_written(c) for c in src["cards"] + src["held"]]  # the 16:10 sidecar: no checks
+        src["cards"] = [cards.as_written(c) for c in src["cards"] + src["held"]]  # a sidecar from before the check: no checks
         src["held"] = []
         with open(path, "w", encoding="utf-8") as f:
             json.dump(deck, f)

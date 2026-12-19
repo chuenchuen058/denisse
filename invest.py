@@ -294,7 +294,7 @@ def _finite(value):
 
 def _watchlist_shape(data):
     """Why the watchlist can't be used as it is, or None. Valid JSON in the
-    wrong shape ({"instruments": null}) used to escape as a TypeError."""
+    wrong shape ({"instruments": null}) would otherwise escape as a TypeError."""
     if not isinstance(data, dict) or not isinstance(data.get("instruments"), list):
         return _say("store.no_instruments")
     for n, i in enumerate(data["instruments"], 1):

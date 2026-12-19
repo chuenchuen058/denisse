@@ -67,11 +67,11 @@ RING_DEG_PER_TICK = _A["ring_deg_per_tick"]  # 360 / 3 * 50ms = 6s per full rota
 RING_FRAMES = 360 // RING_DEG_PER_TICK  # precomputed frames for one full ring rotation
 
 SUPERSAMPLE = _O["supersample"]  # render the orb core/glow at this multiple then
-# LANCZOS-downsize, same as it always was -- the core's concentric-circle
+# LANCZOS-downsize. The core's concentric-circle
 # gradient fill already applies this twice (once for its own pixel size,
 # once again inside _make_orb_core), so pushing this higher blows up
 # startup time fast (measured: 6x here -> 8+s to precompute 24 frames,
-# vs a fraction of a second at 4x) for a part that wasn't the complaint.
+# vs a fraction of a second at 4x).
 RING_SUPERSAMPLE = _O["ring_supersample"]  # the ring is just two arc strokes (no per-pixel
 # gradient loop), so it can afford a higher supersample cheaply -- this is
 # the part that was actually visibly jagged (raw, non-anti-aliased Canvas
@@ -121,8 +121,7 @@ def _flatten(img: "Image.Image", matte=None, cut=None) -> "Image.Image":
 
 def _breath_curve(i: int, n: int) -> float:
     """Smooth 0->1->0 breathing value for frame i of n, via a sine wave --
-    replaces the old 2-frame on/off toggle, which read as a flicker rather
-    than a pulse."""
+    a 2-frame on/off toggle read as a flicker rather than a pulse."""
     return (math.sin(2 * math.pi * i / n - math.pi / 2) + 1) / 2
 
 
