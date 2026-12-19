@@ -109,6 +109,9 @@ class LiveBase(unittest.TestCase):
         # the Denisse switch: off, so no test reads this laptop's real process list on every /data
         # (atrium/test_denisse_switch.py turns it on over a fake psutil)
         cfg["live"]["denisse"]["on"] = False
+        # the section tabs: off, so every card is on the page the checks measure
+        # (atrium/test_tabs.py turns them on)
+        cfg["live"]["board"].setdefault("tabs", {})["on"] = False
         for src in cfg.get("suggest", {}).get("sources", []):  # the Do next card: no files outside the temp vault
             src["root"] = "vault"
         (self.tmp / "atrium.json").write_text(json.dumps(cfg), encoding="utf-8")

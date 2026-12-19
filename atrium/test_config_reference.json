@@ -1391,7 +1391,7 @@
     "rad-key": "4px",
     "rad-row": "8px",
     "rad-tag": "6px",
-    "ring": "64px",
+    "ring": "52px",
     "rise": "6px",
     "row-h": "36px",
     "small-drop": ".08em",
@@ -2023,6 +2023,73 @@
     "redo": "Step {step} of {name}, again: {text}",
     "unanswered": "answer it in python -m tutor study"
    }
+  },
+  "live.board.tabs": {
+   "count": "{n}",
+   "default": "now",
+   "label": "Sections",
+   "on": true,
+   "other": "work",
+   "panels": [
+    {
+     "cards": [
+      "lane:claude",
+      "lane:copilot",
+      "lane:codex",
+      "lane:local",
+      "do_next",
+      "needs_look",
+      "today",
+      "up_next"
+     ],
+     "key": "now",
+     "label": "Now"
+    },
+    {
+     "cards": [
+      "tree",
+      "cursors",
+      "merged",
+      "activity",
+      "progress",
+      "loop",
+      "dive",
+      "projects"
+     ],
+     "key": "work",
+     "label": "Work"
+    },
+    {
+     "cards": [
+      "roadmaps",
+      "sponsors"
+     ],
+     "key": "projects",
+     "label": "Projects"
+    },
+    {
+     "cards": [
+      "limits",
+      "tokens",
+      "credits",
+      "local"
+     ],
+     "key": "usage",
+     "label": "Usage"
+    },
+    {
+     "cards": [
+      "markets",
+      "funds"
+     ],
+     "key": "markets",
+     "label": "Markets"
+    }
+   ],
+   "rings_on": [
+    "now"
+   ],
+   "storage_key": "atrium.tab"
   },
   "live.board.today": {
    "class": {
@@ -4473,10 +4540,10 @@
       "bad": "#dc2626",
       "bad-text": "#b91c1c",
       "bg": "#f6f3ff",
-      "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.34), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.30), transparent 62%), linear-gradient(180deg, #f8f5ff, #efe9ff)",
+      "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.14), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.12), transparent 62%), linear-gradient(180deg, #fbfaff, #f5f2fd)",
       "blur": "18px",
-      "card": "rgba(255,255,255,.68)",
-      "card-border": "rgba(124,58,237,.14)",
+      "card": "rgba(255,255,255,.9)",
+      "card-border": "rgba(124,58,237,.10)",
       "edge": "rgba(109,40,217,.38)",
       "hover": "rgba(124,58,237,.06)",
       "later": "#bdb3d6",

@@ -675,15 +675,15 @@
                   "accent": "#4c5fe8", "accent-text": "#9db0ff", "edge": "rgba(255,255,255,.24)",
                   "hover": "rgba(255,255,255,.06)", "scrim": "rgba(2,4,12,.6)", "panel": "#0c1128", "bad-text": "#fca5a5",
                   "bg-image": "radial-gradient(1100px 640px at 12% -10%, rgba(64,88,200,.28), transparent 62%), linear-gradient(180deg, #0a0f24, #05070f)"},
-        "violet": {"bg": "#f6f3ff", "card": "rgba(255,255,255,.68)", "text": "#1e1633", "sub": "#574a73",
+        "violet": {"bg": "#f6f3ff", "card": "rgba(255,255,255,.9)", "text": "#1e1633", "sub": "#574a73",
                    "line": "rgba(91,33,182,.10)", "ok": "#16a34a", "warn": "#d97706", "bad": "#dc2626",
                    "later": "#bdb3d6", "on-accent": "#ffffff", "on-lane": "#14141a",
                    "shadow": "rgba(76,29,149,.06)", "shadow-float": "rgba(76,29,149,.16)",
-                   "card-border": "rgba(124,58,237,.14)", "blur": "18px",
+                   "card-border": "rgba(124,58,237,.10)", "blur": "18px",
                    "accent": "#6d28d9", "accent-text": "#6d28d9", "edge": "rgba(109,40,217,.38)",
                    "hover": "rgba(124,58,237,.06)", "scrim": "rgba(30,22,51,.30)", "panel": "#ffffff",
                    "ok-text": "#15803d", "warn-text": "#b45309", "bad-text": "#b91c1c",
-                   "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.34), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.30), transparent 62%), linear-gradient(180deg, #f8f5ff, #efe9ff)"}
+                   "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.14), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.12), transparent 62%), linear-gradient(180deg, #fbfaff, #f5f2fd)"}
       },
       "_theme_violet": "1 Dec 2026 (Chuen, after a code.xr admin-dashboard reel): violet = purple accents on a white glass page; cards are translucent white over two soft lavender washes, the accent is violet #6d28d9 (white on it 7.1:1, it as text on white 7.1:1), sub #574a73 (7.5:1 on the page). Status colours and their -text shades are light's, so words stay AA. It is the default now; theme_storage_key went -2 -> -3 so a saved older choice does not hide it once. The Theme button (t) still cycles to clear, midnight, light and dark.",
       "_theme_look": "19 Nov 2026 look and feel pass (unslop by Damir Sokolovsky, @heydamir, CC BY 4.0; atrium/SESSIONS.md has the audit). dark sits on graphite (#141415 page, #19191b cards) instead of pure black, light on the matching greys; clear and midnight keep the navy glass but with ONE navy wash behind the cards (the violet and teal washes are gone). No coloured glow anywhere: the 'glow' key is gone, card shadows are neutral (shadow; fully clear on the three dark themes, where depth is the hairline card-border) and shadow-float is the drawer's and the tooltips'. accent was darkened until white text on it passes 4.5:1 (light 4.0 -> 5.4, dark 3.6 -> 4.6, midnight 4.3 -> 5.5, clear 4.1 -> 5.1); accent-text = the accent where it is used AS text or as the focus ring on the theme's own surface. on-lane = the ink on an agent's colour (the pointer's name tag): white on the lane colours was 1.9 to 2.7:1, this ink is 6.7 to 9.6:1. Status colours: ok green, warn amber, bad red, later grey (idle); the footer's legend says so (look.legend). edge (a hovered card's border) is neutral now, not the accent.",

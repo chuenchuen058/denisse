@@ -245,6 +245,7 @@ function draw() {
   guard(() => { const l = $("legend"); if (l && l.shownHtml !== b.legend) { l.innerHTML = b.legend || ""; l.shownHtml = b.legend; } });
   guard(() => { $("foot").textContent = D.words.foot; });
   guard(cards);
+  guard(tabs);
   guard(dress, typing);
   guard(refocus, was);  // after dress: a redrawn row is focusable again only once dress has said so
   for (const step of [favicon, clock, timers, place, stamp, outdated, denisseSwitch, refreshButton]) guard(step);
@@ -1351,3 +1352,43 @@ document.addEventListener("keydown", e => {  // the send key (D.answer.send_key)
     e.preventDefault(); e.target.form.requestSubmit();
   }
 });
+
+// -- tabs (config "tabs"; Chuen 19 Dec 2026): a calm first screen, the rest one click away ----------
+// Each card belongs to one panel (config panels; one in none goes to "other"). The tab picked is
+// remembered per browser. Cards of other tabs are only hidden ([data-tab-off]), never re-drawn, so a
+// live update keeps working underneath; pack() then lays out just the cards on show.
+let tabNow = null;
+const TB = () => (D && D.board.tabs) || null;
+function tabOf(key, t) {
+  for (const p of t.panels) if (p.cards.includes(key)) return p.key;
+  return t.other;
+}
+function tabs() {
+  const t = TB(), bar = $("tabs");
+  if (!bar) return;
+  if (!t || !t.on) { bar.hidden = true; for (const el of document.querySelectorAll("[data-tab-off]")) el.removeAttribute("data-tab-off"); root.removeAttribute("data-tab-rings-off"); return; }
+  if (tabNow === null) { try { tabNow = localStorage.getItem(t.storage_key); } catch (err) {} }
+  if (!t.panels.some(p => p.key === tabNow)) tabNow = t.default;
+  const grid = $("grid"), n = {};
+  for (const el of grid.children) {
+    const k = tabOf(el.dataset.key, t);
+    n[k] = (n[k] || 0) + 1;
+    el.toggleAttribute("data-tab-off", k !== tabNow);
+    const i = (t.panels.find(p => p.key === k) || {cards: []}).cards.indexOf(el.dataset.key);
+    if (!root.hasAttribute("data-focus")) el.style.order = i < 0 ? "" : String(i);
+  }
+  root.toggleAttribute("data-tab-rings-off", !(t.rings_on || []).includes(tabNow));
+  const html = t.panels.filter(p => n[p.key]).map(p =>
+    `<button type="button" role="tab" data-tab="${p.key}" aria-selected="${p.key === tabNow}">${p.label}</button>`).join("");
+  if (bar.shownHtml !== html) { bar.innerHTML = html; bar.shownHtml = html; bar.setAttribute("role", "tablist"); bar.setAttribute("aria-label", t.label); }
+  bar.hidden = false;
+}
+function tabPick(key) {
+  const t = TB();
+  if (!t) return;
+  tabNow = key;
+  try { localStorage.setItem(t.storage_key, key); } catch (err) {}
+  guard(tabs); guard(pack);
+  guard(sift, false);  // a filter's pill measured while its card was hidden: placed again now it shows
+}
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("#tabs [data-tab]"); if (b && D) tabPick(b.dataset.tab); });

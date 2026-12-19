@@ -449,3 +449,15 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
 .drawer form.answer button{min-height:var(--btn-h);padding:0 var(--sp-3);background:var(--accent,var(--text));color:var(--on-accent,var(--card));border:1px solid transparent;border-radius:var(--rad-ctl);font:inherit;cursor:pointer}
 .drawer form.answer button:disabled{opacity:.6;cursor:default}
 .drawer form.answer .ans-said{font-size:var(--fs-sm);color:var(--text);opacity:.8}
+
+/* tabs (config "tabs", app.js tabs): a calm first screen, the rest one click away */
+.tabs{display:flex;gap:var(--sp-1);flex-wrap:wrap;margin:0 0 var(--sp-4);padding:var(--sp-1);background:var(--card);border:1px solid var(--card-border);border-radius:var(--rad-ctl);width:fit-content}
+.tabs button{min-height:var(--btn-h);padding:0 var(--sp-4);background:transparent;color:var(--sub);border:1px solid transparent;border-radius:var(--rad-row);font:inherit;font-weight:var(--fw-mid);cursor:pointer;white-space:nowrap}
+.tabs button:hover{background:var(--hover);color:var(--text)}
+.tabs button[aria-selected="true"]{background:var(--accent);color:var(--on-accent)}
+[data-tab-off]{display:none!important}
+[data-tab-rings-off] #rings{display:none}
+/* a card's source line steps back while it is up to date (still there to hover, tab to and open) */
+.w details.src.ok:not([open]):not(:hover):not(:focus-within){opacity:.45}
+/* buttons keep their label on one line however narrow the card */
+.do-next button,.lbtn button,button[data-suggest]{white-space:nowrap;flex:none}
