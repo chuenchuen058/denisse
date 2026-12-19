@@ -15,7 +15,10 @@ from atrium import import_chats as importer
 
 class ImportChatsTest(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / ".review")
+        # The system temp dir, not the checkout's .review: a note path there is as long as the
+        # worktree's name, and under a long Orchestra slug it passed Windows' 260-char MAX_PATH
+        # (FileNotFoundError on the long-title test, 18 Dec 2026).
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.vault = self.root / "vault"
@@ -302,7 +305,7 @@ class LinkChatsTest(unittest.TestCase):
     DAY = "2026-10-12"
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1] / ".review")
+        self.temp = tempfile.TemporaryDirectory()  # system temp: see ImportChatsTest.setUp
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.vault = self.root / "vault"
