@@ -246,10 +246,20 @@ def _motion_offset(motion: dict, now: float) -> tuple:
 
 class FloatingOrb:
     def __init__(self, root: tk.Tk, on_activate):
+        th = _th()
+        self._init_state(root, on_activate, th)
+        self._build_window(th)
+        self._build_frames_and_painter(th)
+        self._build_bubble(th)
+        self._bind_events()
+        self._place_initial(self._scale)
+        self._animate()
+
+    def _init_state(self, root, on_activate, th):
+        """Plain attributes and sizes: nothing here touches a window."""
+        orb, anim = th["orb"], th["animation"]
         self.root = root
         self.on_activate = on_activate
-        th = _th()
-        orb, anim, key = th["orb"], th["animation"], th["palette"]["transparent_key"]
         self._breath_frames = anim["breath_frames"]
         self._ring_frames = 360 // anim["ring_deg_per_tick"]
         scale = _dpi_scale(root)
@@ -262,11 +272,16 @@ class FloatingOrb:
         self._reaction = "idle"
         self._reaction_until = 0.0
         self._phase = 0.0
-
+        self._dragging = False
+        self._drag_start = (0, 0)
+        self._win_start = (0, 0)
         self.orb_px = round(orb["size"] * scale)
         self.total_px = round((orb["size"] + orb["glow_pad"] * 2) * scale)
 
-        self.win = tk.Toplevel(root)
+    def _build_window(self, th):
+        """The borderless topmost window and its canvas."""
+        key = th["palette"]["transparent_key"]
+        self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.config(bg=key)
@@ -279,12 +294,15 @@ class FloatingOrb:
         )
         self.canvas.pack()
 
+    def _build_frames_and_painter(self, th):
+        """Pre-render the orb and ring frames, then pick how they are shown."""
+        orb, anim, key = th["orb"], th["animation"], th["palette"]["transparent_key"]
         # Breathing pulse (BREATH_FRAMES) and JARVIS-style targeting ring
         # (RING_FRAMES), both supersampled PIL frames -- Tk's own arcs
         # aren't anti-aliased on Windows, which is what made the ring look
         # jagged/gappy. Reuse these frames at different speeds by state;
         # only the small motion transform is applied each tick.
-        ring_r = self.orb_px / 2 + round(orb["ring_gap"] * scale)
+        ring_r = self.orb_px / 2 + round(orb["ring_gap"] * self._scale)
         nb, nr = self._breath_frames, self._ring_frames
         orbs = [_make_orb_frame(self.total_px, self.orb_px, _breath_curve(i, nb)) for i in range(nb)]
         rings = [_make_ring_frame(self.total_px, ring_r, i * anim["ring_deg_per_tick"]) for i in range(nr)]
@@ -310,11 +328,12 @@ class FloatingOrb:
             self._orb_img_id = self.canvas.create_image(c, c, image=self._frames[0])
             self._ring_img_id = self.canvas.create_image(c, c, image=self._ring_frames[0])
 
+    def _build_bubble(self, th):
         # Speech bubble -- a separate small Toplevel (a widget can't be
         # placed outside its own parent window's bounds in Tk), shown just
         # above wherever the orb currently sits, for the "says something
         # like a Siri chat" touch.
-        self._bubble = tk.Toplevel(root)
+        self._bubble = tk.Toplevel(self.root)
         self._bubble.overrideredirect(True)
         self._bubble.attributes("-topmost", True)
         self._bubble.withdraw()
@@ -322,24 +341,19 @@ class FloatingOrb:
         self._bubble_label = tk.Label(
             self._bubble, text="", bg=bub["bg"], fg=bub["fg"],
             font=(th["fonts"]["family"], bub["font_size"]),
-            padx=bub["padx"], pady=bub["pady"], wraplength=round(bub["wrap"] * scale), justify="left",
+            padx=bub["padx"], pady=bub["pady"], wraplength=round(bub["wrap"] * self._scale), justify="left",
             highlightbackground=bub["border"], highlightthickness=bub["border_width"],
         )
         self._bubble_label.pack()
         self._bubble_hide_job = None
 
-        self._dragging = False
-        self._drag_start = (0, 0)
-        self._win_start = (0, 0)
+    def _bind_events(self):
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_motion)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<Enter>", lambda e: self._hover(True))
         self.canvas.bind("<Leave>", lambda e: self._hover(False))
         self.canvas.config(cursor="hand2")
-
-        self._place_initial(scale)
-        self._animate()
 
     # -- placement / persistence --
 
