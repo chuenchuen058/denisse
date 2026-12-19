@@ -51,7 +51,7 @@ FAKE_REVIEWER = textwrap.dedent("""
 """)
 GATE_OK = f'"{sys.executable}" -c "pass"'
 # U+201C/U+201D/U+0141: UTF-8 bytes 0x9c, 0x9d, 0x81; the last two are undefined in cp1252. Built with
-# chr() so this file stays ASCII: the runner on master reviews this diff with the old decoder.
+# chr() so this file stays ASCII.
 RIGHT_QUOTE = chr(0x201D)
 CURLY = f"{chr(0x201C)}no{RIGHT_QUOTE} {chr(0x141)}"
 TASK = """# {slug}
