@@ -1,5 +1,5 @@
-"""The roadmap tree card: split out of atrium/board.py, which re-exports
-every name here, so board.<name> works as before. Behaviour unchanged.
+"""The roadmap tree card: part of the board, kept out of atrium/board.py, which
+re-exports every name here, so board.<name> works too.
 
 What still lives in board (its helpers, config readers and reads, the clock as B.dt) is
 looked up on it at call time as B.<name>, so a test that patches board.<name> reaches
@@ -25,7 +25,7 @@ def _roadmap_kids(g: dict, c: dict, now: dt.datetime | None = None, ob=None) -> 
     rc = B.roadmaps_cfg()
     r = B.read_roadmap(g)  # the group's own keys over the Projects card's reading (roadmaps.parse)
     items = r["items"]
-    if r["error"] == "unreadable":  # said in this branch, the others kept (Codex review, 20 Nov 2026)
+    if r["error"] == "unreadable":  # said in this branch, the others kept
         return [f'<li>{_node(g.get("error_class", ""), B._cut(B.roadmap_problem(r, g["path"]), c["item_chars"]))}</li>']
     if not items:  # no file or no checklist: no branch, as an empty hot.md section has none
         return []

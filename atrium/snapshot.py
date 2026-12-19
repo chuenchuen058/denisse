@@ -32,8 +32,8 @@ def _c() -> dict:
 
 
 # -- reads, cached on what the file is ----------------------------------------------
-# The live page rebuilds every few seconds while anything changes; a rebuild used to read every
-# task file (~600) twice and parse the 1.4 MB state.json four times (15 Nov 2026). A file's text
+# The live page rebuilds every few seconds while anything changes, and uncached a rebuild reads
+# every task file (~600) twice and parses the 1.4 MB state.json four times (15 Nov 2026). A file's text
 # is kept against its (mtime, size); a JSON file's parse against its bytes, so a rewrite inside
 # one clock tick is still seen. Callers treat what these return as read-only.
 _texts: dict[str, tuple[tuple, str]] = {}
@@ -87,9 +87,8 @@ def read_state() -> tuple[dict, str]:
 
 
 # -- the ends of growing logs ---------------------------------------------------------
-# tail_lines used to read and split the whole file (runner.log was 0.8 MB on 20 Nov 2026) and keep
-# its full text in _texts, so every append made the next build, held under live.Hub.get's lock,
-# read all of it again (Codex review, 20 Nov 2026). Now only the end is read, backwards in
+# A whole-file read would make every append cost the next build, held under live.Hub.get's lock,
+# a read of all of it (runner.log was 0.8 MB on 20 Nov 2026). So only the end is read, backwards in
 # chunk_bytes steps, never more than max_bytes, and only the lines asked for are kept, for at
 # most cache_files files (config snapshot.tail, defaults atrium/config_defaults.json).
 _BREAK = re.compile(rb"\r\n|\r|\n")
@@ -369,7 +368,7 @@ def parked_reason(t: dict, w: dict) -> tuple[str, str]:
     stamp before it cut off). No file = parked_default and no problem. A file that is empty,
     not text in reason_encoding, unreadable or gone between the look and the read gives that
     case's words in reason_unavailable and its key as the problem: one bad file costs only
-    its own reason, never the list (Codex review, 20 Nov 2026)."""
+    its own reason, never the list."""
     gone = w["reason_unavailable"]
     try:
         why = REVIEW / w["why_file"].format(id=t["id"])
@@ -542,7 +541,7 @@ def _running() -> list[dict]:
         parts = lf.stem.split(".")  # runner.claude.2
         lane = parts[1] if len(parts) > 1 else "?"
         slot = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
-        since = _local_dt(j.get("since") or "")  # a zoned since no longer raises TypeError here
+        since = _local_dt(j.get("since") or "")  # naive local, as now is: a zoned since would raise TypeError
         mins = round((now - since).total_seconds() / 60) if since else 0
         title = j["task"]
         q = REVIEW / "queue" / f"{j['task']}.md"
@@ -651,8 +650,8 @@ def _log_limits(st: dict, c: dict, now: dt.datetime, limits: dict, said: dict) -
         # the end of its log: task text that merely talks about limits must not trip this
         if last.get("result") not in c["limit_results"]:
             continue
-        # the match that gives the reset, if any: "hit your usage limit ... try again at 8:55 PM"
-        # matched "usage limit" first and lost the time (25 Nov 2026)
+        # the match that gives the reset, if any: in "hit your usage limit ... try again at 8:55 PM"
+        # the first match ("usage limit") carries no time
         found = list(limit_re.finditer(tail[-c["lane_log_tail_chars"]:]))
         m = next((f for f in reversed(found) if f.group(2)), found[-1] if found else None)
         written = log.stat().st_mtime

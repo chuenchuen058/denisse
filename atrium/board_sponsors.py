@@ -1,5 +1,5 @@
-"""The KCLMSoc sponsors card: split out of atrium/board.py, which re-exports
-every name here, so board.<name> works as before. Behaviour unchanged.
+"""The KCLMSoc sponsors card: part of the board, kept out of atrium/board.py, which
+re-exports every name here, so board.<name> works too.
 
 What still lives in board (its helpers, config readers and reads, the clock as B.dt) is
 looked up on it at call time as B.<name>, so a test that patches board.<name> reaches

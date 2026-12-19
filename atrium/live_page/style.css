@@ -73,8 +73,8 @@ button.theme#focus[aria-pressed=true]{background:var(--accent,var(--text));color
 .big{font-size:var(--fs-big);font-weight:var(--fw-bold);line-height:var(--lh-tight);letter-spacing:var(--track-big)}
 .big.mid{font-size:var(--fs-title);letter-spacing:0}
 .big+.why{margin-top:var(--sp-1)}
-/* a card that needs him: an amber hairline and the barest amber tint, not an amber card (unslop pass 2:
-   the whole Needs a look card was washed orange); the dots in it carry the colour */
+/* a card that needs him: an amber hairline and the barest amber tint, not an amber card (a fill
+   washes the whole Needs a look card orange); the dots in it carry the colour */
 .alert{background:color-mix(in srgb,var(--warn) var(--alert-fill),var(--card));border-color:color-mix(in srgb,var(--warn) var(--alert-edge),transparent)}
 /* rings */
 .rg{display:flex;align-items:center;gap:var(--sp-4)}
@@ -255,9 +255,9 @@ h3+.reset{border-top:0}
 .do-next .sg:hover .t,.do-next .sg:focus-within .t{-webkit-line-clamp:unset;line-clamp:unset}
 .do-next .meta{display:flex;align-items:center;gap:var(--sp-2);font-size:var(--fs-xs)}
 .do-next .meta .pill{min-height:0;padding:var(--nudge) var(--sp-2);border-radius:var(--rad-tag);font-size:var(--fs-xs);font-weight:var(--fw);color:var(--sub);box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
-/* a suggestion's source link shares the class name of a card's sources line (.src above), so it took
-   that line's top margin, padding and hairline: hot.md sat lower than its time with a rule over it
-   (unslop pass 2, 25 Nov 2026). Here it is a plain link on the time's line */
+/* a suggestion's source link shares the class name of a card's sources line (.src above), so it would
+   take that line's top margin, padding and hairline (hot.md lower than its time, a rule over it).
+   Here it is a plain link on the time's line */
 .do-next .src{margin:0;padding:0;border:0;color:var(--sub);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .do-next a.src:hover{color:var(--text)}
 .do-next .sg-said{font-size:var(--fs-xs);color:var(--sub);overflow-wrap:anywhere}

@@ -1,5 +1,5 @@
-"""The Needs a look card: what needs Chuen: split out of atrium/board.py, which re-exports
-every name here, so board.<name> works as before. Behaviour unchanged.
+"""The Needs a look card: what needs Chuen: part of the board, kept out of atrium/board.py, which
+re-exports every name here, so board.<name> works too.
 
 What still lives in board (its helpers, config readers and reads, the clock as B.dt) is
 looked up on it at call time as B.<name>, so a test that patches board.<name> reaches
@@ -13,7 +13,7 @@ from __future__ import annotations
 from . import conf, snapshot
 
 
-# -- needs a look: what needs Chuen (config "needs"; Codex review, 20 Nov 2026) ---------
+# -- needs a look: what needs Chuen (config "needs") ---------
 def needs_cfg() -> dict:
     """ "live" -> "board" -> "needs" over atrium/config_defaults.json "live" -> "board" -> "needs", dict by
     dict, so a config copy older than the strip still serves."""

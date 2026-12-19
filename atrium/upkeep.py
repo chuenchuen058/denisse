@@ -1,9 +1,10 @@
 """The hub keeps its own data fresh (atrium/ROADMAP.md "Atrium keeps its own data fresh", Chuen
 25 Nov 2026: "I want it automated").
 
-Before, Chuen had to ask for `python -m atrium snapshot`, and for a restart whenever the live
-server ran older code than the last atrium commit (25 Nov: started 15:54, last commit 16:47).
-Now, while `python -m atrium live` runs, one daemon thread (Upkeep) does both, every tick_s:
+Left alone, the page's tables wait for someone to run `python -m atrium snapshot`, and the live
+server runs older code than the last atrium commit until it is restarted (25 Nov 2026: started
+15:54, last commit 16:47). While `python -m atrium live` runs, one daemon thread (Upkeep) does
+both, every tick_s:
 
 - Snapshot: runs the snapshot step in its own process (this Python, the config's argv, in the
   repo, no window) every every_s; one that runs past timeout_s is killed. Not while game mode is

@@ -20,7 +20,7 @@ Orchestra's own Claude runs are in state.json AND in Claude Code's logs. With pr
 claude_code source (15 Nov 2026: state.json recorded 0.61B where the worktree logs held ~0.9B) the
 logs win: every project is read, worktrees included, the session ids found are kept in the ledger,
 and state.json counts only the runs whose session no log holds (no session id, or its log is
-gone). Without it the old way: the worktree projects (skip_dirs) and any line whose session id a
+gone). Without it, the worktree projects (skip_dirs) and any line whose session id a
 finished Orchestra run recorded are skipped, and state.json counts every run.
 
 The ledger (.review/<ledger>, git-ignored) holds day x agent totals and how far each log file has
@@ -297,7 +297,7 @@ def _read_codex(src: dict, data: dict, all_from: str, orch_sessions: set) -> Non
 READERS = {"claude_code": _read_claude_code, "codex": _read_codex}
 
 
-# -- provider-reported allowance (Codex review, 23 Nov 2026) -------------------------------
+# -- provider-reported allowance -----------------------------------------------------------
 # A source with a "quota" block (Codex: payload.rate_limits on each token_count event) leaves
 # its samples in the ledger's "quota": "<agent>/<limit id>/<window>" -> {agent, limit, window,
 # at (newest observation, epoch s), samples [[epoch s, used %, window minutes, reset epoch s]]}.
@@ -336,8 +336,7 @@ def _tidy_quota(data: dict, c: dict, now: dt.datetime) -> None:
     """Each entry's samples in time order, a reset written a few seconds apart (Codex: 1795501179
     vs ...181 for one window) snapped to the earlier one, a run of one level kept as its first
     and its last sighting (the rate needs when a level was reached, and a plateau needs how long
-    it held: dropping every repeat left a flat hour invisible behind the climb before it, Codex
-    review 3, 25 Nov 2026), the very same observation from two sessions kept once, nothing
+    it held: dropping every repeat would hide a flat hour behind the climb before it), the very same observation from two sessions kept once, nothing
     older than keep_h but the newest, at most keep samples; an entry not seen for keep_h is
     dropped. Malformed entries (an older or hand-edited ledger) are dropped."""
     quotas = {s["agent"]: s["quota"] for s in c["sources"] if isinstance(s.get("quota"), dict)}

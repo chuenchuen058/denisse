@@ -1,5 +1,5 @@
-"""The allowance rows of the Limits card, and the lane limits they imply: split out of atrium/board.py, which re-exports
-every name here, so board.<name> works as before. Behaviour unchanged.
+"""The allowance rows of the Limits card, and the lane limits they imply: part of the board, kept out of atrium/board.py, which
+re-exports every name here, so board.<name> works too.
 
 What still lives in board (its helpers, config readers and reads, the clock as B.dt) is
 looked up on it at call time as B.<name>, so a test that patches board.<name> reaches
@@ -53,7 +53,7 @@ def _allow_text(f: dict, now: dt.datetime, a: dict) -> tuple[str, str]:
 
 
 def allowance_rows(x: dict) -> str:
-    """The Limits card's allowance rows (Codex review, 23 Nov 2026): per configured group (one
+    """The Limits card's allowance rows: per configured group (one
     provider allowance, the lanes and loops that draw on it) one row per window the provider
     reports in its session logs (usage_ledger quota: % left, the reset and how long until it,
     when it would run out at the recent rate), else one row saying the remaining allowance is
