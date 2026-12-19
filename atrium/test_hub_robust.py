@@ -324,7 +324,7 @@ class BackgroundScanTest(BoardBase):
 class ParkedReasonTest(BoardBase):
     """A parked task's why file that is empty, not text, unreadable or gone mid-read keeps the
     task listed with its own unavailable line; the other cards render and a fixed file clears
-    it (Codex review, 20 Nov 2026). The fixture's t-parked is 'Badger sett repair'."""
+    it. The fixture's t-parked is 'Badger sett repair'."""
     WAIT = SHIPPED["snapshot"]["waiting"]
     GONE = WAIT["reason_unavailable"]
     WHY = "parked/t-parked.why.txt"
@@ -427,7 +427,7 @@ class WatchRaceTest(BoardBase):
     """A watched folder that vanishes between the glob and its listing, or denies access, costs
     only its own entries in the change check: /data still answers (cold: built anyway; warm: the
     last good board), the other watches still see changes, the stamp names the folder and turns
-    amber, and the next poll lists it again (Codex review, 20 Nov 2026)."""
+    amber, and the next poll lists it again."""
     FRESH = SHIPPED_LIVE["fresh"]
 
     def setUp(self):

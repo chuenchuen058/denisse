@@ -194,8 +194,8 @@ class PageTest(Base):
             self.assertIn(needle, self.js, needle)
 
     def test_a_new_stream_is_not_judged_by_the_last_ones_silence(self):
-        """Found on review, 18 Nov 2026: after a silent stream was dropped, the next one was opened
-        with the old 'last heard' time, so the silence check closed it again on the next tick."""
+        """After a silent stream is dropped, the next one starts its own 'last heard' time: opened
+        with the old one, the silence check closed it again on the next tick (18 Nov 2026)."""
         connect = self.js.split("function connect()")[1].split("\n}\n")[0]
         opened = connect.index('new EventSource("events")')
         self.assertIn("heard = Date.now();", connect[opened:].split("\n")[1])
@@ -309,8 +309,8 @@ const note = k => { out[k] = Object.assign({draws}, shown()); };
 
 @unittest.skipUnless(NODE, "node is not on PATH")
 class LateAnswerTest(Base):
-    """atrium/ROADMAP.md "Reject late board responses" (Codex, 23 Nov 2026): take() accepted any
-    version that differed, so a /data answered after a newer update put the older board back."""
+    """atrium/ROADMAP.md "Reject late board responses": a /data answered after a newer
+    update must not put the older board back, as a take() that accepted any differing version did."""
 
     def run_page(self, fresh=None):
         page = {k: FRESH[k] for k in FRESH["page"]}

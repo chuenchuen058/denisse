@@ -1,7 +1,7 @@
 """python -m unittest atrium.test_needs -v
 
-The Needs a look card as an actionable strip (atrium/ROADMAP.md "Put needs-you actions first",
-Codex review 20 Nov 2026; board._needs_look / need_rows): unexpected loop exits, stops at the
+The Needs a look card as an actionable strip (atrium/ROADMAP.md "Put needs-you actions first";
+board._needs_look / need_rows): unexpected loop exits, stops at the
 usage limit or on a stuck item, running tasks over their timeout and parked / draft tasks, one row
 each with its reason and a link (a loop's row on the Loop card, a task's drawer); clean stops and
 running loops are not listed; a row shows up once however many sources name it; Restart is the

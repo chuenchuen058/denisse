@@ -1,7 +1,7 @@
 """python -m unittest atrium.test_freshness -v
 
-Each card's own sources and their age (atrium/ROADMAP.md "Expose each source's freshness", Codex
-review 20 Nov 2026; atrium/freshness.py). The header's stamp is when the board was built; a card
+Each card's own sources and their age (atrium/ROADMAP.md "Expose each source's freshness";
+atrium/freshness.py). The header's stamp is when the board was built; a card
 built now can show a state.json written days ago. Here: an old source in a fresh build says how old
 it is (amber past its limit) while the card's build time stays the header's, a source with no time
 of its own says why, a failed read says so with the last good read (or that there was none) and

@@ -467,8 +467,7 @@ class AllowanceForecast(AllowanceBase):
 
 
 class AllowancePlateau(AllowanceBase):
-    """From the session logs through the ledger to the forecast: a flat stretch is evidence
-    (Codex review 3, 25 Nov 2026)."""
+    """From the session logs through the ledger to the forecast: a flat stretch is evidence."""
 
     def climb_then_flat(self, *, sessions=1):
         # 1 % a minute from 10 to 40 over 30 min, then 40 % for the last 90 min, every 10 min

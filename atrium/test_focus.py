@@ -1,6 +1,6 @@
 """python -m unittest atrium.test_focus -v
 
-The study focus view (atrium/ROADMAP.md "Add a study focus view", Codex review 2, 23 Nov 2026):
+The study focus view (atrium/ROADMAP.md "Add a study focus view"):
 inside one of his study slots (suggest.study_slots unless "live" -> "board" -> "focus" -> "slots";
 none on a day off) the page shows only the configured cards, and in them the study task picked,
 its deadline and urgent failures; folds are shut and nothing moves. The header's Focus button (or
@@ -357,8 +357,8 @@ class FocusBrowserTest(BrowserBase):
         self.assertTrue(all(v for k, v in s["folds"].items()))  # a wide window: every fold open again
 
     def test_a_fold_whose_own_card_is_redrawn_while_on_comes_back(self):
-        # Codex review 3 (25 Nov): the fold was remembered as an element, and an update to its own
-        # card replaces it, so leaving focus could not open the new one.
+        # an update to its own card replaces the fold's element: leaving focus must open the new
+        # fold, not a remembered element that is gone.
         page = self.go()
         page.click(".why-these > summary")  # the reader opened Why these
         page.evaluate("() => { window.oldWhy = document.querySelector('.why-these'); }")

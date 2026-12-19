@@ -162,7 +162,7 @@ class EmptyStatesTest(Base):
         self.projects(self.demo(repo=""))
         self.assertIn(html.escape(WORDS["no_items"].format(path=str(self.road))), self.card())
 
-    def test_an_unreadable_roadmap_says_why_on_its_own_row(self):  # Codex review, 20 Nov 2026
+    def test_an_unreadable_roadmap_says_why_on_its_own_row(self):
         self.road.write_bytes(b"- [x] Alpha\n- [ ] Beta \xff\n")
         other = self.tmp / "other" / "ROADMAP.md"
         other.parent.mkdir(parents=True, exist_ok=True)
@@ -305,7 +305,7 @@ WW = WORK["words"]
 
 
 class WorkTest(Base):
-    """'Show work awaiting review' (Codex review 2, 23 Nov 2026): each project with a repo says what
+    """'Show work awaiting review': each project with a repo says what
     its working tree holds (staged / unstaged / untracked, the branch, the upstream) and, opened,
     which files. Temporary repos only; git's own answers, except where a slow or missing git is made up."""
     # The real git's timeout in these tests. The shipped timeout_s is for a responsive page; on
@@ -486,8 +486,8 @@ class WorkTest(Base):
         self.assertIn(WW["staged"].format(n=1), line)
 
     def test_an_index_change_inside_min_s_reaches_the_open_page_once_it_is_owed(self):
-        """Codex review 3 (25 Nov 2026): the index moved inside min_s, so the build that saw the new
-        fingerprint got the old status; the Hub must build again once min_s has passed, not wait
+        """The index moves inside min_s, so the build that sees the new fingerprint gets the old
+        status; the Hub must build again once min_s has passed, not wait
         for refresh_s. A controlled clock, the real Hub, the real git."""
         w(self.repo, "a.txt", "x\n")
         self.projects(self.demo())
@@ -593,7 +593,7 @@ def loop_proc(repo):
 
 
 class ActivityTest(Base):
-    """'Report actual roadmap activity' (Codex review, 20 Nov 2026): an item reads as being built only
+    """'Report actual roadmap activity': an item reads as being built only
     while the project's loop runs a session on it; the process list is always a made-up one."""
     def setUp(self):
         super().setUp()
@@ -617,7 +617,7 @@ class ActivityTest(Base):
         return text(card[at:card.index("</div>", at)])
 
     def test_a_running_session_on_the_first_open_item_is_building_now(self):
-        self.log("2026-06-15 11:40:00 session 3 (opus): Delta: being built")  # the line as fable_loop writes it now
+        self.log("2026-06-15 11:40:00 session 3 (opus): Delta: being built")  # the line as fable_loop writes it
         card = self.card()
         self.assertIn(f'<span class="k">{WORDS["now"]}</span><span class="x">Delta</span>', card)
         self.assertNotIn(f'<span class="k">{WORDS["loop"]}</span>', card)

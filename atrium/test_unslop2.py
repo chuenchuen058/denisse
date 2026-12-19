@@ -1,9 +1,9 @@
 """python -m unittest atrium.test_unslop2 -v
 
 Unslop pass 2 (atrium/ROADMAP.md, Chuen 25 Nov 2026; unslop by Damir Sokolovsky, @heydamir,
-CC BY 4.0; the audit is in atrium/SESSIONS.md). What it fixed on the page, each checked here:
+CC BY 4.0; the audit is in atrium/SESSIONS.md). What is checked on the page:
 the header's controls stay in one row (Keys sat alone under Focus at 1280px); a Do next source
-link no longer takes the sources line's margin and hairline (it shares the class name .src); a
+link does not take the sources line's margin and hairline (it shares the class name .src); a
 Today row's title keeps its words and the long source after it shortens first ("Delta" was cut
 to "D..."); "why these?" has the page's chevron, not the browser's triangle; the stat rings use
 an agent's colour only when they count that agent; the Needs a look card is a hairline of amber,

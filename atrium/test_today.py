@@ -1,7 +1,7 @@
 """python -m unittest atrium.test_today -v
 
-The Today card as the day's real work (atrium/ROADMAP.md "Show today's real work", Codex review
-20 Nov 2026; board.today_rows / _today): Orchestra's runs, each configured loop's sessions and
+The Today card as the day's real work (atrium/ROADMAP.md "Show today's real work";
+board.today_rows / _today): Orchestra's runs, each configured loop's sessions and
 the Do next card's dated suggestions in one list, each running, done, failed, unknown or due,
 with its link; a paused Orchestra is said under its own heading and is not taken for a day with
 nothing in it. Loop-only days, duplicates, midnight and the configured day start, suggestions
