@@ -540,7 +540,7 @@
    "rad-key": "4px",
    "rad-row": "8px",
    "rad-tag": "6px",
-   "ring": "64px",
+   "ring": "52px",
    "rise": "6px",
    "row-h": "36px",
    "small-drop": ".08em",
@@ -563,6 +563,73 @@
  },
  "rings": "<div class=\"w rg\" data-ring=\"pass\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--ok)\" stroke-linecap=\"round\" stroke-dasharray=\"47.1 94.2\"/></svg><div><div class=\"v\">50%</div><div class=\"l\">run pass rate today · 1 of 2 runs</div></div></div><div class=\"w rg\" data-ring=\"slots\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--accent-text)\" stroke-linecap=\"round\" stroke-dasharray=\"31.1 94.2\"/></svg><div><div class=\"v\">1 of 3</div><div class=\"l\">slots in use</div></div></div><div class=\"w rg\" data-ring=\"ready\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--accent-text)\" stroke-linecap=\"round\" stroke-dasharray=\"23.6 94.2\"/></svg><div><div class=\"v\">1 of 4</div><div class=\"l\">agents ready</div></div></div><div class=\"w rg\" data-ring=\"spend\"><svg viewBox=\"0 0 36 36\"><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--line)\"/><circle cx=\"18.0\" cy=\"18.0\" r=\"15\" fill=\"none\" stroke-width=\"4\" stroke=\"var(--accent-text)\" stroke-linecap=\"round\" stroke-dasharray=\"28.3 94.2\"/></svg><div><div class=\"v\">$17</div><div class=\"l\">of $58 today · notional</div></div></div><div class=\"rg-quiet\" data-ring-quiet data-span=\"2\"><span class=\"sd idle\"></span><span class=\"t\">no loops configured</span></div>",
  "running_n": 1,
+ "tabs": {
+  "count": "{n}",
+  "default": "now",
+  "label": "Sections",
+  "on": false,
+  "other": "work",
+  "panels": [
+   {
+    "cards": [
+     "lane:claude",
+     "lane:copilot",
+     "lane:codex",
+     "lane:local",
+     "do_next",
+     "needs_look",
+     "today",
+     "up_next"
+    ],
+    "key": "now",
+    "label": "Now"
+   },
+   {
+    "cards": [
+     "tree",
+     "cursors",
+     "merged",
+     "activity",
+     "progress",
+     "loop",
+     "dive",
+     "projects"
+    ],
+    "key": "work",
+    "label": "Work"
+   },
+   {
+    "cards": [
+     "roadmaps",
+     "sponsors"
+    ],
+    "key": "projects",
+    "label": "Projects"
+   },
+   {
+    "cards": [
+     "limits",
+     "tokens",
+     "credits",
+     "local"
+    ],
+    "key": "usage",
+    "label": "Usage"
+   },
+   {
+    "cards": [
+     "markets",
+     "funds"
+    ],
+    "key": "markets",
+    "label": "Markets"
+   }
+  ],
+  "rings_on": [
+   "now"
+  ],
+  "storage_key": "atrium.tab"
+ },
  "theme": {
   "clear": {
    "accent": "#4c5fe8",
@@ -668,10 +735,10 @@
    "bad": "#dc2626",
    "bad-text": "#b91c1c",
    "bg": "#f6f3ff",
-   "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.34), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.30), transparent 62%), linear-gradient(180deg, #f8f5ff, #efe9ff)",
+   "bg-image": "radial-gradient(900px 520px at 6% -12%, rgba(167,139,250,.14), transparent 60%), radial-gradient(760px 480px at 100% -6%, rgba(196,181,253,.12), transparent 62%), linear-gradient(180deg, #fbfaff, #f5f2fd)",
    "blur": "18px",
-   "card": "rgba(255,255,255,.68)",
-   "card-border": "rgba(124,58,237,.14)",
+   "card": "rgba(255,255,255,.9)",
+   "card-border": "rgba(124,58,237,.10)",
    "edge": "rgba(109,40,217,.38)",
    "hover": "rgba(124,58,237,.06)",
    "later": "#bdb3d6",
