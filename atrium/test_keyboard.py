@@ -123,6 +123,9 @@ class KeyboardBrowserTest(BrowserBase):
         page.keyboard.press(KEYS["close"])
         page.keyboard.press(KB["activate"][0])
         self.assertTrue(page.evaluate("document.activeElement.matches('#drawer .x')"))  # the first stop
+        # the reopened body loads by fetch: let it land first, or links it adds after the Shift+Tab
+        # move "the last stop" under the check (master 382a00cb, red under a loaded parallel run)
+        page.wait_for_selector("#drawer .body:not(.none)")
         page.keyboard.press("Shift+" + KB["cycle"])
         self.assertTrue(page.evaluate("""() => { const all = [...document.querySelectorAll('#drawer :is(""" + KB["focusable"].replace('"', '\\"') + """)')]
                                                    .filter(el => el.getClientRects().length);
