@@ -309,9 +309,10 @@ class Upkeep:
         """The new hub could not be started (live.serve serves on, on a new server): say so, and
         wait retry_after_s before trying again."""
         c = cfg()
-        self.server = server
         self.hold_until = self.clock() + float(c["relaunch"]["retry_after_s"])
         self._log(c, kind="relaunch", ok=False, began=False, why=_short(f"{type(exc).__name__}: {exc}", c))
+        # the new server last: whoever sees it (another thread) also sees the failure recorded
+        self.server = server
 
 
 def _gamemode_on() -> bool:

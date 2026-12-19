@@ -140,9 +140,22 @@ class GpuLease:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        if data.get("pid") == os.getpid():  # never delete someone else's lease
-            with contextlib.suppress(FileNotFoundError):
+        if data.get("pid") != os.getpid():  # never delete someone else's lease
+            return
+        # On Windows another process reading the lease (info()) has it open without delete
+        # sharing, and unlink fails with WinError 32 for that instant: try again briefly. Still
+        # refused: leave it -- it names this pid, so it goes stale when this process ends or its
+        # ttl passes -- rather than turn the finished call into an error.
+        pol = load()["lease"]
+        for attempt in range(pol["release_attempts"]):
+            try:
                 self.path.unlink()
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                if attempt + 1 < pol["release_attempts"]:
+                    time.sleep(pol["release_retry_s"])
 
     @contextlib.contextmanager
     def hold(self, wait_s: float = 0, poll_s: float | None = None):
