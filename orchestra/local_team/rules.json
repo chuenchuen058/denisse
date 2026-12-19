@@ -25,6 +25,8 @@
   "lease": {
     "poll_s": 2,
     "acquire_attempts": 2,
+    "release_attempts": 20,
+    "release_retry_s": 0.05,
     "path": ".review/gpu.lease"
   },
   "errors": {

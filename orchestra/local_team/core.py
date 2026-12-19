@@ -245,9 +245,13 @@ def ask(ctx: Ctx, role: Role, payload: dict) -> dict:
 
         def send(**request_body):
             # local_llm: the model's one num_ctx, a reply cap, the wedge check (the lease is ours).
+            # It checks the same lease file this call holds (ctx.repo's), so it counts as held;
+            # its own default is the lease beside local_llm.py, which for a ctx.repo elsewhere
+            # (a test's temp repo) is a second, unrelated file -- the main checkout's.
             import local_llm
             return local_llm.http(ctx.ollama, "/api/chat", request_body, job=load()["routing_job"],
-                                  timeout=ctx.cfg["local_team_timeout_s"])
+                                  timeout=ctx.cfg["local_team_timeout_s"],
+                                  lease_factory=lambda holder, ttl_s: GpuLease.for_repo(ctx.repo, holder, ttl_s))
 
         try:
             data = call_with_schema(send, schema=role.schema,
