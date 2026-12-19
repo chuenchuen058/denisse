@@ -147,6 +147,9 @@ local agents and the study tutor run on the same local model. Its design and
 evidence: [docs/architecture.md](docs/architecture.md),
 [docs/denisse_evidence.md](docs/denisse_evidence.md).
 
+Manual steps still waiting on Chuen after PARTIAL Orchestra runs:
+[docs/unverified-manual-steps.md](docs/unverified-manual-steps.md).
+
 ## Measured results
 
 The local assistant's evals, from
