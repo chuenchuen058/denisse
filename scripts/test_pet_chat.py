@@ -154,13 +154,11 @@ class PetChatTests(unittest.TestCase):
 
     def test_file_reply_cannot_invent_paths_after_reading_a_skill(self):
         # The 2026-10-28 fabrication: read a skill, then answer with paths
-        # that exist nowhere. Since 2026-10-29 the brain no longer stops at
-        # "I don't have verified results" -- it runs the search she skipped
-        # (brain._file_query / search_forced) and answers from that. The
-        # guarantee is unchanged and stricter: the invented path never
-        # reaches him, and the real one does, even when the model invents
-        # again after the search.
-        # One verified match plus "pull up" also triggers the existing
+        # that exist nowhere. The brain runs the search she skipped
+        # (brain._file_query / search_forced) and answers from that: the
+        # invented path never reaches him, and the real one does, even when
+        # the model invents again after the search.
+        # One verified match plus "pull up" also triggers the
         # single-match auto-open, so the chain is: invented -> searched ->
         # the real file opened. The invented one must never be opened.
         found = 'Found 1 match(es):\nC:\\Real\\Passport ctc..pdf'
