@@ -18,6 +18,7 @@ os.environ["ORCHESTRA_LIVE_WINDOW"] = "false"
 os.environ["ORCHESTRA_TOASTS"] = "false"
 sys.path.insert(0, str(ROOT / "orchestra"))
 import runner  # noqa: E402
+import aftercare  # noqa: E402
 
 
 def task():
@@ -100,6 +101,54 @@ class OutcomeHandling(unittest.TestCase):
         reason = park.call_args[0][1]
         self.assertIn("PARTIAL: a blind re-run", reason)
         self.assertIn(why, reason)
+
+    def finish_with_report(self, slug, report_text):
+        reports = TMP / f"reports_{slug}"
+        reports.mkdir(exist_ok=True)
+        t = task()
+        t.slug = slug
+        (reports / f"{slug}.md").write_text(report_text, encoding="utf-8")
+        ts = {"attempts": 1, "history": []}
+        with mock.patch.object(runner, "REPORTS", reports), mock.patch.object(runner, "REVIEW", TMP), \
+                mock.patch.object(runner, "log") as log, \
+                mock.patch.object(runner, "park") as park, mock.patch.object(runner, "_after_pass") as after, \
+                mock.patch.object(runner, "task_state", return_value=ts), \
+                mock.patch.object(runner, "lane_result", return_value={}), \
+                mock.patch.object(runner, "charge", return_value="$0"), \
+                mock.patch.object(runner, "provenance_fields", return_value={"prompt_sha": "x", "tokens": None}), \
+                mock.patch.object(runner, "record_allowance_run"), \
+                mock.patch.object(runner, "commit_leftovers", return_value=None), \
+                mock.patch.object(runner, "main_checkout_status", return_value=set()), \
+                mock.patch.object(runner, "append_ledger_entry"), \
+                mock.patch.object(runner, "_model_outcome", return_value=None):
+            result = runner.finish(t, {"durations": {}}, TMP / f"wt_{slug}", "br", "ran", 30)
+        after.assert_not_called()  # never merged
+        return result, ts, park, log
+
+    def test_guard_only_partial_is_parked_blocked_with_the_command_listed_not_run(self):
+        cmd = "git push origin HEAD:master"
+        result, ts, park, log = self.finish_with_report(
+            "blocked", "RESULT: PARTIAL\nGATE: ok\nHUMAN: none\nPREMISE: right\nDONE:\n- all of it\n"
+                       f"NOT DONE:\n- {runner.C['followup_refused_mark']} `{cmd}`\nCOMMITS: abc\n")
+        self.assertEqual(result, "PARTIAL")  # the result merge/waiting logic reads is unchanged
+        reason = park.call_args[0][1]
+        self.assertTrue(reason.startswith("BLOCKED"), reason)
+        self.assertIn(f"`{cmd}`", reason)
+        self.assertEqual(ts["history"][-1]["manual_followups"], [cmd])
+        self.assertIn(cmd, ts["history"][-1]["blocked"])
+        saved = aftercare.read_followups(TMP / runner.C["followups_file"])
+        self.assertEqual(saved["blocked"]["commands"], [cmd])
+        self.assertTrue(saved["blocked"]["blocked"])
+
+    def test_partial_with_real_work_left_is_not_blocked_but_still_lists_the_command(self):
+        cmd = "git worktree remove C:\\wt\\x"
+        result, ts, park, log = self.finish_with_report(
+            "mixed", "RESULT: PARTIAL\nGATE: ok\nHUMAN: none\nPREMISE: right\nDONE:\n- some\n"
+                     f"NOT DONE:\n- {runner.C['followup_refused_mark']} {cmd}\n- the tests\nCOMMITS: none\n")
+        self.assertEqual(result, "PARTIAL")
+        self.assertIn("PARTIAL: a blind re-run", park.call_args[0][1])
+        self.assertNotIn("blocked", ts["history"][-1])
+        self.assertEqual(ts["history"][-1]["manual_followups"], [cmd])
 
     def test_human_question_parks_first(self):
         info = {"result": "FAIL", "human": "ok to spend?"}

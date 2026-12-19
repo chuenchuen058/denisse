@@ -41,7 +41,9 @@ HUMAN line: what's needed, the options, and the one you'd pick. Anything else
 on HUMAN is a decision you skipped. If a tool call is refused (a guard hook blocks
 pushes, `git -C`, `reset --hard`, recursive deletes and writes outside this
 worktree), don't retry it or route around it: finish the rest and note the
-refusal under ODD.
+refusal under ODD. Each step the refusal left undone goes under NOT DONE as
+its own line `- refused: <the exact command or path Chuen would run by hand>`,
+one per command, so Orchestra can list them for him (it never runs them).
 
 ## The gate
 The runner re-runs every command in the gate's ``` block itself after you

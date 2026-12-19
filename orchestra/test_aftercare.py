@@ -565,5 +565,94 @@ class TestPullRequestMode(unittest.TestCase):
         self.assertEqual(json.loads((here / "config.json").read_text(encoding="utf-8"))["pr_merge_method"], "merge")
 
 
+# The 2026-12-13T2154 remove-53-unnecessary-worktrees report as it was written (trimmed): the step
+# left for Chuen sits in prose, so nothing can be read out of it.
+WORKTREES_AS_WRITTEN = """RESULT: PARTIAL
+GATE: .venv\\Scripts\\python.exe scripts\\run_checks.py --fast -> exit 0; does not cover: worktree state.
+HUMAN: none
+PREMISE: wrong in part: 55 worktrees (not 53) are merged and clean.
+DONE:
+- Wrote the full list to `.review/removal-candidates.txt`.
+NOT DONE:
+- Nothing was removed. The Orchestra guard hook denied the worktree-remove command ("the runner manages worktrees"). I did not retry or route around it.
+- To finish, run `git worktree remove <path>` for each `OK` line, from the main checkout or any worktree.
+ODD:
+- refused: this ODD line is not a NOT DONE item and is never read
+COMMITS: none
+"""
+# The same report under the review_prompt.md contract: one marked NOT DONE line per refused step.
+WORKTREES_MARKED = """RESULT: PARTIAL
+GATE: .venv\\Scripts\\python.exe scripts\\run_checks.py --fast -> exit 0; does not cover: worktree state.
+HUMAN: none
+PREMISE: wrong in part: 55 worktrees (not 53) are merged and clean.
+DONE:
+- Wrote the full list to `.review/removal-candidates.txt`.
+NOT DONE:
+- refused: `git worktree remove C:\\wt\\2026-12-01T0100-a`
+- refused: git worktree remove C:\\wt\\2026-12-01T0200-b
+  (the guard hook: "the runner manages worktrees")
+- Refused: `git worktree remove C:\\wt\\2026-12-01T0300-c`
+ODD:
+- none
+COMMITS: none
+"""
+MARK = "refused:"
+
+
+class TestGuardFollowups(unittest.TestCase):
+    def test_free_text_report_yields_nothing_and_is_not_relabelled(self):
+        self.assertEqual(aftercare.refused_followups(WORKTREES_AS_WRITTEN, MARK), [])
+        self.assertIsNone(aftercare.guard_blocked(WORKTREES_AS_WRITTEN, MARK))
+
+    def test_marked_worktree_remove_lines_come_out_as_a_list(self):
+        self.assertEqual(aftercare.refused_followups(WORKTREES_MARKED, MARK), [
+            "git worktree remove C:\\wt\\2026-12-01T0100-a",
+            "git worktree remove C:\\wt\\2026-12-01T0200-b",
+            "git worktree remove C:\\wt\\2026-12-01T0300-c"])
+
+    def test_guard_only_partial_is_blocked_with_the_exact_manual_command(self):
+        report = ("RESULT: PARTIAL\nGATE: run_checks --fast -> exit 0\nHUMAN: none\nPREMISE: right\n"
+                  "DONE:\n- fixed it and committed 1a2b3c4\n"
+                  "NOT DONE:\n- refused: `git push origin HEAD:master`\nODD:\n- none\nCOMMITS: 1a2b3c4\n")
+        got = aftercare.guard_blocked(report, MARK)
+        self.assertEqual(got["result"], "BLOCKED")
+        self.assertEqual(got["commands"], ["git push origin HEAD:master"])
+        self.assertIn("`git push origin HEAD:master`", got["message"])
+        self.assertTrue(got["message"].startswith("BLOCKED"))
+        self.assertIn("ran none", got["message"])  # printed for Chuen, never run
+        self.assertEqual(aftercare.guard_blocked(WORKTREES_MARKED, MARK)["result"], "BLOCKED")
+
+    def test_real_unfinished_work_or_a_fail_is_never_blocked(self):
+        mixed = WORKTREES_MARKED.replace("ODD:\n", "- the tests for b.py are not written\nODD:\n")
+        self.assertIsNone(aftercare.guard_blocked(mixed, MARK))
+        self.assertEqual(len(aftercare.refused_followups(mixed, MARK)), 3)  # still listed
+        self.assertIsNone(aftercare.guard_blocked(WORKTREES_MARKED.replace("RESULT: PARTIAL", "RESULT: FAIL"), MARK))
+        self.assertIsNone(aftercare.guard_blocked(WORKTREES_MARKED.replace("RESULT: PARTIAL", "RESULT: PASS"), MARK))
+        empty = "RESULT: PARTIAL\nHUMAN: none\nNOT DONE:\n- none\nCOMMITS: none\n"
+        self.assertIsNone(aftercare.guard_blocked(empty, MARK))
+        self.assertIsNone(aftercare.guard_blocked(WORKTREES_MARKED, ""), "an empty mark switches it off")
+
+    def test_a_key_in_a_refused_line_is_withheld(self):
+        key = "ghp_" + "A" * 36
+        got = aftercare.refused_followups(f"RESULT: PARTIAL\nNOT DONE:\n- refused: gh auth login --with-token {key}\n", MARK)
+        self.assertEqual(len(got), 1)
+        self.assertNotIn(key, got[0])
+
+    def test_followups_file_keeps_one_entry_per_task_and_drops_it_when_none_are_left(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "sub" / "followups.json"
+            self.assertEqual(aftercare.read_followups(path), {})
+            aftercare.write_followups(path, "t1", ["git push origin HEAD:master"], "2026-12-19T08:00", True)
+            aftercare.write_followups(path, "t2", ["git worktree remove x"], "2026-12-19T08:05", False)
+            data = aftercare.read_followups(path)
+            self.assertEqual(data["t1"], {"when": "2026-12-19T08:00", "blocked": True,
+                                          "commands": ["git push origin HEAD:master"]})
+            self.assertEqual(sorted(data), ["t1", "t2"])
+            aftercare.write_followups(path, "t1", [], "2026-12-19T09:00", False)  # a later clean run
+            self.assertEqual(sorted(aftercare.read_followups(path)), ["t2"])
+            path.write_text("not json", encoding="utf-8")
+            self.assertEqual(aftercare.read_followups(path), {})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
