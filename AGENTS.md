@@ -83,6 +83,14 @@ How to operate it (schedule, commands, results, safety layers, troubleshooting):
   the real brain; `scripts/healthcheck.py --ask` checks every moving part;
   `eval/run_eval.py` scores the prompt suite; `scripts/test_conversation.py`
   guards the history layer.
+- **Comments say why, not what you did** (Chuen, 19 Dec 2026). A later agent
+  reads every comment as "how things are done here", so a wrong one spreads.
+  Keep short notes on *why* code is the way it is (a measured number, a bug it
+  prevents, a rule it follows). Never leave fix narration ("quick fix for…",
+  "hotfix", "temporary", "workaround until…") or a justification for a hack:
+  fix it properly or put it on the HUMAN line. When you change code, update or
+  delete the comments it makes wrong; a stale comment is a bug. Tests, not
+  comments, carry behaviour.
 - **Don't re-enable `read_claude_memory()`** in `brain.py` (feeding the
   vault back into Denisse's own prompt). Measured 0/4 clean replies with it,
   4/4 without. Needs new evidence, not a good argument.
