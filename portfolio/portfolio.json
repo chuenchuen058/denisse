@@ -1,0 +1,15 @@
+{
+  "_doc": "Config for portfolio/build.py. Page paths are relative to the vault; nothing here is private. Output goes outside git (the repo is public, the vault is not).",
+  "site_title": "Chuen's projects",
+  "output_dir": ".review/portfolio-site",
+  "numbers_headings": ["measured", "result", "validation data", "accuracy", "resolution", "demo cases"],
+  "number_pattern": "\\d",
+  "frontmatter_key": "measured",
+  "placeholder": "No measured numbers yet. To add some: put a `## Measured` section on the project page (one bullet or table row per number, with its unit and the date measured), or a `measured:` list in the page's front matter, then rebuild.",
+  "projects": [
+    {"name": "MMIA", "page": "Atlas/Projects/Codex Hackathon/MMIA plan.md"},
+    {"name": "MMIA validation data", "page": "Atlas/Projects/Codex Hackathon/ScanToVR validation data.md"},
+    {"name": "Robotic tail", "page": "Atlas/Projects/Robotic Tail/Robotic Tail.md"},
+    {"name": "Orchestra", "page": "Denisse/denisse_project.md"}
+  ]
+}
