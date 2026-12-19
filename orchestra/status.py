@@ -158,8 +158,17 @@ def collect() -> dict:
     except Exception as e:  # reads only; a power reading must never break status
         pw = {"ac": None, "battery_percent": None, "dispatch_paused": False, "text": f"unknown ({e})"}
 
+    followups = []
+    if R.C.get("followups_file"):
+        import aftercare
+        followups = [{"slug": slug, "when": f.get("when", ""), "blocked": bool(f.get("blocked")),
+                      "commands": list(f.get("commands") or [])}
+                     for slug, f in sorted(aftercare.read_followups(R.REVIEW / R.C["followups_file"]).items())
+                     if isinstance(f, dict)]
+
     return {"generated": R.now().isoformat(), "power": pw, "running": _running(),
             "allowance": R.allowance_rows(state), "queue": queue, "parked": parked,
+            "followups": followups,
             "recent": recent_runs(state),
             "today": {"date": today, "results": results, "cost_usd": round(u.get("cost_usd", 0), 2),
                       "spend_cap_usd": R.C["daily_spend_cap_usd"],
@@ -183,6 +192,12 @@ def render(s: dict) -> str:
             f"{q['why_not_runnable'] or 'runnable'}" for q in s["queue"]] or ["  empty"]
     out += ["", f"Parked ({len(s['parked'])}):"]
     out += [f"  {p['slug']}: {p['why'] or '(no why file)'}" for p in s["parked"]] or ["  none"]
+    fu = s.get("followups") or []
+    if fu:
+        out += ["", f"Manual follow-ups ({len(fu)}; a guard hook refused these, Orchestra never runs them):"]
+        for f in fu:
+            out.append(f"  {f['slug']}{' [BLOCKED]' if f['blocked'] else ''} {f['when']}".rstrip())
+            out += [f"    {c}" for c in f["commands"]]
     t = s["today"]
     counts = ", ".join(f"{k} {v}" for k, v in sorted(t["results"].items())) or "no runs"
     est = f" ({t['estimated_runs']} estimated)" if t["estimated_runs"] else ""

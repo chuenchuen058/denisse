@@ -2934,13 +2934,44 @@ def _guard_refusals(wt: Path) -> list[str]:
     return found[:max(0, int(C.get("guard_refusals_max", 5)))]
 
 
-def _park_or_retry(task: Task, ts: dict, info: dict, esc, report: Path, refused: list[str] = ()) -> None:
+def _manual_followups(task: Task, report: Path, info: dict, entry: dict) -> dict | None:
+    """The steps a guard-hook refusal left for Chuen, from the report's marked NOT DONE lines
+    (aftercare.refused_followups; config followup_refused_mark), kept in .review/<followups_file>
+    for status.py (a later run without any drops the task's entry). Returns aftercare.guard_blocked:
+    a PARTIAL whose only blockers were such refusals, unless HUMAN asks Chuen something. Printed,
+    never run. Best-effort: a failure here is logged and changes nothing about the result."""
+    mark, name = C.get("followup_refused_mark"), C.get("followups_file")
+    if not mark or not report.exists():
+        return None
+    try:
+        import aftercare
+        text = report.read_text(encoding="utf-8", errors="replace")
+        commands = aftercare.refused_followups(text, mark)
+        blocked = None if needs_human(info["human"]) else aftercare.guard_blocked(text, mark)
+        if name:
+            aftercare.write_followups(REVIEW / name, task.slug, commands, now().isoformat(), bool(blocked))
+    except Exception as e:  # never let the follow-up list break finish()
+        log(f"manual follow-ups failed for {task.slug}: {e!r}")
+        return None
+    if commands:
+        entry["manual_followups"] = commands
+        log(f"MANUAL FOLLOW-UP {task.slug}: {' | '.join(commands)}")
+    if blocked:
+        entry["blocked"] = blocked["message"]
+    return blocked
+
+
+def _park_or_retry(task: Task, ts: dict, info: dict, esc, report: Path, refused: list[str] = (),
+                   blocked: dict | None = None) -> None:
     """A session that did not PASS: park it (needs Chuen, a re-run won't help, too many attempts)
     or set the report aside as this attempt's and let it be tried again. `refused`: the guard
-    hook's refusals (_guard_refusals), named in the park reason so the stop says why."""
+    hook's refusals (_guard_refusals), named in the park reason so the stop says why. `blocked`
+    (_manual_followups): its message, with the exact commands, is the park reason instead."""
     guard = f"; the guard hook refused: {' | '.join(refused)}" if refused else ""
     if needs_human(info["human"]):
         park(task, f"waiting on Chuen: {info['human']}{guard}", report)
+    elif blocked and info["result"] == "PARTIAL":
+        park(task, f"{blocked['message']}{guard}", report)
     elif info["result"] in ("PARTIAL", "FAIL") and not esc:
         park(task, f"{info['result']}: a blind re-run won't change it (see report){guard}", report)
     elif ts["attempts"] > C["infra_retries"]:
@@ -2983,9 +3014,10 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
     if refused:
         entry["guard_refused"] = refused
         log(f"GUARD REFUSED {task.slug} ({info['result']}): {' | '.join(refused)}")
+    blocked = _manual_followups(task, report, info, entry)
     if info["result"] == "PASS":
         return _guarded_after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded)
-    _park_or_retry(task, ts, info, esc, report, refused)
+    _park_or_retry(task, ts, info, esc, report, refused, blocked)
     return info["result"]
 
 
