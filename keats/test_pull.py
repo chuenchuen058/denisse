@@ -381,8 +381,8 @@ class OneCommandTests(unittest.TestCase):
         inner.fetch.assert_not_called()
 
     def test_the_session_starts_under_the_pulls_own_deadline(self):
-        # 25 Nov 2026: Chrome's start and the sign-in check came before the budget. The session
-        # now gets the pull's Deadline, counted from the pull's start; time spent starting counts.
+        # The session gets the pull's Deadline, counted from the pull's start, so time spent
+        # starting counts (25 Nov 2026: Chrome's start and the sign-in check came before the budget).
         clock, seen = Clock(), {}
         self.config["browser"]["budget_s"] = 25
 
@@ -538,9 +538,9 @@ class OneCommandTests(unittest.TestCase):
 
 
 class PendingNoteTests(unittest.TestCase):
-    """Codex review 3 (25 Nov 2026): captured names were saved before the week notes, so a note
-    that failed was never retried (its files were already captured). Now the owed links are saved
-    with captured and every later pull retries them without downloading again."""
+    """Owed links are saved with captured, and every later pull retries them without downloading
+    again (25 Nov 2026: captured names were saved before the week notes, so a note that failed
+    was never retried; its files were already captured)."""
     setUp, save_manifest, run_pull = PullTests.setUp, PullTests.save_manifest, PullTests.run_pull
     week = OneCommandTests.week
     log_text = OneCommandTests.log_text
