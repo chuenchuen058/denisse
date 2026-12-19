@@ -177,7 +177,7 @@ class ReviewRetryTest(unittest.TestCase):
         self.assertNotIn("reviewer", self.state().get("lanes", {}), "a block limits nothing")
 
     def test_a_real_block_gets_a_fix_round_not_a_retry(self):
-        # Merged 15 Nov 2026 with the automatic fix round: a block with findings is still a
+        # With automatic fix rounds on (the default), a block with findings is still a
         # verdict (no immediate reviewer retry, not REVIEW-UNAVAILABLE); it re-queues for a fix.
         self.assertGreater(int(self.R.C["auto_fix_round_max"]), 0, "the default has fix rounds on")
         self.add("blk2", BLOCK, OK)

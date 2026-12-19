@@ -1,6 +1,6 @@
 // Agent hub: one MCP server (stdio) that lets the Claude chat hand work to Codex, Copilot
 // and Gemini on Chuen's laptop, and keeps one shared memory for all of them in the
-// Obsidian vault (Atlas format). Since 5 Nov 2026 it also asks the study tutor (ask_don,
+// Obsidian vault (Atlas format). It also asks the study tutor (ask_don,
 // python -m tutor consult): study-category work is put to the tutor first, and the agent
 // that does the work gets the tutor's opinion as a subject expert's -- advisory, never an
 // override (routing data: orchestra/exams/rules.json).
@@ -206,7 +206,7 @@ function run(exe, args, { cwd, stdin, env }) {
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
     child.stdin.on("error", () => {});  // EPIPE if the child is killed before reading its prompt
-    // A job has its own timeout (and kills the tree itself); a bare call keeps the old one.
+    // A job has its own timeout (and kills the tree itself); a bare call uses TIMEOUT_MS.
     const timer = job ? null : setTimeout(() => killTree(child.pid), TIMEOUT_MS);
     const done = (r) => { clearTimeout(timer); job?.children.delete(child); resolve(r); };
     child.on("error", (e) => done({ code: -1, out: String(e), ms: Date.now() - start }));
@@ -295,9 +295,8 @@ export function categoryOf(task, kind) {
 export const STUDY = "study";
 export const isStudy = (task, kind) => categoryOf(task, kind) === STUDY;
 
-// Starting rules, by kind of work. Thomas's lesson: route by measured results, not by
-// model names. Every routing is logged with its outcome, so these can be replaced by
-// numbers once there are enough runs.
+// Fixed rules, by kind of work; scoredRoute() below overrides them once exam scores exist.
+// Thomas's lesson: route by measured results, not by model names.
 export const ROUTES = {
   code_change: { agent: "codex", write: true, why: "edits code in a repo and runs its tests" },
   debug: { agent: "codex", write: false, why: "reads code and finds the cause" },

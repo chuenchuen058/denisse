@@ -150,7 +150,7 @@ def pacing(lane: str, cfg: dict, live: Live) -> tuple[float, bool, str]:
     # Chuen, 11 Nov 2026: "the holding back only applies if the weekly limit is less than
     # 20%; if it's not, use them freely". At or above lane_free_above_left (per lane
     # "free_above_left" wins) the lane is neither held nor paced; unknown usage counts as
-    # not low. Below it, reserve and pacing apply as before. Key absent = old behaviour.
+    # not low. Below it, or with the key absent, reserve and pacing apply.
     free = p.get("free_above_left", cfg.get("lane_free_above_left"))
     if isinstance(free, (int, float)) and not isinstance(free, bool):
         if left is None:
@@ -230,7 +230,7 @@ def candidates(ask: Ask, cfg: dict, live: Live, pool: list[str]) -> list[str]:
     """The lanes this task may go to. Lane-Fixed: only its own. Lane: auto (or a reviewer pick):
     the pool. An explicit Lane: with lane_pick_explicit_scope "any": the pool; otherwise only the
     asked lane, the bug-fix lane for a bug fix and, while the asked lane can't run, its
-    lane_fallback hint (today's rules, as weights)."""
+    lane_fallback hint."""
     if ask.fixed and not ask.author:
         return [ask.asked]
     # A fix round whose header lane blocked it as reviewer may go to any lane of the pool.

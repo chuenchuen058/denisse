@@ -385,8 +385,8 @@ class RunnerCampaignTest(unittest.TestCase):
         self.assertEqual(killed, [])
 
     def test_proc_alive_is_the_runners_creation_time_rule(self):
-        """Not mocked: campaign.proc_alive must delegate to runner._alive (the old helper it
-        called no longer exists), with the same pid-reuse semantics."""
+        """Not mocked: campaign.proc_alive must delegate to runner._alive, with the
+        same pid-reuse semantics."""
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.addCleanup(lambda: (child.kill(), child.wait()))
         created = self.R.proc_created(child.pid)

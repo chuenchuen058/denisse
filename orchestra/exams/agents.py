@@ -134,8 +134,8 @@ def local(model: str):
             body["think"] = policy["local_think"]
 
         def send(**request_body):
-            # local_llm: the GPU lease, the model's one num_ctx (this used to send none, so
-            # Ollama reloaded the model at its 4096 default), a reply cap, the wedge check.
+            # local_llm: the GPU lease, the model's one num_ctx (without it Ollama reloads the
+            # model at its 4096 default), a reply cap, the wedge check.
             import local_llm
             data = local_llm.http(OLLAMA, "/api/generate", request_body, job=policy.get("local_job"), timeout=timeout)
             return Reply(text=data.get("response", ""))

@@ -3,7 +3,7 @@ archive, state.json) so a new chat starts from live state, not from memory.
 
     .venv\\Scripts\\python.exe orchestra\\state_now.py          # print + write
 Writes .review/STATE_NOW.md, and also "<vault>/<vault_state_note>" (shipped:
-Denisse/STATE NOW.md, off the vault root since the 15 Nov 2026 tidy) when the
+Denisse/STATE NOW.md) when the
 DENISSE_VAULT environment variable (else config.json vault_dir) points at the
 Obsidian vault.
 
@@ -126,7 +126,7 @@ def _merge_waiting_lines(state: dict) -> list[str]:
     waiting = []
     try:
         R.drop_landed(state)  # a branch since merged (or gone) leaves the list
-    except Exception as e:  # git trouble must not take STATE NOW down; list them as before
+    except Exception as e:  # git trouble must not take STATE NOW down; list them unpruned
         waiting.append(f"- (could not check which branches have landed: {e})")
     for slug, ts in state.get("tasks", {}).items():
         m = ts.get("merge", "")
@@ -220,7 +220,7 @@ def write() -> str:
 def write_vault(vault: Path, text: str) -> bool:
     """<vault>/<vault_state_note> under the vault lock (vaultlock.py), via a temp file + os.replace, and
     only if nobody saved it since it was read (else False; the next tick writes it). Line ends
-    follow the file already there, else the platform's, as write_text gave before."""
+    follow the file already there, else the platform's."""
     import vaultlock
 
     def render(old: str) -> str:
