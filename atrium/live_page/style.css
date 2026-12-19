@@ -442,3 +442,10 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
   .pill,button.theme{corner-shape:var(--corner,round);border-radius:calc(var(--rad-ctl) * var(--corner-scale,1))}
   .do-next button,.lbtn button,.drawer .x,.drawer .run,.w li,.where .row,.lg,.reset,.nd,.proj,[data-tip]::after{corner-shape:var(--corner,round);border-radius:calc(var(--rad-row) * var(--corner-scale,1))}
 }
+
+/* the answer box in a task's drawer (atrium/answer.py) */
+.drawer form.answer textarea{width:100%;box-sizing:border-box;font:inherit;font-size:var(--fs-md);color:var(--text);background:var(--card);border:1px solid var(--text);border-radius:var(--rad-ctl);padding:var(--sp-2) var(--sp-3);resize:vertical}
+.drawer form.answer .ans-row{display:flex;gap:var(--sp-3);align-items:center;margin-top:var(--sp-2)}
+.drawer form.answer button{min-height:var(--btn-h);padding:0 var(--sp-3);background:var(--accent,var(--text));color:var(--on-accent,var(--card));border:1px solid transparent;border-radius:var(--rad-ctl);font:inherit;cursor:pointer}
+.drawer form.answer button:disabled{opacity:.6;cursor:default}
+.drawer form.answer .ans-said{font-size:var(--fs-sm);color:var(--text);opacity:.8}

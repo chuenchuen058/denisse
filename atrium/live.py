@@ -503,7 +503,7 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
     reconnect and stamp settings, plus stamp: Hub.stamp(), when this copy was built)."""
     # run: Run in Claude's path, words and this server's token. Added here, not to the board, so the
     # token only ever leaves in this page's own /data and /events (atrium/run_claude.py).
-    from . import denisse_switch, dive, keats_pull, refresh, run_claude, study
+    from . import answer, denisse_switch, dive, keats_pull, refresh, run_claude, study
     f = _fresh()
     fresh = dict({k: f[k] for k in f.get("page", []) if k in f}, **(stamp or {}))
     # a Run in Claude that cannot be set up costs its button, not the page
@@ -511,7 +511,7 @@ def payload(data: dict, version: int, stamp: dict | None = None) -> str:
                      loop=_safe(loop.page_cfg, None), backend=_safe(backend.page_cfg, None),
                      keats=_safe(keats_pull.page_cfg, None), dive=_safe(dive.page_cfg, None),
                      study=_safe(study.page_cfg, None), refresh=_safe(refresh.page_cfg, None),
-                     denisse=_safe(denisse_switch.page_cfg, None),  # the header's Denisse switch, state now
+                     denisse=_safe(denisse_switch.page_cfg, None), answer=_safe(answer.page_cfg, None),  # the header's Denisse switch, state now
                      fresh=fresh, **_clock()))
 
 
@@ -863,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post_action(self, path: str):
         """The function a POST to path runs (body dict -> result), or None for a path with no write."""
-        from . import denisse_switch, dive, keats_pull, refresh, run_claude, study, suggest
+        from . import answer, denisse_switch, dive, keats_pull, refresh, run_claude, study, suggest
         gmc = board.gamemode_cfg()
         rc = run_claude.cfg()
         lb = _safe(loop.buttons, None)
@@ -889,6 +889,9 @@ class Handler(BaseHTTPRequestHandler):
             return dive.act  # the token too; Don's daily dive, one prompt and one mark at a time
         if sb and path == sb["http_path"]:
             return study.act  # the token too; study mode's Next page / Explain this step again
+        an = _safe(answer.page_cfg, None)
+        if an and path == an["http_path"]:
+            return answer.act  # the token too; a task's drawer answer (atrium/answer.py)
         if path == suggest._c()["http_path"]:
             return lambda body: suggest.act(body.get("action"), body.get("id"), dt.datetime.now())
         if gmc and path == gmc["http_path"]:

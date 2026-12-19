@@ -198,6 +198,62 @@
     "users_join": ", "
    }
   },
+  "live.board.answer": {
+   "auto_line": "Queue: auto",
+   "block": "## Chuen's answer ({when})\n{text}\n",
+   "draft_pattern": "^Queue:[ \\t]*draft[ \\t]*$",
+   "folders": [
+    {
+     "dir": "queue",
+     "kind": "queue",
+     "suffix": ".md"
+    },
+    {
+     "dir": "parked",
+     "kind": "parked",
+     "suffix": ".md"
+    }
+   ],
+   "gate_heading": "## Gate",
+   "http_path": "/answer",
+   "id_chars": 200,
+   "id_pattern": "[A-Za-z0-9][A-Za-z0-9_.-]*",
+   "id_refuse": [
+    "/",
+    "\\",
+    ".."
+   ],
+   "max_chars": 2000,
+   "on": true,
+   "promote_draft": true,
+   "requeue_note": "Chuen's answer ({when}): {text}",
+   "requeue_script": "orchestra/requeue.py",
+   "rows": 3,
+   "send_key": {
+    "key": "Enter",
+    "with": [
+     "ctrlKey",
+     "metaKey"
+    ]
+   },
+   "time_format": "%d %b %Y %H:%M",
+   "timeout_s": 60,
+   "words": {
+    "button": "Send",
+    "empty": "Type an answer first.",
+    "failed": "Not saved: {why}",
+    "heading": "Your answer",
+    "not_found": "That task is no longer waiting (finished or closed).",
+    "off": "Answers are off (live.board.answer.on in atrium/config.json).",
+    "placeholder": "Answer the question or give an instruction; Send queues the task with it",
+    "requeue_failed": "Could not put the task back in the queue.",
+    "sending": "Sending...",
+    "sent_draft": "Saved. The draft is approved and queued with your answer.",
+    "sent_parked": "Saved. The task goes round again with your answer.",
+    "sent_queue": "Saved. The next run reads your answer.",
+    "too_long": "Too long: at most {n} characters."
+   }
+  },
   "live.board.compact": {
    "compact_at": "phone",
    "first": [

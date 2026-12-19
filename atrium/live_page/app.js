@@ -1328,3 +1328,26 @@ document.addEventListener("click", e => {
     .finally(() => { stBusy = null; studyShow(); });
 });
 connect();
+
+// Answer a waiting task from its drawer (atrium/answer.py): the text goes into the task and it is
+// queued with it (a draft is approved, a parked task goes round again). Words and path: D.answer.
+document.addEventListener("submit", e => {
+  const f = e.target && e.target.closest && e.target.closest("form[data-answer]");
+  if (!f || !D || !D.answer) return;
+  e.preventDefault();
+  const a = D.answer, ta = f.querySelector("textarea"), said = f.querySelector(".ans-said"), btn = f.querySelector("button");
+  const text = ta.value.trim();
+  if (!text) { said.textContent = a.words.empty; return; }
+  btn.disabled = true; said.textContent = a.words.sending;
+  fetch(a.http_path.replace(/^\//, ""), {method: "POST", headers: {"Content-Type": "application/json"},
+                                         body: JSON.stringify({token: a.token, id: f.dataset.answer, text})})
+    .then(r => r.ok ? r.json() : r.text().then(t => { throw new Error(t || r.status); }))
+    .then(j => { said.textContent = j.said; ta.value = ""; ta.disabled = true; })
+    .catch(err => { said.textContent = fill(a.words.failed, {why: err.message}); btn.disabled = false; });
+});
+document.addEventListener("keydown", e => {  // the send key (D.answer.send_key) in an answer box sends it
+  const k = D && D.answer && D.answer.send_key;
+  if (k && e.key === k.key && k.with.some(m => e[m]) && e.target.matches && e.target.matches("form[data-answer] textarea")) {
+    e.preventDefault(); e.target.form.requestSubmit();
+  }
+});

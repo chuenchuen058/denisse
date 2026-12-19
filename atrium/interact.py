@@ -244,4 +244,9 @@ def task_detail(tid: str, now=None) -> tuple[bool, str]:
                    f'{e(w["cut"]) if len(asked) > c["body_chars"] else ""}</p></section>')
     if not hist:
         out.append(f'<section><div class="none">{e(w["no_run"])}</div></section>')
+    from . import answer  # the answer box for a task still waiting (atrium/answer.py)
+    try:
+        out.append(answer.form(tid))
+    except Exception:  # noqa: BLE001 -- a broken answer box costs the box, never the drawer
+        pass
     return True, "".join(out)
