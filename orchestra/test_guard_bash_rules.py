@@ -1,6 +1,5 @@
 """guard.py BASH_DENY: every rule has a direct deny case and a near-miss allow case.
 
-    .venv/Scripts/python.exe -m pytest orchestra/test_guard_bash_rules.py -q
     .venv/Scripts/python.exe -m unittest orchestra.test_guard_bash_rules -v
 
 The cases lock in what the hook does today; guard.py is not changed to fit them. The reason
