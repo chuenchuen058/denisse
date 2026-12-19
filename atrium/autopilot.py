@@ -539,7 +539,8 @@ def classify_prompt(c: Candidate, cfg: dict) -> str:
     target = _repos().named(c.repo, cfg) if c.repo else None
     return template.format(source=cfg["autopilot_source_names"].get(c.source, c.source), origin=c.origin,
                            text=c.text, context=c.context or "-", repo=c.repo or "-",
-                           about=(target.about if target else "") or "-")
+                           about=(target.about if target else "") or "-",
+                           kinds=", ".join(cfg.get("autopilot_outside_kinds") or []))
 
 
 def check_shape(out, example: dict) -> None:
@@ -740,6 +741,16 @@ def acts_as_chuen(cls: dict, cfg: dict) -> str | None:
     cue list made "fix the message parser" and vault-only edits into drafts). A reading with no
     such key at all (the fallback rule) is never repo-only anyway, so it stays a draft."""
     action = " ".join(str(cls.get(cfg["autopilot_outside_action_key"]) or "").split())
+    kind_key = cfg.get("autopilot_outside_kind_key")
+    if kind_key and kind_key in cls:
+        # The kind, picked from config autopilot_outside_kinds, decides: the free text alone made
+        # in-repo work ("update repo files") into drafts, 29 of 44 on 19 Dec 2026.
+        # A kind off the list (not "none", not a listed kind) falls back to the free text: unsure stays safe.
+        kind = str(cls.get(kind_key) or "").strip(" .`\"'").lower()
+        if kind in cfg["autopilot_empty_bullets"]:
+            return None
+        if kind in [k.lower() for k in cfg.get("autopilot_outside_kinds") or []]:
+            action = action or kind
     if not action or action.strip(" .`").lower() in cfg["autopilot_empty_bullets"]:
         return None
     return cfg["autopilot_outside_action_why"].format(action=action[:120])

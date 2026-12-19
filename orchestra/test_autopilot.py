@@ -70,7 +70,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_classify_prompt_and_body_format_with_their_fields(self):
         cfg = shipped()
-        cfg["autopilot_classify_prompt"].format(source="s", origin="o", text="t", context="c")
+        cfg["autopilot_classify_prompt"].format(source="s", origin="o", text="t", context="c", kinds="k")
         cfg["autopilot_body"].format(text="t", source="s", origin="o", context="c", why="w")
         cfg["lane_tab_done_text"].format(result="PASS", outcome="ran", linger=30)
 
@@ -619,6 +619,19 @@ class PlannerTest(unittest.TestCase):
         for empty in ("", "none", "  ", "n/a"):
             self.assertIsNone(AP.acts_as_chuen({"outside_action": empty}, self.cfg))
 
+    def test_the_outside_kind_decides_when_the_reading_gives_one(self):
+        """19 Dec 2026: in-repo work written as outside_action made 29 of 44 drafts."""
+        key, kinds = self.cfg["autopilot_outside_kind_key"], self.cfg["autopilot_outside_kinds"]
+        self.assertIsNone(AP.acts_as_chuen({"outside_action": "update repo files", key: "none"}, self.cfg))
+        self.assertIn("send the Bergeles email",
+                      AP.acts_as_chuen({"outside_action": "send the Bergeles email", key: kinds[0]}, self.cfg))
+        self.assertTrue(AP.acts_as_chuen({"outside_action": "", key: kinds[0]}, self.cfg), "a listed kind alone drafts")
+        # a kind off the list is unsure: the free text decides, as before
+        self.assertTrue(AP.acts_as_chuen({"outside_action": "email the professor", key: "email"}, self.cfg))
+        self.assertIsNone(AP.acts_as_chuen({"outside_action": "", key: "email"}, self.cfg))
+        self.assertIn("{kinds}", self.cfg["autopilot_classify_prompt"])
+        self.assertIn(key, self.cfg["autopilot_classify_example"])
+
     def test_a_real_outbound_action_is_still_a_draft(self):
         self.inbox("Send the Bergeles email", "Post the demo video to LinkedIn")
         self.answers["Send the Bergeles email"] = {"repo_only": True, "outside_action": "send the Bergeles email"}
@@ -979,7 +992,8 @@ class PlannerTest(unittest.TestCase):
 
     def test_model_classify_reads_the_local_models_json(self):
         reply = {"message": {"content": json.dumps({"actionable": True, "repo_only": True, "bugfix": True,
-                                                    "title": "Fix it", "files": ["tray.py"], "outside_action": ""})}}
+                                                    "title": "Fix it", "files": ["tray.py"], "outside_action": "",
+                                                    "outside_kind": "none"})}}
 
         class Resp:
             def __enter__(self): return self

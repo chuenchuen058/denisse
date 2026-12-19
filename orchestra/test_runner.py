@@ -141,6 +141,22 @@ class RunnerTest(unittest.TestCase):
         t = next(t for t in self.R.load_queue() if t.slug == slug)
         return self.R.why_not_runnable(t, self.R.load_state())
 
+    def _gate_as(self, slug, gate_body):
+        p = self.add(slug)
+        text = p.read_text()
+        p.write_text(text[:text.index("## Gate")] + "## Gate\n" + gate_body)
+        return next(t for t in self.R.load_queue() if t.slug == slug)
+
+    def test_a_gate_line_that_is_all_inline_code_is_a_command(self):
+        t = self._gate_as("inline", f"Run it:\n\n`{GATE_OK}`\n")
+        self.assertEqual(t.gate_commands, [GATE_OK])
+        self.assertNotIn("Gate has no command", self.why("inline") or "")
+
+    def test_a_gate_with_no_command_is_refused_before_a_lane_runs(self):
+        t = self._gate_as("prose", "It works, and `this` is only mentioned in a sentence.\n")
+        self.assertEqual(t.gate_commands, [])
+        self.assertIn("Gate has no command", self.why("prose"))
+
     # --- local-team tasks: re-check the premise before dispatch
 
     def _sidecar(self, slug, evidence):
@@ -206,8 +222,10 @@ class RunnerTest(unittest.TestCase):
     def test_pass_without_command_block_is_not_merged(self):
         p = self.add("c")
         p.write_text(p.read_text().split("```")[0] + "Looks right.\n")
-        self.assertEqual(self.R.tick(), "PASS-REJECTED")
-        self.assertIn("none", (self.R.PARKED / "c.why.txt").read_text())
+        # refused before the lane runs: nothing could check its PASS, so no allowance is spent on it
+        self.assertIn("Gate has no command", self.why("c"))
+        self.assertNotEqual(self.R.tick(), "PASS")
+        self.assertFalse((self.repo / "done.txt").exists(), "nothing merged")
 
     def test_unrelated_dirty_file_does_not_block_merge(self):
         (self.repo / "notes.txt").write_text("v1")

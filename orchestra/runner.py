@@ -444,10 +444,15 @@ class Task:
 
     @property
     def gate_commands(self) -> list[str]:
-        """Commands in fenced code blocks under ## Gate: what the runner itself re-runs."""
+        """Commands in fenced code blocks under ## Gate: what the runner itself re-runs.
+        With no fenced block, a line that is wholly one `inline code` span counts as a command:
+        the usage pacer wrote gates that way and two PASSes were stranded unmerged (19 Dec 2026)."""
         cmds = []
         for block in re.findall(r"```[^\n]*\n(.*?)```", self.gate, re.S):
             cmds += [l.strip() for l in block.splitlines() if l.strip() and not l.strip().startswith("#")]
+        if not cmds:
+            cmds = [m.group(1).strip() for l in self.gate.splitlines()
+                    if (m := re.fullmatch(r"\s*`([^`\n]+)`\s*", l))]
         return cmds
 
 
@@ -1223,6 +1228,9 @@ def why_not_runnable(task: Task, state: dict) -> str | None:
         return "no ## Gate section"
     if task.gate.startswith("<"):
         return "gate is still the template placeholder"
+    if not task.gate_commands and not is_merge_only(task):
+        # refused before a lane spends allowance: the runner could not check the result anyway
+        return "## Gate has no command the runner can run (a ``` block, or a line that is all `inline code`)"
     done = state["done"].get(task.digest)
     if done and now() - dt.datetime.fromisoformat(done) < dt.timedelta(days=C["done_window_days"]):
         return f"this exact task already PASSed on {done}"
@@ -1628,6 +1636,8 @@ def run_gated(cmd, wt: Path, log: Path, timeout):
         from orchestra import gateslots
     except ImportError:  # run as a script with orchestra/ on sys.path
         import gateslots
+    for k, v in C.get("gate_env", {}).items():  # config "gate_env": e.g. retry a module that failed only under load
+        os.environ.setdefault(k, str(v))
     with gateslots.slot(log=lambda m: print(f"{now()} {m}", flush=True)):
         return run_bounded(cmd, wt, log, timeout)
 
