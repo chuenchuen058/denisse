@@ -20,6 +20,7 @@ Every vault write and its git add/commit happen under one lock (vaultlock.py, au
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import shutil
 import subprocess
@@ -203,6 +204,85 @@ def _sections(report_text: str) -> dict[str, str]:
         elif key:
             out[key] += "\n" + line
     return {k: v.strip() for k, v in out.items()}
+
+
+# ---------------------------------------------------------------- guard-hook follow-ups
+# 19 Dec 2026: three PARTIALs (12-13 Dec) were only "PARTIAL: see report" although their one
+# blocker was a guard-hook refusal and the step left for Chuen sat in report prose. The lane prompt
+# asks for each such step as its own NOT DONE line "- <mark> <exact command or path>" (config
+# followup_refused_mark); only those marked lines are read here, free prose is never guessed at.
+
+def _not_done_items(report_text: str) -> list[str]:
+    """The NOT DONE section's top-level items, bullet stripped (indented lines belong to the item above)."""
+    items: list[str] = []
+    for line in (_sections(report_text).get("NOT DONE") or "").splitlines():
+        if not line.strip():
+            continue
+        if line[:1].isspace() and items:
+            continue  # a continuation or sub-bullet of the item above
+        items.append(re.sub(r"^\s*[-*]\s*", "", line).strip())
+    return [i for i in items if i]
+
+
+def _after_mark(item: str, mark: str) -> str | None:
+    """`item` without its leading `mark` (case-insensitive) and the backticks around the rest; None
+    when it isn't a marked line. A part that looks like a key or token is withheld, never repeated."""
+    if not mark or not item.lower().startswith(mark.lower()):
+        return None
+    rest = item[len(mark):].strip()
+    if len(rest) > 1 and rest[0] == rest[-1] == "`":
+        rest = rest[1:-1].strip()
+    if SECRET_TEXT.search(rest):
+        return "(withheld: it looks like a key or token; see the report)"
+    return rest or None
+
+
+def refused_followups(report_text: str, mark: str) -> list[str]:
+    """The steps a guard-hook refusal left for Chuen, in report order: every NOT DONE item that is
+    `<mark> <command or path>` (config followup_refused_mark). Empty when there are none."""
+    return [r for r in (_after_mark(i, mark) for i in _not_done_items(report_text)) if r]
+
+
+def guard_blocked(report_text: str, mark: str) -> dict | None:
+    """BLOCKED: a PARTIAL whose every NOT DONE item is a marked guard-hook refusal, so the work is
+    otherwise done and what is left is a step only Chuen may take. Returns {"result": "BLOCKED",
+    "commands": [...], "message": ...}; None for a FAIL, a PASS, a PARTIAL with no NOT DONE item, or
+    one with any unmarked item (real unfinished work is never relabelled). The caller checks HUMAN
+    first: an open question for Chuen outranks this. Orchestra prints the commands and never runs them."""
+    first = (report_text.lstrip().splitlines() or [""])[0]
+    if not re.match(r"RESULT:\s*PARTIAL\b", first, re.I):
+        return None
+    items = _not_done_items(report_text)
+    commands = [_after_mark(i, mark) for i in items]
+    if not items or not all(commands):
+        return None
+    return {"result": "BLOCKED", "commands": commands,
+            "message": "BLOCKED: only the guard hook stopped it. Orchestra ran none of this; "
+                       "check, then run by hand: " + "; ".join(f"`{c}`" for c in commands)}
+
+
+def write_followups(path: Path, slug: str, commands: list[str], when: str, blocked: bool) -> None:
+    """Keep `slug`'s manual follow-ups in the JSON file `path` (config followups_file, under
+    .review/, which never goes public): {slug: {"when", "blocked", "commands"}}. No commands: the
+    slug's entry is dropped. Written whole through a temp file; an unreadable file starts afresh."""
+    data = read_followups(path)
+    if commands:
+        data[slug] = {"when": when, "blocked": blocked, "commands": list(commands)}
+    elif slug in data:
+        del data[slug]
+    else:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    vaultlock.write_atomic(path, (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def read_followups(path: Path) -> dict:
+    """The follow-ups file's {slug: {...}}; {} when missing or unreadable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _asked(task_text: str, limit: int = 300) -> str:

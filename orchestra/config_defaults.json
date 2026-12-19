@@ -21,6 +21,8 @@
   "leftover_commit_message": "orchestra: {slug} leftovers (committed by the runner: the lane's commit was refused)",
   "leftover_skip": [".review/", ".env", ".env.*", "*.env", "*.key", "*.pem", "*.pfx", "*.p12", "id_rsa*", "id_ed25519*", "credentials*", "*secret*", "*token_cache*"],
   "leftover_max_bytes": 1048576,
+  "followup_refused_mark": "refused:",
+  "followups_file": "followups.json",
   "gate_timeout_s": 600,
   "broken_gate_codes": [5, 127, 9009],
   "maint_share": 0.20,
