@@ -2844,6 +2844,88 @@ def charge(state: dict, task: Task, seconds: int, cost: float | None, lane: str 
 
 # ---------------------------------------------------------------- tick
 
+def _read_outcome(task: Task, state: dict, report: Path, outcome: str, seconds: int, ran: int, cut) -> dict:
+    """The report's verdict (or a synthetic TIMEOUT), with the charge note; a real report's chargeable
+    time is recorded as a duration for its weight."""
+    if outcome == "TIMEOUT":
+        info = {"result": "TIMEOUT", "human": "none", "premise": "not stated", "note": f"killed after {seconds}s"}
+    else:
+        info = read_report(report)
+        if info["result"] != "NO_REPORT":
+            state["durations"].setdefault(task.weight, []).append(ran)
+    if cut:
+        info["note"] = f"{info['note']} (charged {ran}s of {seconds}s: {cut})".lstrip()
+    return info
+
+
+def _no_report_exit(task: Task, state: dict, ts: dict, info: dict, seconds: int, ran: int, spent: str,
+                    provenance: dict, run: str, booted: dt.datetime | None) -> str | None:
+    """The early return for a lane with no report: lost to a restart, or stopped by a usage limit
+    or sign-in problem. None when neither applies and the run is judged normally."""
+    if info["result"] == "NO_REPORT" and booted and ts.get("lost_to_restart", 0) < C["lost_to_restart_retries"]:
+        return _lost_to_restart(task, ts, booted, seconds, ran, spent, info["note"], provenance, run)
+    if info["result"] in ("NO_REPORT", "TIMEOUT"):
+        hit = detect_limit(task.lane, REPORTS / f"{task.slug}.lane.log")
+        auth = None if hit else detect_auth(task.lane, REPORTS / f"{task.slug}.lane.log")
+        if auth:
+            hit = auth_hit(auth, task.lane)
+        if hit:
+            return _limited(task, state, ts, hit, seconds, spent, provenance, run)
+    return None
+
+
+def _history_entry(task: Task, info: dict, seconds: int, spent: str, lane_info: dict, provenance: dict,
+                   stray: list, hooks_loaded: bool, left: dict | None, cut, ran: int, run: str) -> dict:
+    entry = {"end": now().isoformat(), "result": info["result"], "seconds": seconds, "lane": task.lane,
+             "weight": task.weight, "note": info["note"], "premise": info["premise"], "spent": spent,
+             "denied": lane_info.get("denied", []), "main_checkout_changed": stray,
+             "hooks_loaded": hooks_loaded, **provenance}
+    if cut:
+        entry["charged_s"] = ran
+    if left:
+        entry["leftovers"] = left
+    if task.fields.get("lane-from"):
+        entry["fallback_from"] = task.fields["lane-from"]
+    if task.fields.get("lane-picked"):  # lane_pick chose it (Lane: auto, or moved off the header lane)
+        entry["lane_asked"], entry["pick_why"] = task.fields.get("lane-asked", ""), task.fields.get("pick-why", "")
+    if run:
+        entry["run"] = run
+    return entry
+
+
+def _guarded_after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch: str, report: Path,
+                        stray: list, hooks_loaded: bool) -> str:
+    # Everything after the session's PASS runs inside one try: a runner bug here (2 Nov 2026,
+    # run_reviewer) used to kill the tick with no log line and no state change, so the task was
+    # dispatched again while its finished branch still stood -- then hit the retry limit with
+    # its PASS never merged. Now it parks with the branch kept and the traceback in runner.log.
+    progress = {"stage": "gate"}
+    try:
+        return _after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded, progress)
+    except Exception as e:
+        stage = progress["stage"]
+        log(f"RUNNER CRASHED {task.slug}: {type(e).__name__} during {stage} after the session's PASS: {e}\n"
+            + indent(traceback.format_exc()))
+        entry["crash"] = f"{stage}: {e!r}"
+        ts["last_result"] = "RUNNER_CRASH"
+        park(task, f"the runner itself crashed during {stage} after the session's PASS ({e!r}; traceback in "
+                   f"runner.log). Branch {branch} kept: fix the runner, then requeue.py {task.slug} --merge-only", report)
+        return "RUNNER-CRASHED"
+
+
+def _park_or_retry(task: Task, ts: dict, info: dict, esc, report: Path) -> None:
+    """A session that did not PASS: park it (needs Chuen, a re-run won't help, too many attempts)
+    or set the report aside as this attempt's and let it be tried again."""
+    if needs_human(info["human"]):
+        park(task, f"waiting on Chuen: {info['human']}", report)
+    elif info["result"] in ("PARTIAL", "FAIL") and not esc:
+        park(task, f"{info['result']}: a blind re-run won't change it (see report)", report)
+    elif ts["attempts"] > C["infra_retries"]:
+        park(task, f"{info['result']} again after {ts['attempts']} attempts", report)
+    elif report.exists():
+        os.replace(report, REPORTS / f"{task.slug}.attempt{ts['attempts']}.md")
+
+
 def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds: int,
            before_status: set[str] = frozenset(), prov: dict | None = None, run: str = "",
            timeout: int | None = None, booted: dt.datetime | None = None) -> str:
@@ -2859,76 +2941,24 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
     spent = charge(state, task, ran, lane_info.get("cost_usd"))
     provenance = provenance_fields(task.lane, prov, lane_info)
     record_allowance_run(task, seconds, lane_info)
-
-    if outcome == "TIMEOUT":
-        info = {"result": "TIMEOUT", "human": "none", "premise": "not stated", "note": f"killed after {seconds}s"}
-    else:
-        info = read_report(report)
-        if info["result"] != "NO_REPORT":
-            state["durations"].setdefault(task.weight, []).append(ran)
-    if cut:
-        info["note"] = f"{info['note']} (charged {ran}s of {seconds}s: {cut})".lstrip()
-    if info["result"] == "NO_REPORT" and booted and ts.get("lost_to_restart", 0) < C["lost_to_restart_retries"]:
-        return _lost_to_restart(task, ts, booted, seconds, ran, spent, info["note"], provenance, run)
-    if info["result"] in ("NO_REPORT", "TIMEOUT"):
-        hit = detect_limit(task.lane, REPORTS / f"{task.slug}.lane.log")
-        auth = None if hit else detect_auth(task.lane, REPORTS / f"{task.slug}.lane.log")
-        if auth:
-            hit = auth_hit(auth, task.lane)
-        if hit:
-            return _limited(task, state, ts, hit, seconds, spent, provenance, run)
+    info = _read_outcome(task, state, report, outcome, seconds, ran, cut)
+    early = _no_report_exit(task, state, ts, info, seconds, ran, spent, provenance, run, booted)
+    if early is not None:
+        return early
     left = commit_leftovers(task, wt, report) if info["result"] not in ("NO_REPORT", "TIMEOUT") else None
     stray = sorted(main_checkout_status() - before_status)
     hooks_loaded = task.lane != "claude" or (wt / ".review" / "hook.log").exists()
-
-    entry = {"end": now().isoformat(), "result": info["result"], "seconds": seconds, "lane": task.lane,
-             "weight": task.weight, "note": info["note"], "premise": info["premise"], "spent": spent,
-             "denied": lane_info.get("denied", []), "main_checkout_changed": stray,
-             "hooks_loaded": hooks_loaded, **provenance}
-    if cut:
-        entry["charged_s"] = ran
-    if left:
-        entry["leftovers"] = left
-    if task.fields.get("lane-from"):
-        entry["fallback_from"] = task.fields["lane-from"]
-    if task.fields.get("lane-picked"):  # lane_pick chose it (Lane: auto, or moved off the header lane)
-        entry["lane_asked"], entry["pick_why"] = task.fields.get("lane-asked", ""), task.fields.get("pick-why", "")
-    if run:
-        entry["run"] = run
+    entry = _history_entry(task, info, seconds, spent, lane_info, provenance, stray, hooks_loaded, left, cut, ran, run)
     esc = _model_outcome(task, ts, entry, info, report)
     ts["history"].append(entry)
     ts.update(last_end=entry["end"], last_result=info["result"])
     log(f"{info['result']} {task.slug} after {seconds}s (attempt {ts['attempts']}, {spent}) "
         f"prompt {entry['prompt_sha'] or '?'} {fmt_tokens(entry['tokens'])} {info['note']}".rstrip())
     append_ledger_entry(task.slug, task.lane, seconds, ts.get("attempts"),
-                       lane_info.get("model"), lane_info.get("tokens"),
-                       lane_info.get("cost_usd"))
-
+                       lane_info.get("model"), lane_info.get("tokens"), lane_info.get("cost_usd"))
     if info["result"] == "PASS":
-        # Everything after the session's PASS runs inside one try: a runner bug here (2 Nov 2026,
-        # run_reviewer) used to kill the tick with no log line and no state change, so the task was
-        # dispatched again while its finished branch still stood -- then hit the retry limit with
-        # its PASS never merged. Now it parks with the branch kept and the traceback in runner.log.
-        progress = {"stage": "gate"}
-        try:
-            return _after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded, progress)
-        except Exception as e:
-            stage = progress["stage"]
-            log(f"RUNNER CRASHED {task.slug}: {type(e).__name__} during {stage} after the session's PASS: {e}\n"
-                + indent(traceback.format_exc()))
-            entry["crash"] = f"{stage}: {e!r}"
-            ts["last_result"] = "RUNNER_CRASH"
-            park(task, f"the runner itself crashed during {stage} after the session's PASS ({e!r}; traceback in "
-                       f"runner.log). Branch {branch} kept: fix the runner, then requeue.py {task.slug} --merge-only", report)
-            return "RUNNER-CRASHED"
-    if needs_human(info["human"]):
-        park(task, f"waiting on Chuen: {info['human']}", report)
-    elif info["result"] in ("PARTIAL", "FAIL") and not esc:
-        park(task, f"{info['result']}: a blind re-run won't change it (see report)", report)
-    elif ts["attempts"] > C["infra_retries"]:
-        park(task, f"{info['result']} again after {ts['attempts']} attempts", report)
-    elif report.exists():
-        os.replace(report, REPORTS / f"{task.slug}.attempt{ts['attempts']}.md")
+        return _guarded_after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded)
+    _park_or_retry(task, ts, info, esc, report)
     return info["result"]
 
 
