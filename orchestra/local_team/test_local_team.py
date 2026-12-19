@@ -133,10 +133,17 @@ class LocalTeamTest(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"OLLAMA_HOST_URL": self.fake.url})
         self.env.start()
         os.environ.pop("ORCHESTRA_GPU_LEASE", None)
+        # local_llm's own default lease is the one in the real main checkout: a model call here
+        # must use the temp repo's (the one core.ask holds), never that one.
+        import local_llm
+        self.main_lease = mock.patch.object(local_llm, "_default_lease",
+                                            side_effect=AssertionError("took the main checkout's GPU lease"))
+        self.main_lease.start()
 
     def tearDown(self):
         self.gpu.stop()
         self.env.stop()
+        self.main_lease.stop()
         self.fake.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -341,6 +348,28 @@ class LeaseTest(unittest.TestCase):
         self.assertTrue(b.try_acquire())
         b.release()
         self.assertFalse(self.path.exists())
+
+    def test_release_retries_while_a_reader_has_the_file_open(self):
+        # Windows: another process's info() holds the file open for an instant (WinError 32)
+        a = GpuLease(self.path, "a")
+        self.assertTrue(a.try_acquire())
+        real_unlink = Path.unlink
+        calls = []
+
+        def unlink(p, *args, **kw):
+            calls.append(p)
+            if len(calls) < 3:
+                raise PermissionError(32, "being used by another process")
+            return real_unlink(p, *args, **kw)
+        with mock.patch.object(Path, "unlink", unlink):
+            a.release()  # no error
+        self.assertEqual(len(calls), 3)
+        self.assertFalse(self.path.exists())
+        # refused every time: the lease is left (it goes stale with this pid), never an error
+        self.assertTrue(a.try_acquire())
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError(32, "busy")):
+            a.release()
+        self.assertTrue(self.path.exists())
 
     def test_dead_holder_or_expired_lease_is_taken_over(self):
         self.path.parent.mkdir(parents=True)
