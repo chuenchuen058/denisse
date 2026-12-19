@@ -917,7 +917,7 @@ def _strip_unfetched_weather(text: str) -> str:
 # brief for a named module is local work from his own notes, and without a
 # module she asks which one); the watchlist (invest.py, 2026-10-30:
 # read-only, no model call -- there is no trading tool, and adding/removing
-# instruments is the CLI's job for now).
+# instruments is the CLI's job).
 
 
 def _study_brief_cue(c: dict) -> re.Pattern:
@@ -935,10 +935,6 @@ def _study_brief_cue(c: dict) -> re.Pattern:
 # cues.follow_on_pattern; the job carried over is cues.carry_*. A plain yes
 # to a planner offer is cues.plan_yes_pattern.
 
-# His internships, projects and trackers live in the vault. Live, "hows my
-# internship tracker" was told there was no information, "the projects im
-# doing" got one stale saved fact, and "plan my internship applications"
-# went skill-hunting.
 # Used after the model answers (the skills-list restore below, and
 # conversation._drop_failed): a skills list given to something that wasn't
 # a skills question is dropped from the replay. No longer a gate on
@@ -1002,7 +998,10 @@ def _is_known_skill(name: str) -> bool:
 
 def _vault_query(text: str) -> str | None:
     """His internships and projects live in the vault: the search_vault
-    query for a request about them (cues.vault_queries), else None."""
+    query for a request about them (cues.vault_queries), else None. Live,
+    "hows my internship tracker" was told there was no information, "the
+    projects im doing" got one stale saved fact, and "plan my internship
+    applications" went skill-hunting."""
     t = (text or "").lower()
     for patterns, query in _VAULT_QUERIES:
         if all(rx.search(t) for rx in patterns):
@@ -1031,8 +1030,8 @@ def _known_document_path(path: str, messages: list, outputs: dict) -> bool:
 # when she is about to answer a file request without having looked, and
 # the open that completes "open my cv" once one match is verified. Their
 # cues are tool_policy.json data ("open_document", "file_thing",
-# "file_lookup"), kept because every other way that went this week was
-# wrong (see the loop below); they decide what the code does for her, never
+# "file_lookup"), kept because every other way went wrong (see the loop
+# below); they decide what the code does for her, never
 # whether a call of hers is refused.
 _OPEN_DOCUMENT_REQUEST = tool_policy.cue("open_document")
 _FILE_THING = tool_policy.cue("file_thing")
@@ -2397,7 +2396,7 @@ class Brain:
                 and not last_round and "find_files" not in tool_outputs
                 and not successful_tools & {"read_file", "open_application"}):
             # She is about to answer a file request without having
-            # looked. Every way that went this week was wrong: asking
+            # looked. Every other way went wrong: asking
             # him for the path, "Done." with nothing done, "I didn't
             # find a file called passport" with no search run, and
             # two invented PDFs. So the code looks for her, once, and
@@ -2572,7 +2571,6 @@ class Brain:
                     self._run_call(t, value["name"], value["arguments"])
                 continue
             self._run_tool_calls(t, messages, full_messages, msg, tool_calls)
-            # loop again so the model can use the tool results
         return self._gave_up(t, messages, latest_user)
 
     @staticmethod

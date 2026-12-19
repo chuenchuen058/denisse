@@ -3,8 +3,8 @@ Mirrors Denisse's own memory (conversation history + remembered facts) into
 the Denisse section of Chuen's Obsidian vault, and reads back whatever
 Claude has written there so Denisse could fold it into context.
 
-The vault is Claude's memory bank; Denisse writes into one section of it
-(`Denisse/Brain`, `Denisse/News`). The read-back half is currently disabled
+Denisse writes into one section of the vault (`Denisse/Brain`). The
+read-back half is disabled
 in brain.py -- see read_claude_memory() below.
 
 Best-effort only: if the vault (e.g. an unsynced OneDrive path) isn't
@@ -19,11 +19,11 @@ import re
 
 import settings
 
-# The vault is Claude's memory bank, not Denisse's -- Denisse is one section
-# inside it (restructured 2026-09-04). The folder is still named "Denisse"
-# because it's the registered Obsidian vault path; only the layout moved.
+# The vault is shared across assistants, not Denisse's -- Denisse is one
+# section inside it. The folder is named "Denisse" because it's the
+# registered Obsidian vault path.
 # DENISSE_VAULT overrides it, as in vault_search/instincts: tests point it at
-# a temp folder (before 2026-11-02 this ignored it, and test runs overwrote
+# a temp folder (when this ignored it, until 2026-11-02, test runs overwrote
 # the real Denisse/Brain/conversation.json and read the real Tasks.md).
 VAULT_DIR = settings.vault()  # DENISSE_VAULT, config.json, or Obsidian's own registry
 DENISSE_DIR = os.path.join(VAULT_DIR, "Denisse")
@@ -118,12 +118,7 @@ def read_claude_memory() -> str:
     return combined
 
 
-# save_daily_news() lived here until 2026-09-06. It wrote the daily CNA
-# briefing into the vault as a dated note under News/. Removed at Chuen's
-# request -- he never re-read them, and one new file per day was quietly
-# accumulating: 4 notes in 4 days, each an unlinked node cluttering
-# Obsidian's graph view, growing forever. The briefing itself still runs
-# and still notifies from the tray; it just doesn't leave a file behind.
-#
-# The 4 existing notes were deleted in the same change. They're in the
-# vault's git history if they're ever wanted back.
+# The daily CNA briefing is not saved to the vault, at Chuen's request
+# (2026-09-06): he never re-read the dated notes, and one per day became an
+# unlinked node cluttering Obsidian's graph view. It still notifies from
+# the tray.

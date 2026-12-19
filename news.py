@@ -80,7 +80,7 @@ def is_daily_briefing_due() -> bool:
 
 
 def _save_briefing_state(**changes) -> None:
-    # Merge, never overwrite: this file now holds the on/off switch as well
+    # Merge, never overwrite: this file holds the on/off switch as well
     # as the last date, and rewriting it with only the date would silently
     # turn a briefing he switched off back on the next day.
     with safe_json.locked(BRIEFING_STATE_FILE):

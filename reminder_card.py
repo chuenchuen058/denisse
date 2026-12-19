@@ -103,7 +103,7 @@ LONG_ARC, SHORT_ARC = _LAY["long_arc"], _LAY["short_arc"]  # degrees, same split
 BREATH_LEVELS = _LAY["breath_levels"]  # pre-rendered halo strengths
 SUPERSAMPLE = _LAY["supersample"]
 ALPHA_SNAP = _LAY["alpha_snap"]
-MAX_ROWS = _LAY["max_rows"]  # the list scrolls now, so this is just a sanity cap
+MAX_ROWS = _LAY["max_rows"]  # the list scrolls, so this is just a sanity cap
 # The task list sits in a scrolling viewport no taller than this share of
 # the work area. Asked 2026-10-08: the card was too big and couldn't
 # scroll; 0.23 makes the whole card about half the height it reached
@@ -870,10 +870,9 @@ class ThinkingBubble(ReminderCard):
 
         False means the window had already gone -- closed by hand, or by
         the reminder card / a second question taking the bubble's place
-        during the typing pause. This used to swallow the TclError and
-        return nothing, so the caller believed the reply had landed when
-        in fact it was shown nowhere at all; with the chat popup closed
-        and TTS off that is a whole exchange lost. tray._deliver_reply
+        during the typing pause. Swallowing that would let the caller believe
+        the reply had landed when it was shown nowhere; with the chat popup
+        closed and TTS off that is a whole exchange lost. tray._deliver_reply
         rebuilds on a False.
         """
         try:

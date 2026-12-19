@@ -737,7 +737,6 @@ def _framing_pattern():
     return _REMIND_ME
 
 
-# Registry mapping tool name -> callable, used by brain.py's tool-use loop.
 def add_task(text: str, due: str = "") -> str:
     """Add something Chuen has to do, with an optional deadline in his own
     words. Returns confirmation including how the deadline was understood,
@@ -983,6 +982,7 @@ def prepare_args(name: str, args: dict, request: str, context: list) -> dict:
     return prep(dict(args or {}), request, context) if prep else args
 
 
+# Registry mapping tool name -> callable, used by brain.py's tool-use loop.
 TOOL_FUNCTIONS = {
     "run_shell_command": run_shell_command,
     "open_application": open_application,

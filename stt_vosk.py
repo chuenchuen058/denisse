@@ -61,9 +61,8 @@ SAMPLE_RATE = _CFG["sample_rate"]
 # ~0.125s per read by default -- short enough that partial-result updates
 # feel live, long enough not to risk buffer underruns on a background thread.
 CHUNK_FRAMES = _CFG["chunk_frames"]
-# Mirrors the old recognize_google(show_all=True) check (see wake_word.py's
-# _listen_for_wake_word history): a mangled "Denisse" is more likely to
-# show up in a secondary alternative than Vosk's single top guess.
+# Several alternatives, not just the top one: a mangled "Denisse" is more
+# likely to show up in a secondary alternative than Vosk's single top guess.
 MAX_ALTERNATIVES = _CFG["max_alternatives"]
 
 # Noise gate -- found live: Vosk's decoder doesn't just hallucinate a
@@ -115,18 +114,12 @@ _DEFAULT_MODEL_PATH = os.path.normpath(os.path.join(_ROOT, _CFG["model_dir"]))
 MODEL_PATH = os.environ.get("DENISSE_VOSK_MODEL_PATH", _DEFAULT_MODEL_PATH)
 # Wake-word listening's *general* recognizer (transcribing the actual
 # command, not just spotting her name -- see StreamingSTT.start(), both
-# are built from whichever single model this resolves to) used to be
-# pinned to the light -lgraph model regardless of MODEL_PATH, to keep the
-# always-on listener cheap. Changed 2026-09-05 (accuracy complaints about
-# hands-free commands specifically -- push-to-talk's one-shot transcripts
-# had already been switched to the bigger model, and that didn't help
-# hands-free at all since it doesn't share this code path): defaults to
-# following MODEL_PATH now, same tradeoff as one-shot transcription --
-# better accuracy, but loading it costs ~17s once when wake-word listening
-# is turned on, and it stays resident in RAM (roughly 1-2GB more) for as
-# long as listening stays on. Override with DENISSE_WAKE_MODEL_PATH to
-# pin this back to something lighter than MODEL_PATH again without
-# affecting one-shot transcription.
+# are built from whichever single model this resolves to) follows
+# MODEL_PATH: on the light -lgraph model hands-free commands were
+# transcribed badly (2026-09-05). The cost: ~17s to load once when
+# wake-word listening is turned on, and roughly 1-2GB more RAM for as long
+# as it stays on. DENISSE_WAKE_MODEL_PATH pins it to something lighter
+# without affecting one-shot transcription.
 WAKE_MODEL_PATH = os.environ.get("DENISSE_WAKE_MODEL_PATH", MODEL_PATH)
 
 
@@ -316,7 +309,7 @@ class StreamingSTT:
         # keeps clearing a threshold that was set too low, and Vosk keeps
         # hallucinating words from it (observed directly: 14 straight
         # "the" transcripts from continuous ambient noise, not speech).
-        # Fix: track a rolling window of recent chunk RMS values and
+        # So: track a rolling window of recent chunk RMS values and
         # recompute the floor from its low percentile continuously, not
         # once. A low percentile (not the mean) stays robust even with
         # real speech regularly passing through the window -- speech is

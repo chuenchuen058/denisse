@@ -42,7 +42,7 @@ LATENCY_LOG = os.environ.get("DENISSE_VOICE_LATENCY_LOG",
 # was loud -- roughly when he actually stopped talking -- and is what every
 # other stage is measured from, so the endpointing wait counts too.
 # "first_token" is the first text the speaker was handed; brain.respond() is
-# not streamed (its reply guards rewrite the finished text), so for now that
+# not streamed (its reply guards rewrite the finished text), so that
 # is the moment the whole reply came back. See docs/voice_latency.md.
 STAGES = ("speech_last_voice", "speech_end", "stt_done", "first_token",
           "first_sentence", "tts_first_chunk", "playback_start")

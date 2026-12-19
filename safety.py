@@ -4,15 +4,13 @@ the calls a prompt injection hidden in something Denisse reads (a file,
 a web page) could try to trigger without you actually asking for it, so
 they get a human check before running.
 
-Which tools are gated is data: tool_policy.json `confirm_first` (moved out
-of a literal here on 2026-11-13, AGENTS.md Rule 0), with the reason for
-each beside it there.
+Which tools are gated is data: tool_policy.json `confirm_first` (AGENTS.md
+Rule 0), with the reason for each beside it there.
 
-run_shell_command, write_file, and open_application are all auto-allowed
-per user request (run_shell_command/write_file on 2026-09-02,
-open_application on 2026-09-03 -- the popup asking to confirm opening
-Spotify) -- none of them prompt anymore. To re-gate any of them, add its
-name to confirm_first.
+run_shell_command, write_file and open_application are not gated, at his
+request (run_shell_command/write_file on 2026-09-02, open_application on
+2026-09-03 -- the popup asking to confirm opening Spotify). To re-gate any
+of them, add its name to confirm_first.
 
 That applies to typed requests. Hands-free (wake_word.py) is different:
 since 2026-10-18 it asks out loud before run_shell_command, write_file and
