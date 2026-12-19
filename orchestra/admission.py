@@ -382,7 +382,7 @@ def default_lane(title: str) -> str:
     try:
         from orchestra.exams.lane_for import lane_for
         return lane_for("code-edit", title)
-    except Exception:  # no scores, import trouble: the old default
+    except Exception:  # no scores, import trouble: claude, hardcoded, not rules.json default_lane
         return "claude"
 
 

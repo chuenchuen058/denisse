@@ -1,8 +1,7 @@
 """Which Claude model a claude-lane task runs on, and why.
 
 Chuen, 9-10 Nov 2026: stretch the Max plan -- a cheap model for grunt work, a mid one for
-building, the strongest coding model for bugs, Fable for planning, audits and security. Landed
-from the stranded review/2026-11-10T0103 branch on 16 Dec 2026, on master's table design.
+building, the strongest coding model for bugs, Fable for planning, audits and security.
 
 All of it is data in orchestra/config.json (AGENTS.md Rule 0):
   claude_model_by_order   which tables to look in, first match wins: kind, work, weight

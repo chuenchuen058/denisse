@@ -7,7 +7,7 @@ runner should do about it -- spend it down before it expires, conserve it, or ju
     .venv\\Scripts\\python.exe orchestra\\allowance.py learn           # read reset times from old lane logs
 
 Chuen, 9 Nov 2026: "Since Codex usage is only 10% for 2 days until it resets weekly, I'd wait
-till the last few hours to use it." Before this the runner only reacted (LIMITED, wait, fall back).
+till the last few hours to use it."
 
 The model (config "allowance": lane -> windows {hours, reset, run_pct}, model_factor) is data; so are the
 planner's thresholds (allowance_*). Evidence goes into .review/allowance.json (allowance_file):

@@ -16,8 +16,8 @@ maps each name to where that repo is and how work lands there:
                   with no "/" inside, it matches at any depth, as .gitignore does)
     about         one line on what the repo is, for the lane prompt and the planner's classifier
 
-No header (or an empty one) is the home repo, the one the runner itself lives in, exactly as
-before: the main checkout's HEAD is the base and the default branch is landed and pushed. An
+No header (or an empty one) is the home repo, the one the runner itself lives in:
+the main checkout's HEAD is the base and the default branch is landed and pushed. An
 unknown name is no repo at all: the runner parks such a task and says why. Nothing here runs
 git or reads files; never imports runner.py.
 """
@@ -33,7 +33,7 @@ from pathlib import Path
 class Target:
     name: str                      # "" = the home repo
     path: Path
-    land_on: str | None = None     # None = the main checkout's HEAD (the home repo, as before)
+    land_on: str | None = None     # None = the main checkout's HEAD (the home repo)
     python: str = ""
     venv_dir: str = ""
     link_dirs: tuple = field(default_factory=tuple)
@@ -48,7 +48,7 @@ class Target:
 
     @property
     def worktrees(self) -> Path:
-        """<parent>/<repo folder>-wt: the same rule the home repo's WORKTREES has always used."""
+        """<parent>/<repo folder>-wt: the same rule as the home repo's WORKTREES."""
         return self.path.parent / f"{self.path.name}-wt"
 
     @property

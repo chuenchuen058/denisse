@@ -1,9 +1,9 @@
 """One lane, live, in its own Windows Terminal tab (Chuen, 9 Nov 2026: "I want it to be
 autonomous ... so I don't have to put it in myself"; he wants to watch Claude Code work).
 
-The runner still runs the lane headless (`claude -p --output-format stream-json`), so the
+The runner runs the lane headless (`claude -p --output-format stream-json`), so the
 report file, the timeout and kill-on-close job, the cost capture, the worktree, the guard
-hook and the Don consult are exactly as before. This only *reads* the lane log the runner
+hook and the Don consult don't depend on the tab. This only *reads* the lane log the runner
 already writes and renders it the way Claude Code shows a session: assistant text, every
 tool call with its file or command, Edit/Write diffs, tool errors, the final result. Codex
 and Copilot logs are plain text and are shown as they come.
