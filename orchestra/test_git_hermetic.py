@@ -38,6 +38,7 @@ FIXTURES = [
     (HERE, "test_supervision.SupervisionTest.test_lock_records_lane_pid_and_job"),
     (HERE, "test_config.ConfigTest.test_review_risky_patterns_and_max_lines"),
     (HERE, "test_tools.ToolsTest.test_merge_only_from_newest_archive"),
+    (HERE, "test_leftovers.LeftoversTest.test_leftovers_get_committed"),
     (HERE, "test_aftercare.TestAftercare.test_vault_note_appends_and_commits"),
     (HERE, "test_aftercare.TestAftercare.test_privacy_check"),
     (HERE, "test_aftercare.TestWaitingList.test_only_hot_md_is_committed"),

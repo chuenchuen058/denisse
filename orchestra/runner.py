@@ -73,6 +73,7 @@ import campaign  # noqa: E402  deadline + pause/stop; reads .review/campaign.jso
 import default_branch  # noqa: E402  is the main checkout on the default branch? Off it: no dispatch, no merge (audit 10 Nov, O1)
 import consult  # noqa: E402  the study tutor's opinion before a lane starts; data in consult.json, advisory
 import gamemode  # noqa: E402  Chuen's game mode: while it is on a tick does nothing (orchestra/gamemode.py)
+import leftovers  # noqa: E402  the runner commits a lane's uncommitted work before its gate (config leftover_*)
 import lane_pick  # noqa: E402  the lane (and reviewer) chosen at dispatch from config + live state (11 Nov 2026)
 import master_health  # noqa: E402  master's own baseline check; while it is red only bug fixes run (audit 10 Nov, H1)
 import repos  # noqa: E402  which repo a task works in (a Repo: header, config repos; 13 Dec 2026)
@@ -2876,6 +2877,7 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
             hit = auth_hit(auth, task.lane)
         if hit:
             return _limited(task, state, ts, hit, seconds, spent, provenance, run)
+    left = commit_leftovers(task, wt, report) if info["result"] not in ("NO_REPORT", "TIMEOUT") else None
     stray = sorted(main_checkout_status() - before_status)
     hooks_loaded = task.lane != "claude" or (wt / ".review" / "hook.log").exists()
 
@@ -2885,6 +2887,8 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
              "hooks_loaded": hooks_loaded, **provenance}
     if cut:
         entry["charged_s"] = ran
+    if left:
+        entry["leftovers"] = left
     if task.fields.get("lane-from"):
         entry["fallback_from"] = task.fields["lane-from"]
     if task.fields.get("lane-picked"):  # lane_pick chose it (Lane: auto, or moved off the header lane)
@@ -2926,6 +2930,22 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
     elif report.exists():
         os.replace(report, REPORTS / f"{task.slug}.attempt{ts['attempts']}.md")
     return info["result"]
+
+
+def commit_leftovers(task: Task, wt: Path, report: Path) -> dict | None:
+    """The lane's uncommitted work, committed on its branch by the runner (orchestra/leftovers.py;
+    config leftover_*), before the gate. Logged, noted under ODD in the report, and returned for
+    the state entry; None when switched off or there was nothing to commit or skip."""
+    if not C["leftover_commit"] or not wt.exists():
+        return None
+    extra = [*target().never_commit, *(f"{n}/" for n in linked_names())]
+    left = leftovers.commit(wt, task.slug, C, extra, C["git_timeout_s"])
+    line = leftovers.odd_line(left)
+    if not line:
+        return None
+    log(f"leftovers {task.slug}: {line}")
+    leftovers.note_in_report(report, line)
+    return left
 
 
 def _model_outcome(task: Task, ts: dict, entry: dict, info: dict, report: Path) -> str | None:
