@@ -118,7 +118,7 @@ def parse_due(text: str, now: datetime | None = None) -> datetime | None:
     now = _local(now)
     # Deterministic parsing first: "thursday at 3" is 15:00 there, where
     # the weekday regex below read it as 03:00. An ambiguous phrase (the
-    # weekday that is today) falls through to the old next-week reading;
+    # weekday that is today) falls through to the next-week reading below;
     # tools.add_task asks Chuen before it ever gets here.
     import time_parse
 

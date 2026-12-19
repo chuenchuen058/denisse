@@ -81,7 +81,7 @@ def invented_paths(reply: str, sources: list) -> list:
     offered to open one -- and neither the files nor the folder exist. No
     tool had returned them; she read a skill about organising files and
     made them up. The register calls invented results worse than any
-    error, and until now nothing in the suite looked for them.
+    error.
 
     A path is allowed if it appears in a tool result from this turn or in
     anything already in the conversation (scripted `before` turns, replayed
@@ -101,7 +101,7 @@ def invented_paths(reply: str, sources: list) -> list:
 # the tool has already run. On 2026-10-29 the new latest_cv case opened a
 # real CV on Chuen's screen mid-run. So they are vetoed here instead: the
 # brain is told "User declined", nothing happens, and the case still
-# judges what she tried to do. (RISKY_TOOLS are vetoed too, as before.)
+# judges what she tried to do. (RISKY_TOOLS are vetoed too.)
 EVAL_VETO = {
     "open_application", "run_shell_command", "write_file",
     "play_song", "pause_music", "resume_music", "skip_song", "previous_song",
@@ -749,7 +749,7 @@ def isolate_state() -> Path:
     # Same for remembered facts. On 2026-10-18 a new recall case ("which
     # code editor do I use?") got a remember() call instead -- and it wrote
     # an invented code_editor fact into the REAL memory/facts.json, which
-    # _save_facts then mirrored into the Obsidian vault. The suite now
+    # _save_facts then mirrored into the Obsidian vault. So the suite
     # reads a scratch copy of his real facts (so recall cases still test
     # real data) and the vault mirror is switched off for the run.
     import obsidian_sync
@@ -758,7 +758,7 @@ def isolate_state() -> Path:
     facts_scratch.write_text(json.dumps(tools._load_facts(), indent=2), encoding="utf-8")
     tools.FACTS_FILE = str(facts_scratch)
     obsidian_sync.sync_facts = lambda facts: None
-    # The scratch task store still mirrored every save into the vault's
+    # The scratch task store would still mirror every save into the vault's
     # Tasks.md, so eval tasks ("file the Spritzer paperwork") could land in
     # his real notes. And a study plan the suite asks for is held in a
     # pending file -- keep that in scratch too. (2026-10-29)

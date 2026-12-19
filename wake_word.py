@@ -7,8 +7,8 @@ anywhere* get sent to the brain (not just a "hey Denisse" prefix --
 "denisse", "hi denisse", "can you help me denisse" all count); everything
 else is discarded on the spot, never logged, never sent further.
 
-Runs fully on-device: unlike the old Google Web Speech API setup, no mic
-audio leaves the machine just for transcription anymore (Inworld's cloud
+Runs fully on-device: no mic audio leaves the machine for transcription
+(Inworld's cloud
 TTS for replies is unaffected -- see voice_output.py). Opt-in, off by
 default -- toggle it from the tray icon's right-click menu.
 
@@ -101,8 +101,8 @@ _NEVER = re.compile(r"(?!)")  # an empty word list matches nothing
 _NAME_RE = re.compile(
     rf"\b{re.escape(_CFG['name_stem'])}[a-z]{{0,{_CFG['name_extra_letters']}}}\b", re.IGNORECASE)
 _NAME_FALSE_POSITIVES = {w.lower() for w in _CFG["name_false_positives"]}
-# Strips filler immediately before her name -- "hey"/"hi"/"hello" as
-# before, plus a leading "the" (found live: Vosk's decoder reliably
+# Strips filler immediately before her name -- "hey"/"hi"/"hello", plus
+# a leading "the" (found live: Vosk's decoder reliably
 # hallucinates a short filler word right at the start of an utterance --
 # "the hey denisse ..." -- on otherwise-correct transcripts; see
 # [[Offline Speech Recognition (Vosk)]]/stt_vosk.py). Left unstripped this
@@ -118,9 +118,9 @@ _GREETING_SUFFIX_RE = re.compile(
     + r"[,]?\s*$", re.IGNORECASE)
 
 # Vosk's own streaming endpointing decides where a phrase starts/ends
-# (see stt_vosk.py) -- no fixed listen/phrase-length timeouts needed for
-# the main loop anymore. This one's still meaningful: how long to wait for
-# a follow-up command after a bare "Denisse" before giving up on it.
+# (see stt_vosk.py), so the main loop has no listen/phrase-length
+# timeouts. This one is how long to wait for a follow-up command after a
+# bare "Denisse" before giving up on it.
 FOLLOW_UP_TIMEOUT = _CFG["follow_up_timeout_s"]  # wait for the command after a bare wake word
 
 # Spoken when just her name is said with nothing else attached. A longer
@@ -296,8 +296,8 @@ def _match_wake_word(alternatives: list[str], trust_fallback: bool = False):
 # 2026-09-02, on request) -- but here, those two plus anything in RISKY_TOOLS
 # are asked about out loud first, and answered by voice, no name needed.
 #
-# It also replaces the old behaviour for RISKY_TOOLS in this mode, which was
-# safety.confirm_risky_tool's input() prompt -- unanswerable with no console.
+# RISKY_TOOLS are asked about by voice here because safety.confirm_risky_tool's
+# input() prompt can't be answered with no console.
 #
 # DENISSE_VOICE_CONFIRM=0 turns the extra gating off (RISKY_TOOLS are still
 # asked about, by voice).

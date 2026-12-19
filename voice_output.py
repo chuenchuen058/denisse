@@ -84,8 +84,8 @@ def synthesize_inworld(text: str) -> str | None:
 # PyAudio stream (voice_pipeline.StreamingSpeaker): sentence 1 plays while
 # sentence 2 is synthesized, instead of synthesizing the whole reply to a
 # wav and playing it through MCI. DENISSE_TTS_STREAM=0 (or voice.json
-# output.tts_stream false) turns it off and keeps the old whole-reply path.
-# Inworld always uses the old path.
+# output.tts_stream false) turns it off and uses the whole-reply path.
+# Inworld always uses the whole-reply path.
 
 _stream_lock = threading.Lock()
 _stream_sink = None
@@ -176,7 +176,7 @@ def _synthesize_inworld_only(text: str) -> str | None:
 
 # -- low-level Windows audio playback (MCI via winmm.dll) --
 #
-# `playsound` (used previously) bundles four MCI calls -- open, set, status,
+# `playsound` bundles four MCI calls -- open, set, status,
 # play -- into one blocking call. Measured on this machine: open ~0.06-0.36s,
 # and even issuing play itself ~0.22-0.53s (both numbers drop after a
 # one-time "cold start" the first time any MCI command runs in the process).

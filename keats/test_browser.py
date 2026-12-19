@@ -80,8 +80,8 @@ class BrowserTests(unittest.TestCase):
         self.addCleanup(self.modules.stop)
 
     def test_pull_never_opens_a_window_only_login_does(self):
-        # 23 Nov 2026: a first pull opened a sign-in window and waited login_timeout_s ("hung").
-        # Now a pull with no saved session stops before Chrome starts; only `keats login` is visible.
+        # A pull with no saved session stops before Chrome starts; only `keats login` is visible
+        # (23 Nov 2026: a first pull opened a sign-in window and waited login_timeout_s, "hung").
         with self.assertRaisesRegex(LoginRequired, "python -m keats login"), session(self.config):
             self.fail("must not yield")
         self.playwright.chromium.launch_persistent_context.assert_not_called()
@@ -118,7 +118,7 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue((Path(self.tmp.name) / "n.pdf").is_file())
 
     def test_a_transfer_that_starts_then_stalls_stops_at_the_deadline(self):
-        # 25 Nov 2026 (Codex review 3): the download timeout covered only its start; save_as()
+        # 25 Nov 2026: the download timeout covered only its start; save_as()
         # then waited for the last byte with no limit, so a stalled transfer hung the pull.
         browser = Chrome(self.context, self.config, self.deadline(0.3))
         download = self.offer(FakeDownload(stall=True))

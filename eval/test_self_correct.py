@@ -163,7 +163,7 @@ instincts.INSTINCTS_FILE = str(tmp / "instincts.json")
 instincts.INSTINCTS_MD = str(tmp / "instincts.md")
 instincts.BRAIN_DIR = str(tmp)
 
-# Promotion now requires independent, explicitly accepted corrections.
+# Promotion requires independent, explicitly accepted corrections.
 os.environ['DENISSE_RULES_FILE'] = str(tmp / 'rules.json')
 (tmp / 'rules.json').write_text('{}')
 

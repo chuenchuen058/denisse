@@ -152,7 +152,7 @@ def print_breakdown(path=None):
 
 # What Denisse might say back to each SENTENCES entry: two or three sentences,
 # like her real replies. Canned so the model's run-to-run variation can't
-# blur a TTS comparison (the brain is unchanged by this work; --model times it).
+# blur a TTS comparison (--model times the brain).
 REPLIES = [
     "Done, I've set a reminder for Friday morning to email your personal tutor. "
     "Want me to draft the email as well?",
