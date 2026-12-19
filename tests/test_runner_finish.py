@@ -53,6 +53,54 @@ class OutcomeHandling(unittest.TestCase):
             runner._park_or_retry(task(), {"attempts": 1}, info, None, Path("r.md"))
         self.assertIn("PARTIAL: a blind re-run", park.call_args[0][1])
 
+    def test_guard_hook_refusals_are_read_from_the_hook_log(self):
+        wt = TMP / "wt_guard_read"
+        (wt / ".review").mkdir(parents=True, exist_ok=True)
+        (wt / ".review" / "hook.log").write_text(
+            "Bash ok\nBash DENY Denied by the Orchestra guard (pushing is Chuen's step).\n"
+            "Write DENY Writes must stay inside this task's worktree\n"
+            "Bash DENY Denied by the Orchestra guard (pushing is Chuen's step).\nEdit ok\n", encoding="utf-8")
+        self.assertEqual(runner._guard_refusals(wt), [
+            "Bash: Denied by the Orchestra guard (pushing is Chuen's step).",
+            "Write: Writes must stay inside this task's worktree"])
+        self.assertEqual(runner._guard_refusals(TMP / "no_such_wt"), [])
+
+    def test_guard_hook_refused_partial_is_parked_unmerged_with_the_refusal_logged(self):
+        wt = TMP / "wt_guard_partial"
+        (wt / ".review").mkdir(parents=True, exist_ok=True)
+        why = "Denied by the Orchestra guard (the runner manages worktrees)."
+        (wt / ".review" / "hook.log").write_text(f"Bash ok\nBash DENY {why}\n", encoding="utf-8")
+        reports = TMP / "reports_guard"
+        reports.mkdir(exist_ok=True)
+        t = task()
+        t.slug = "guarded"
+        (reports / "guarded.md").write_text(
+            "RESULT: PARTIAL\nGATE: not run\nHUMAN: none\nPREMISE: right\nDONE:\n- most\n"
+            f"NOT DONE:\n- worktree remove: guard hook refused it ({why})\n", encoding="utf-8")
+        state = {"durations": {}}
+        ts = {"attempts": 1, "history": []}
+        with mock.patch.object(runner, "REPORTS", reports), mock.patch.object(runner, "log") as log, \
+                mock.patch.object(runner, "park") as park, mock.patch.object(runner, "_after_pass") as after, \
+                mock.patch.object(runner, "task_state", return_value=ts), \
+                mock.patch.object(runner, "lane_result", return_value={}), \
+                mock.patch.object(runner, "charge", return_value="$0"), \
+                mock.patch.object(runner, "provenance_fields", return_value={"prompt_sha": "x", "tokens": None}), \
+                mock.patch.object(runner, "record_allowance_run"), \
+                mock.patch.object(runner, "commit_leftovers", return_value=None), \
+                mock.patch.object(runner, "main_checkout_status", return_value=set()), \
+                mock.patch.object(runner, "append_ledger_entry"), \
+                mock.patch.object(runner, "_model_outcome", return_value=None):
+            result = runner.finish(t, state, wt, "br", "ran", 30)
+        self.assertEqual(result, "PARTIAL")
+        after.assert_not_called()  # never merged
+        self.assertEqual(ts["last_result"], "PARTIAL")
+        self.assertEqual(ts["history"][-1]["guard_refused"], [f"Bash: {why}"])
+        logged = "\n".join(str(c.args[0]) for c in log.call_args_list)
+        self.assertIn(f"GUARD REFUSED guarded (PARTIAL): Bash: {why}", logged)
+        reason = park.call_args[0][1]
+        self.assertIn("PARTIAL: a blind re-run", reason)
+        self.assertIn(why, reason)
+
     def test_human_question_parks_first(self):
         info = {"result": "FAIL", "human": "ok to spend?"}
         with mock.patch.object(runner, "park") as park:

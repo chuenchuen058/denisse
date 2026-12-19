@@ -1558,7 +1558,9 @@ def keep_unmerged(branch: str, slug: str, why: str) -> str | None:
 def remove_worktree(wt: Path, branch: str, delete_branch: bool) -> None:
     for name in {str(C["repo_default_venv_dir"]), target().venv_dir, *linked_names()} - {""}:
         unlink_link(wt / name)  # first, so nothing can recurse into the real venv
-    git("worktree", "remove", "--force", str(wt), check=False)
+    r = git("worktree", "remove", "--force", str(wt), check=False)
+    if r.returncode != 0:  # not fatal (cleanup), but no longer silent
+        log(f"worktree remove failed for {wt} (exit {r.returncode}): {(r.stderr or r.stdout or '').strip()[:300]}")
     if delete_branch:
         keep_unmerged(branch, wt.name, "deleting the branch")
         git("branch", "-D", branch, check=False)
@@ -2913,13 +2915,34 @@ def _guarded_after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path
         return "RUNNER-CRASHED"
 
 
-def _park_or_retry(task: Task, ts: dict, info: dict, esc, report: Path) -> None:
+def _guard_refusals(wt: Path) -> list[str]:
+    """The reasons the guard hook (orchestra/hooks/guard.py) refused this session's calls, read from
+    its <worktree>/.review/hook.log ('<tool> DENY <reason>' lines; config guard_log_deny): distinct,
+    in order, at most guard_refusals_max. Empty when there were none or the log can't be read."""
+    mark = C.get("guard_log_deny") or ""
+    try:
+        text = (wt / ".review" / "hook.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    found: list[str] = []
+    for line in text.splitlines():
+        if mark and mark in line:
+            tool, why = line.split(mark, 1)
+            item = f"{tool.strip()}: {why.strip()}"
+            if item not in found:
+                found.append(item)
+    return found[:max(0, int(C.get("guard_refusals_max", 5)))]
+
+
+def _park_or_retry(task: Task, ts: dict, info: dict, esc, report: Path, refused: list[str] = ()) -> None:
     """A session that did not PASS: park it (needs Chuen, a re-run won't help, too many attempts)
-    or set the report aside as this attempt's and let it be tried again."""
+    or set the report aside as this attempt's and let it be tried again. `refused`: the guard
+    hook's refusals (_guard_refusals), named in the park reason so the stop says why."""
+    guard = f"; the guard hook refused: {' | '.join(refused)}" if refused else ""
     if needs_human(info["human"]):
-        park(task, f"waiting on Chuen: {info['human']}", report)
+        park(task, f"waiting on Chuen: {info['human']}{guard}", report)
     elif info["result"] in ("PARTIAL", "FAIL") and not esc:
-        park(task, f"{info['result']}: a blind re-run won't change it (see report)", report)
+        park(task, f"{info['result']}: a blind re-run won't change it (see report){guard}", report)
     elif ts["attempts"] > C["infra_retries"]:
         park(task, f"{info['result']} again after {ts['attempts']} attempts", report)
     elif report.exists():
@@ -2956,9 +2979,13 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
         f"prompt {entry['prompt_sha'] or '?'} {fmt_tokens(entry['tokens'])} {info['note']}".rstrip())
     append_ledger_entry(task.slug, task.lane, seconds, ts.get("attempts"),
                        lane_info.get("model"), lane_info.get("tokens"), lane_info.get("cost_usd"))
+    refused = _guard_refusals(wt)
+    if refused:
+        entry["guard_refused"] = refused
+        log(f"GUARD REFUSED {task.slug} ({info['result']}): {' | '.join(refused)}")
     if info["result"] == "PASS":
         return _guarded_after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded)
-    _park_or_retry(task, ts, info, esc, report)
+    _park_or_retry(task, ts, info, esc, report, refused)
     return info["result"]
 
 
