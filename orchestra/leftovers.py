@@ -2,7 +2,7 @@
 
 Why (17 Dec 2026): lanes often finished the work but their `git add` + `git commit` was refused
 (a compound command needs an approval nobody can give unattended), so the task ended PARTIAL and
-the autopilot wrote a "Follow-up: commit the files" task -- 3 times in two days. Now, when a lane
+the autopilot wrote a "Follow-up: commit the files" task -- 3 times in two days. When a lane
 session ends with a report, every path `git status` shows in its worktree (tracked edits and
 untracked files that are not git-ignored) is staged by name (never `git add -A`) and committed
 on the task branch. The runner's gate still runs afterwards, so nothing unchecked merges.

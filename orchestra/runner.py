@@ -246,7 +246,7 @@ def load_config(now_utc: dt.datetime | None = None, log_fn=None, path: Path | No
 C = load_config()
 
 # The repo the task in hand works in (orchestra/repos.py; a Repo: header, config repos). None =
-# this repo (REPO), as before. A tick handles one task, so the tick sets it once it has picked
+# this repo (REPO). A tick handles one task, so the tick sets it once it has picked
 # (and reconcile() while it collects one), and resets it when done. git() runs there by default,
 # worktrees go in its <name>-wt folder, and work branches from and lands on its land_ref.
 TARGET: "repos.Target | None" = None
@@ -270,7 +270,7 @@ def target() -> "repos.Target":
 
 
 def worktrees() -> Path:
-    """The folder of the target's worktrees: WORKTREES for this repo, as before."""
+    """The folder of the target's worktrees: WORKTREES for this repo."""
     return WORKTREES if target().home else target().worktrees
 
 
@@ -315,7 +315,7 @@ def use_target(task) -> "repos.Target":
 # granted by --add-dir (the worktree's venv junction points outside the worktree). No
 # --allow-all-urls. Built-in GitHub MCP servers off, git push / gh denied, no ask_user: it can't
 # post as Chuen and can't stall on a question. Copilot reports no cost (unpriced_lanes).
-# qwen (Qwen Code) and deepseek (DeepSeek Harness, `dsh headless`), added 15 Nov 2026: run
+# qwen (Qwen Code) and deepseek (DeepSeek Harness, `dsh headless`): run
 # with node from their npm package, so a CLI that isn't installed leaves its lane out. qwen
 # reads the prompt from stdin; --approval-mode yolo so it can edit and run the gate without a
 # prompt, with git push / gh excluded. dsh reads it from stdin (`-`), workspace-write sandbox,
@@ -510,7 +510,7 @@ def _io_retry(fn, tries: int = 40, pause: float = 0.05):
 
 
 def _keep_corrupt_state(err: Exception) -> Path | None:
-    """state.json exists but isn't JSON. The tick carries on from an empty state, as before, and
+    """state.json exists but isn't JSON. The tick carries on from an empty state, and
     its next save_state() replaces the file -- so copy the unreadable one aside first and say
     so: it holds today's spend (the daily cap), every attempt count and the done set, and
     without the copy nobody could tell they had been reset, or recover them. Never raises."""
@@ -1623,7 +1623,7 @@ def dirty_clash(branch: str) -> list[str]:
 
 def run_gated(cmd, wt: Path, log: Path, timeout):
     """run_bounded for a test gate, holding one gate slot (orchestra/gateslots.py): parallel lanes
-    finishing together no longer run six test suites at once and all time out (17 Dec 2026)."""
+    finishing together ran six test suites at once and all timed out (17 Dec 2026)."""
     try:
         from orchestra import gateslots
     except ImportError:  # run as a script with orchestra/ on sys.path
@@ -1878,7 +1878,7 @@ def branch_holder(branch: str) -> Path | None:
 def land(commit: str, base: str) -> str | None:
     """Move the target's landing branch from `base` to the tested `commit` (a fast-forward);
     None when done, else the merge outcome to return. This repo: `merge --ff-only` in the main
-    checkout, as before. Another repo: the same when its main checkout is on land_on (its files
+    checkout. Another repo: the same when its main checkout is on land_on (its files
     follow); if land_on is checked out nowhere, the branch ref is moved only if it still points
     at `base`; checked out in some other worktree, it is left for Chuen."""
     t = target()
@@ -1895,8 +1895,9 @@ def land(commit: str, base: str) -> str | None:
 
 
 # ---------------------------------------------------------------- reviewer lane
-# Nothing reviewed a diff except the session that wrote it. Risky diffs get a fresh, read-only
-# claude -p before integration; its `VERDICT: block` parks the task.
+# The session that wrote a diff must not be its only reviewer. Risky diffs get a fresh, read-only
+# reviewer lane (pick_reviewer, never the author's lane) before integration, or for a merge-only
+# run before the fast-forward; its `VERDICT: block` parks the task or starts a fix round.
 
 REVIEW_DIFF_PROMPT = HERE / "review_diff_prompt.md"
 
@@ -2134,9 +2135,9 @@ def run_reviewer(task: Task, wt: Path, branch: str, report: Path, why: str, stat
 
 
 # ---------------------------------------------------------------- automatic fix round
-# 11 Nov 2026 every reviewer block was re-queued by hand with `requeue.py <slug> --note "<the
-# reviewer's points>"`. Now a block re-queues itself (auto_fix_round_max times) with the findings
-# as the note, from the blocked branch's tip, on another lane. The round, the lanes to avoid and
+# A reviewer block re-queues itself (auto_fix_round_max times) with the findings as the note,
+# from the blocked branch's tip, on another lane (11 Nov 2026: every block was being re-queued
+# by hand with `requeue.py <slug> --note "<the reviewer's points>"`). The round, the lanes to avoid and
 # the base commit travel in the task's own header (auto_fix_*_header), so the count survives
 # requeues and only real blocks use a round.
 
@@ -2238,7 +2239,7 @@ def _set_headers(text: str, values: dict[str, str]) -> str:
 
 
 def drop_fix_base(path: Path) -> None:
-    """A parked fix round loses its base header: a manual requeue.py starts fresh, as before."""
+    """A parked fix round loses its base header, so a manual requeue.py starts fresh."""
     name = str(C["auto_fix_base_header"])
     try:
         text = path.read_text(encoding="utf-8")
@@ -2328,7 +2329,7 @@ def build_prompt(task_rel: str, report_rel: str) -> str:
 
 def repo_note(task: Task) -> str:
     """For a task in another repo (config repos): which repo, its landing branch, its python and
-    what it must never commit (config repo_prompt_note). "" for this repo: the prompt as before."""
+    what it must never commit (config repo_prompt_note). "" for this repo."""
     t = target()
     if t.home:
         return ""
@@ -2897,10 +2898,10 @@ def _history_entry(task: Task, info: dict, seconds: int, spent: str, lane_info: 
 
 def _guarded_after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch: str, report: Path,
                         stray: list, hooks_loaded: bool) -> str:
-    # Everything after the session's PASS runs inside one try: a runner bug here (2 Nov 2026,
-    # run_reviewer) used to kill the tick with no log line and no state change, so the task was
-    # dispatched again while its finished branch still stood -- then hit the retry limit with
-    # its PASS never merged. Now it parks with the branch kept and the traceback in runner.log.
+    # Everything after the session's PASS runs inside one try, so a runner bug here parks the task
+    # with the branch kept and the traceback in runner.log. Uncaught (2 Nov 2026, run_reviewer) it
+    # killed the tick with no log line and no state change, so the task was dispatched again while
+    # its finished branch still stood -- then hit the retry limit with its PASS never merged.
     progress = {"stage": "gate"}
     try:
         return _after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded, progress)
@@ -3153,16 +3154,16 @@ def _review_stops(task: Task, ts: dict, entry: dict, rv: dict, branch: str, repo
                   park_unmerged: bool) -> str | None:
     """Park for a reviewer that couldn't run or blocked; the result, or None to carry on."""
     if rv["verdict"] == "unavailable":
-        # Not a judgement on the diff: the reviewer couldn't sign in. Keep the PASS for a
-        # merge-only re-run once the sign-in works.
+        # Not a judgement on the diff: no reviewer could run (none free, sign-in, usage limit,
+        # timeout). Keep the PASS for a merge-only re-run once one can.
         # The park text carries review_unavailable_mark: auto_requeue_review_step finds it by that.
         park(task, C["review_unavailable_park"].format(reasons=rv["reasons"][:200], mark=C["review_unavailable_mark"],
                                                        slug=task.slug, branch=branch), report)
         return "REVIEW-UNAVAILABLE"
     if rv["verdict"] == "block":
         review_text = f"# Reviewer: VERDICT: block\nWhy reviewed: {rv['why']}\n\n{review_findings(rv)}\n"
-        # One automatic fix round with the findings as the note (auto_fix_round_max); a
-        # merge-only run, a forbidden area or a wrong premise parks as before (auto_fix_refusal).
+        # An automatic fix round with the findings as the note (up to auto_fix_round_max); a
+        # merge-only run, a forbidden area or a wrong premise parks instead (auto_fix_refusal).
         no_fix = auto_fix_refusal(task, rv, park_unmerged)
         if no_fix is None:
             auto_fix_requeue(task, ts, entry, rv, branch, report, review_text)
@@ -3240,7 +3241,7 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
     if rejected:
         return rejected
 
-    # A lane run: the reviewer reads the branch before integration (today's order). A merge-only
+    # A lane run: the reviewer reads the branch before integration. A merge-only
     # run: integration first, and the reviewer only once the merge is clean and its combined-tree
     # gate passes, on that merge commit against master (11 Nov 2026 18:17: a $1.64 review passed,
     # then the merge conflicted two seconds later). Nothing lands until the reviewer says ok.
@@ -3808,7 +3809,7 @@ def update_waiting_now() -> None:
 def queue_idle(state: dict) -> bool:
     """No queued Queue: auto task can run now and none is running: what the planner waits for
     (config autopilot_empty_ticks ticks of it). A queued auto task that can't run (stale, at its
-    retry limit, lane limited, ...) no longer keeps the planner off for good."""
+    retry limit, lane limited, ...) doesn't count, so it can't keep the planner off for good."""
     running = running_tasks()
     for t in route(load_queue(), state):
         if t.auto and (t.slug in running or why_not_runnable(t, state) is None):
@@ -3828,7 +3829,7 @@ def planner_idle(state: dict, available: dict) -> bool:
         if t.auto and t.slug not in running and why_not_runnable(t, state) is None:
             return False
     free = [l for l in C["autopilot_lanes"] if available.get(l, "unknown") is None]
-    if not free:  # no lane with allowance: as before, so the refill logs that reason once
+    if not free:  # no lane with allowance: same as queue_idle, so the refill logs that reason once
         return not running
     busy, slots = lane_busy(), dict(C.get("lane_slots") or {})
     return any(busy.get(l, 0) < int(slots.get(l, 1)) for l in free)
@@ -4200,8 +4201,8 @@ def chargeable_seconds(start: dt.datetime, end: dt.datetime, timeout: int | None
 
 # ---------------------------------------------------------------- power
 # On battery the runner stops *starting* lanes; running lanes finish, and a finished lane is
-# still collected, gated, merged and pushed (short, and it saves the work). Task Scheduler no
-# longer kills ticks on unplug (install_task.ps1); this is where that decision lives now.
+# still collected, gated, merged and pushed (short, and it saves the work). Task Scheduler is set
+# not to kill ticks on unplug (install_task.ps1), so this is where that decision lives.
 
 POWER_FILE = REVIEW / "power.json"
 POWER_LOG_EVERY_S = 1800  # "ON BATTERY" at most once per 30 min, not every 2-minute tick
@@ -4436,7 +4437,7 @@ def _record_crash(state: dict, task: Task, e: BaseException) -> None:
 def _tick_game_mode(dry_run: bool) -> str:
     """Game mode: dispatch nothing new (no lanes, no autopilot), but a lane that was running when it
     went on still finishes, and one whose tick died is collected (gate, merge) rather than waiting
-    all night. With config gamemode.halt_running the old rule holds: ON stopped them, nothing to collect."""
+    all night. With config gamemode.halt_running, turning it on stopped them: nothing to collect."""
     if dry_run:
         print(f"would run: nothing ({gamemode.CFG['tick_result']})")
         return gamemode.CFG["tick_result"]
@@ -4719,7 +4720,7 @@ def _tick(dry_run: bool = False) -> str:
         return _tick_game_mode(dry_run)
     _tick_prepare(dry_run)
     state = load_state()
-    tasks = route(load_queue(), state)  # off a limited lane onto its fallback, if allowed
+    tasks = route(load_queue(), state)  # each task's lane, picked now (lane_pick)
     if dry_run:
         return _tick_dry_run(tasks, state)
     parallel = bool(C.get("parallel_lanes") and aftercare_on())

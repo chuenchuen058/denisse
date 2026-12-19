@@ -527,7 +527,7 @@ class IntegrationTest(unittest.TestCase):
         task, wt, branch = self.worked("kept", {"done.txt": "reviewed work"})
         tip = self.git("rev-parse", branch)
         self.assertEqual(self.keep_refs("kept"), {}, "a branch made from master has nothing to keep")
-        self.R.fresh_worktree(task)  # what a lane re-run (or the old merge-only fall-through) does
+        self.R.fresh_worktree(task)  # what a lane re-run does
         self.assertEqual(self.git("rev-parse", branch), self.head(), "the branch itself is fresh again")
         kept = self.keep_refs("kept")
         self.assertEqual(list(kept.values()), [tip], "the unmerged commit is kept under the keep prefix")

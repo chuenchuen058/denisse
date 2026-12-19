@@ -281,14 +281,14 @@ class AllowanceInTheRunner(unittest.TestCase):
         self.assertIsNone(self.R.header_problem(self.R.load_queue()[0]))
         t = self.R.route(self.R.load_queue(), self.R.load_state())[0]
         self.assertEqual(t.lane, "codex")
-        # Merged onto master's scored lane pick: Lane: auto is lane_pick's, and the plan's
-        # spend-down is a score part there (allowance_spend_bonus), so the why is pick-why.
+        # Lane: auto is lane_pick's, and the plan's spend-down is a score part there
+        # (allowance_spend_bonus), so the why is pick-why.
         self.assertIn("use it or lose it", t.fields["pick-why"])
         self.assertIn("allowance +", t.fields["pick-why"])
 
     def test_lane_auto_with_every_lane_held_waits_with_the_reasons(self):
-        # lane_pick scores Lane: auto over every configured lane (the branch's allowance_plan_lanes
-        # pool went with its own planner), so the only lane here is the held one.
+        # lane_pick scores Lane: auto over every configured lane, so the only lane here is the
+        # held one.
         only = {"codex": [sys.executable, "-c", TR.FAKE]}
         self.say("codex", 3, 41)
         self.add("planned", lane="auto")
@@ -337,7 +337,7 @@ class AllowanceInTheRunner(unittest.TestCase):
         self.assertIn("**Allowance:**", (self.R.REVIEW / "STATE_NOW.md").read_text(encoding="utf-8"))
 
     def test_a_routed_held_task_does_not_run_on_its_held_lane(self):
-        """Merge with lane_pick: once route() has scored a task, why_not_runnable must not wave a
+        """Once route() has scored a task, why_not_runnable must not wave a
         held lane through because fallback_lane() names a lane lane_pick already found
         unavailable (here: claude over the spend cap)."""
         self.say("codex", 10, 41)
@@ -353,7 +353,7 @@ class AllowanceInTheRunner(unittest.TestCase):
         self.assertIn("codex held", av.get("codex") or "")
 
     def test_a_bugfix_still_routes_to_bugfix_lane_while_it_is_held(self):
-        """Merge with master's bug-fix routing: a bug fix asking for another lane still goes to
+        """A bug fix asking for another lane still goes to
         bugfix_lane (lane-routed + route-why), even with that lane held by the plan."""
         self.say("claude", 5, 100)
         self.add("bug", lane="codex", kind="bugfix")

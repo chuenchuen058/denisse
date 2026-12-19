@@ -333,7 +333,7 @@ class TestRouter(Base):
         core.save_scores(s, self.scores_file)
         self.assertEqual(lane_for.lane_for("code_change", scores_file=self.scores_file), "codex")
         self.assertEqual(lane_for.lane_for(None, "Fix the tray restart bug", scores_file=self.scores_file), "codex")
-        # the best writer is a local model, which is not an Orchestra lane: the old default
+        # the best writer is a local model, which is not an Orchestra lane: the default lane
         self.assertEqual(lane_for.lane_for("writing", scores_file=self.scores_file), "claude")
         self.assertEqual(lane_for.lane_for(None, "Something vague", scores_file=self.scores_file), "claude")
 

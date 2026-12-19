@@ -775,7 +775,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("Lane-Picked: claude", parked)
 
     def test_merge_only_author_is_the_lane_that_passed_in_the_state(self):
-        # A merge-only re-picked before this fix rewrote Lane-Picked: the state's PASS is the truth.
+        # A re-picked merge-only may have had Lane-Picked rewritten: the state's PASS is the truth.
         self.lanes_with("claude", "codex")
         self.merge_only_queued("mo3", picked="codex")
         st = self.R.load_state()

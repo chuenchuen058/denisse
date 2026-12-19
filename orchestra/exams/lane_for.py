@@ -5,7 +5,7 @@
 
 The kind is an exam category (code-edit, debug, writing, study, extract) or one of the
 agent hub's route kinds (code_change, debug, summarise, ...), mapped to a category below.
-No scores, or no working agent among the lanes: the old default, "claude".
+No scores, or no working agent among the lanes: rules.json routing.default_lane ("claude").
 """
 from __future__ import annotations
 
