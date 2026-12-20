@@ -20,7 +20,9 @@ class ImportChatsTest(unittest.TestCase):
         # (FileNotFoundError on the long-title test, 18 Dec 2026).
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        # Resolved: GitHub's Windows runner hands out an 8.3 short temp path (RUNNER~1), the
+        # importer resolves it to the long name, and the inside-the-vault checks then fail.
+        self.root = Path(self.temp.name).resolve()
         self.vault = self.root / "vault"
         self.inputs = self.root / "inputs"
         self.inputs.mkdir()
@@ -307,7 +309,7 @@ class LinkChatsTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()  # system temp: see ImportChatsTest.setUp
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.vault = self.root / "vault"
         self.inputs = self.root / "inputs"
         self.write(f"Calendar/Log/{self.DAY}.md", f'---\nname: "{self.DAY}"\nprotection: append\n---\n\n'
