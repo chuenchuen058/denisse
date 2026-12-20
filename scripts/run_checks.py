@@ -42,6 +42,8 @@ SKIP_DIRS = {".git", ".venv", "venv", "__pycache__", "node_modules", "models", "
 # Set for every module by a run without --fast. A test too slow for a plain
 # `unittest discover` gate (orchestra's soak) skips unless it is set.
 SLOW_ENV = "RUN_CHECKS_SLOW"
+CONFIG = json.loads((ROOT / "scripts" / "run_checks.json").read_text(encoding="utf-8"))
+CEILING_ENV = "RUN_CHECKS_MODULE_CEILING_S"
 RETRIES_ENV = "RUN_CHECKS_RETRIES"  # --retries default; CI sets it so a load-only flake doesn't email Chuen
 MARKER = re.compile(r"^#\s*checks:\s*(slow|quarantine|desktop)\b[ \t]*(.*)$", re.M)
 HOME = Path(os.path.expanduser("~"))
@@ -296,6 +298,21 @@ def print_table(rows, wall, jobs):
         print(line, flush=True)
 
 
+def ceiling_seconds():
+    return float(os.environ.get(CEILING_ENV) or CONFIG["module_ceiling_seconds"])
+
+
+def slowest_lines(rows, shown=None, ceiling=None):
+    """(lines, over): the slowest modules that ran, and those over the ceiling. A suite that
+    quietly grows slow is caught here (the 3-minute orchestra goal was missed unnoticed)."""
+    shown = CONFIG["slowest_shown"] if shown is None else shown
+    ceiling = ceiling_seconds() if ceiling is None else ceiling
+    ran = sorted((r for r in rows if r["exit_code"] is not None), key=lambda r: -r["seconds"])
+    lines = [f"slowest {min(shown, len(ran))} modules:"] + [
+        f"  {r['seconds']:>6.1f}s  {r['suite']}" for r in ran[:shown]]
+    return lines, [r for r in ran if r["seconds"] > ceiling]
+
+
 def write_report(path, rows, fast, wall):
     report = {"kind": "offline-regressions", "python": sys.version.split()[0],
               "platform": sys.platform, "fast": fast, "wall_seconds": wall,
@@ -327,11 +344,17 @@ def main():
     wall = round(time.monotonic() - started, 1)
 
     rows.sort(key=lambda r: r["suite"])
+    lines, over = slowest_lines(rows)
+    print(os.linesep + os.linesep.join(lines), flush=True)
+    if over:
+        names = ", ".join(f"{r['suite']} ({r['seconds']}s)" for r in over)
+        print(f"{'too slow' if args.fast else 'over the ceiling (warning, not --fast)'}: "
+              f"{names}; ceiling {ceiling_seconds():g}s (scripts/run_checks.json)", flush=True)
     print_table(rows, wall, args.jobs)
     github_summary(rows)
     if args.report:
         write_report(args.report, rows, args.fast, wall)
-    return 1 if any(not r["passed"] for r in rows) else 0
+    return 1 if any(not r["passed"] for r in rows) or (args.fast and over) else 0
 
 
 if __name__ == "__main__":

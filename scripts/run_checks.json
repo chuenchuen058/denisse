@@ -1,0 +1,5 @@
+{
+  "slowest_shown": 10,
+  "module_ceiling_seconds": 120,
+  "_note": "A module slower than module_ceiling_seconds fails a --fast run (full runs only warn: the slow-marked orchestra modules legitimately take minutes). Per module, not per test: modules are plain scripts, so there is no common per-test hook. RUN_CHECKS_MODULE_CEILING_S overrides."
+}
