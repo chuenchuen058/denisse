@@ -20,6 +20,20 @@ def row(suite, status="PASS", output="Ran 3 tests in 0.1s\n\nOK\n"):
             "exit_code": 0 if status == "PASS" else 1, "refusals": []}
 
 
+class SlowestModules(unittest.TestCase):
+    def test_lists_slowest_first_and_flags_only_modules_over_ceiling(self):
+        rows = [dict(row("a.py"), seconds=5.0), dict(row("b.py"), seconds=90.0),
+                dict(row("c.py"), seconds=30.0), dict(row("skipped.py"), seconds=0.0, exit_code=None)]
+        lines, over = run_checks.slowest_lines(rows, shown=2, ceiling=60)
+        self.assertEqual(len(lines), 3)
+        self.assertIn("b.py", lines[1])
+        self.assertIn("c.py", lines[2])
+        self.assertEqual([r["suite"] for r in over], ["b.py"])
+
+    def test_nothing_over_when_all_under(self):
+        self.assertEqual(run_checks.slowest_lines([row("a.py")], ceiling=60)[1], [])
+
+
 class GitHubSummary(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

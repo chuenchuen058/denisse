@@ -24,6 +24,21 @@ command and mechanism.
 
 Use the venv python (`.venv\Scripts\python.exe`) for all of them.
 
+
+## Test-suite speed (measured 20 Dec 2026)
+
+The 3-minute goal from the 9 Nov 2026 task (best run then: 255 s, 322 s before it) was **not reached for the full orchestra suite**, and is not a gate. Measured here, 8 modules at a time, via `scripts/run_checks.py`:
+
+| Run | Wall time |
+|---|---|
+| `run_checks.py --fast` (what every gate runs; skips the 12 slow-marked modules) | 146 s |
+| `run_checks.py orchestra/` (52 modules, includes the slow ones) | 167 s |
+| `orchestra/test_runner.py` alone (118 tests, real git repos and fake lanes) | 133 s in that run (marker says ~29 s; it grows with load) |
+
+Why: the wall time is set by `test_runner.py`, which builds real git repos and spawns git many times per test; the other slow-marked modules (`test_master_health` ~40 s, `test_conflicts`, `test_crash_recovery`, `test_integration` ~20 s each) run beside it. Getting under 180 s needs fewer git calls per tick in the runner, which is separate work. Slowest `--fast` modules: `tutor/test_don.py` 17 s, `tutor/test_progress.py` 15 s, `scripts/test_safe_json.py` 10 s. One run on one laptop, so treat figures as +/- 20%. Per-test figures (pytest `--durations`) were not taken: pytest is not installed in `.venv`, and the modules are plain scripts.
+
+**Guard.** `run_checks.py` prints the slowest 10 modules each run. `--fast` fails if any module takes longer than `module_ceiling_seconds` (120 s, `scripts/run_checks.json`, override `RUN_CHECKS_MODULE_CEILING_S`); full runs only warn. The guard is per module, not per test.
+
 ## Local team and producer
 
 Until now new tasks came only from a Claude chat. The producer keeps the queue
