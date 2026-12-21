@@ -139,15 +139,17 @@ class BoundedCloseTest(ServerBase):
 
     def test_a_stuck_request_is_cut_after_the_drain_wait(self):
         srv = self.serve()
-        hold = threading.Event()
+        hold, inside = threading.Event(), threading.Event()
         self.addCleanup(hold.set)
         hub = srv.RequestHandlerClass.hub
         real = hub.get
-        with mock.patch.object(hub, "get", side_effect=lambda: (hold.wait(30), real())[1]):
+        with mock.patch.object(hub, "get", side_effect=lambda: (inside.set(), hold.wait(30), real())[2]):
             s = socket.create_connection(srv.server_address[:2], timeout=10)
             self.addCleanup(s.close)
             s.sendall(b"GET /data HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")  # a build that never ends
-            time.sleep(0.3)
+            # the close must start with the request in flight; a fixed sleep lost that race under
+            # load (master-health 21 Dec 2026: the close took 0.05 s, before the request was in)
+            self.assertTrue(inside.wait(10), "the request never reached the build")
             t, out = self.closing(srv)
             t.join(self.limits["drain_s"] + self.limits["close_s"] + 3)
         self.assertFalse(t.is_alive(), "a request that never ends held the close")
