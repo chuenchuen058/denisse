@@ -102,11 +102,12 @@ class HelperTests(UsageBase):
                                                {"task": "", "lane": "b"}]), {"a": 2})
 
     def test_runner_log_limit_in_the_future_limits_the_lane(self):
-        later = (dt.datetime.now() + dt.timedelta(hours=1)).replace(second=0)
+        # fixed clock: "wall clock + 1h" as HH:MM wraps past midnight when the suite runs at 23:xx
+        now = dt.datetime.fromisoformat(f"{TODAY} 12:00")
         (self.review / "runner.log").write_text(
-            f"{TODAY}T00:00:00 LIMITED slug lane=zed until {later:%H:%M}\n", encoding="utf-8")
+            f"{TODAY}T00:00:00 LIMITED slug lane=zed until 13:00\n", encoding="utf-8")
         limits, said = {}, {}
-        snapshot._runner_limits(self.cfg, TODAY, later - dt.timedelta(hours=1), limits, said)
+        snapshot._runner_limits(self.cfg, TODAY, now, limits, said)
         self.assertIn("zed", limits)
         self.assertIn("zed", said)
 
