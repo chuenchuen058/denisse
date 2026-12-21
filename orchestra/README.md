@@ -37,7 +37,7 @@ The 3-minute goal from the 9 Nov 2026 task (best run then: 255 s, 322 s before i
 
 Why: the wall time is set by `test_runner.py`, which builds real git repos and spawns git many times per test; the other slow-marked modules (`test_master_health` ~40 s, `test_conflicts`, `test_crash_recovery`, `test_integration` ~20 s each) run beside it. Getting under 180 s needs fewer git calls per tick in the runner, which is separate work. Slowest `--fast` modules: `tutor/test_don.py` 17 s, `tutor/test_progress.py` 15 s, `scripts/test_safe_json.py` 10 s. One run on one laptop, so treat figures as +/- 20%. Per-test figures (pytest `--durations`) were not taken: pytest is not installed in `.venv`, and the modules are plain scripts.
 
-**Guard.** `run_checks.py` prints the slowest 10 modules each run. `--fast` fails if any module takes longer than `module_ceiling_seconds` (120 s, `scripts/run_checks.json`, override `RUN_CHECKS_MODULE_CEILING_S`); full runs only warn. The guard is per module, not per test.
+**Guard.** `run_checks.py` prints the slowest 10 modules each run. `--fast` fails if any module takes longer than `module_ceiling_seconds` (300 s, `scripts/run_checks.json`, override `RUN_CHECKS_MODULE_CEILING_S`); full runs only warn. The guard is per module, not per test.
 
 ## Local team and producer
 
