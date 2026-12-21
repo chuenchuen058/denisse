@@ -219,6 +219,34 @@ function workdir(cwd) {
   return cwd && existsSync(cwd) ? cwd : DEFAULT_CWD;
 }
 
+// Command for an agent from config hub_agent_argv[agent][read|write], or null to use its npm CLI.
+export function hubArgv(agent, mode, vars, cfg) {
+  if (!cfg) { try { cfg = JSON.parse(readFileSync(CONFIG, "utf8")); } catch { return null; } }
+  const spec = cfg.hub_agent_argv?.[agent]?.[mode];
+  if (!Array.isArray(spec) || !spec.length) return null;
+  const out = spec.flatMap((a) => {
+    if (a === "{vault-dirs}") return existsSync(VAULT) ? ["--add-dir", VAULT] : [];
+    return [String(a).replace(/\{repo-path:([^}]+)\}/g, (_, rel) => join(REPO, ...rel.split("/")))
+      .replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m))];
+  });
+  out[0] = whichBin(out[0], cfg.hub_bin_dirs);
+  return out;
+}
+
+function whichBin(name, dirs) {
+  if (/[\\/]/.test(name)) return name;
+  try {
+    const hit = execFileSync(process.platform === "win32" ? "where" : "which", [name], { encoding: "utf8", windowsHide: true })
+      .split(/\r?\n/).find((l) => l.trim());
+    if (hit) return hit.trim();
+  } catch {}
+  for (const d of npmDirs(dirs || [])) for (const ext of ["", ".exe", ".cmd"]) {
+    const p = join(d, name + ext);
+    if (existsSync(p)) return p;
+  }
+  return name;
+}
+
 // ------------------------------------------------------------------ agents
 
 const AGENTS = {
@@ -238,6 +266,13 @@ const AGENTS = {
     return r;
   },
   async gemini({ prompt, cwd, write = false, model }) {
+    // Antigravity CLI (agy) when config hub_agent_argv.gemini is set; the old Gemini CLI otherwise.
+    const argv = FAKE ? null : hubArgv("gemini", write ? "write" : "read", { prompt: preamble("Gemini") + prompt });
+    if (argv) {
+      const [bin, ...rest] = argv;
+      if (model) rest.push("--model", model);
+      return run(bin.toLowerCase().endsWith(".exe") ? bin : bin + ".exe", rest, { cwd: workdir(cwd) });
+    }
     const exe = FAKE ? "gemini" : binOf("@google/gemini-cli", "gemini");
     if (!exe) return { code: -1, out: "Gemini CLI not found (npm i -g @google/gemini-cli)." };
     const wd = workdir(cwd);

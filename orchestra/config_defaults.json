@@ -32,7 +32,7 @@
   "stale_days": 7,
   "parallel_lanes": true,
   "lane_slots": {"claude": 1, "codex": 1, "copilot": 1, "gemini": 1},
-  "lane_fallback": {"claude": "codex", "codex": "claude", "copilot": "claude"},
+  "lane_fallback": {"claude": "codex", "codex": "claude", "copilot": "claude", "gemini": "codex"},
 
   "lane_argv": {
     "claude": ["claude", "-p", "--permission-mode", "acceptEdits", "--permission-prompts", "none",
@@ -275,6 +275,9 @@
   "toast_argv": ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "{script}", "-Text", "{text}"],
   "toast_timeout_s": 30,
   "toast_error_chars": 200,
+  "_hub_agent_argv": "Agent hub commands per agent and mode (read = read-only, write = may edit files), used instead of the agent's old npm CLI when present (21 Dec 2026: Google retired the Gemini CLI personal tier, so the hub runs Gemini through the Antigravity CLI, agy, like the Orchestra gemini lane). Placeholders: {prompt} = the full prompt, {repo-path:x} = a path in this repo, {vault-dirs} = --add-dir <vault> when the vault exists. A bare program name is looked up on PATH, then in hub_bin_dirs (same syntax as npm_dirs).",
+  "hub_agent_argv": {"gemini": {"read": ["agy", "-p", "{prompt}", "--settings", "{repo-path:orchestra/agy/reviewer_settings.json}", "--mode", "plan", "--print-timeout", "0s", "{vault-dirs}"], "write": ["agy", "-p", "{prompt}", "--settings", "{repo-path:orchestra/agy/coder_settings.json}", "--mode", "accept-edits", "--print-timeout", "0s", "{vault-dirs}"]}},
+  "hub_bin_dirs": ["%LOCALAPPDATA%/agy/bin", "~/.local/bin"],
   "hub_queue_default_gate": [".venv\\Scripts\\python.exe scripts\\run_checks.py --fast"],
   "hub_queue_source": "agent hub",
   "unattended_source_keys": ["autopilot_source", "hub_queue_source"],
@@ -291,7 +294,7 @@
   "unattended_draft_note": "To run it anyway, give it a guarded lane and a gate of a known shape, or take out its From:/Source: line to make it your own task.",
 
   "lane_tabs": true,
-  "lane_tab_lanes": ["claude", "codex", "copilot"],
+  "lane_tab_lanes": ["claude", "codex", "copilot", "gemini"],
   "lane_tab_title": "{Lane}: {title}",
   "lane_tab_title_max": 60,
   "lane_tab_window": "orchestra",
@@ -398,7 +401,7 @@
   "claude_model_escalate_max": "opus",
   "claude_model_low_patterns": {"opus": ["seven_day_opus", "\\bopus\\b.{0,20}\\blimit"], "sonnet": ["seven_day_sonnet", "\\bsonnet\\b.{0,20}\\blimit"]},
   "autopilot": true,
-  "autopilot_lanes": ["claude", "codex", "copilot"],
+  "autopilot_lanes": ["claude", "codex", "copilot", "gemini"],
   "autopilot_sources": ["inbox", "projects", "plans", "followups", "repo_plans", "next_steps", "hot_active", "not_done", "odd", "parked", "waiting", "sessions", "vault_ideas", "goals"],
   "autopilot_sources_off": ["hot_active", "not_done", "odd", "parked"],
   "autopilot_max_per_hour": 20,

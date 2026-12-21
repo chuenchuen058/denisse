@@ -190,12 +190,13 @@ class LaneTabTest(unittest.TestCase):
 
     def test_off_switch_and_lanes_not_listed(self):
         self.assertEqual(self.tab(lane_tabs=False), "off")
-        self.assertEqual(self.tab(Task(lane="gemini")), "off")
+        self.assertEqual(self.tab(Task(lane="qwen")), "off")
         self.assertEqual(self.spawned, [])
 
-    def test_codex_and_copilot_get_tabs_too(self):
+    def test_codex_copilot_and_gemini_get_tabs_too(self):
         self.assertEqual(self.tab(Task(lane="codex")), "opened")
         self.assertIn("Codex: Fix the tray restart", self.spawned[0])
+        self.assertEqual(self.tab(Task(lane="gemini")), "opened")
 
     def test_no_windows_terminal_falls_back_to_a_console_or_nothing(self):
         self.assertEqual(self.tab(which=lambda exe: None), "opened")
