@@ -224,7 +224,12 @@ def classify_worktree(repo: Path, wt: Path, base: str, current: Path | None = No
 def removable(repo: Path, base: str, current: Path | None = None, root: Path | None = None,
               timeout: float = 60) -> list[tuple[str, str, str]]:
     """[(class, path, branch)] for every worktree but the main checkout; with `root`, only those
-    directly inside that folder (the runner's own worktrees)."""
+    directly inside that folder (the runner's own worktrees). `base` is resolved to a commit in
+    `repo` first: classify_worktree runs git inside each worktree, where a symbolic base such as
+    HEAD (the runner's land_ref for its own repo) would name that worktree's own tip and read OK.
+    A base that won't resolve is passed on as given, and every worktree then reads UNMERGED."""
+    r = _git(repo, timeout, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+    base = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else base
     out = []
     for w in list_worktrees(repo, timeout):
         wt = Path(w["path"])

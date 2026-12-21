@@ -229,6 +229,17 @@ class WorktreeCleanupTest(unittest.TestCase):
         git(self.repo, "merge", "-q", "--no-ff", "review/done", "-m", "merge")
         self.assertEqual(self.kind(wt), leftovers.OK)
 
+    def test_head_as_base_means_the_main_checkouts_head(self):
+        # the runner's land_ref for its own repo is "HEAD"; inside a worktree that is its own tip
+        wt = self.add("ahead")
+        (wt / "b.py").write_text("b = 1\n", encoding="utf-8")
+        git(wt, "add", "b.py")
+        git(wt, "commit", "-qm", "work")
+        rows = leftovers.removable(self.repo, "HEAD", root=self.wts)
+        self.assertEqual([r[0] for r in rows], [leftovers.UNMERGED])
+        self.assertEqual(leftovers.removable(self.repo, "no-such-base", root=self.wts)[0][0],
+                         leftovers.UNMERGED)
+
     def test_uncommitted_and_untracked_are_dirty(self):
         wt = self.add("edited")
         (wt / "a.py").write_text("a = 2\n", encoding="utf-8")

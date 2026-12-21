@@ -921,6 +921,59 @@ class RunnerTest(unittest.TestCase):
         self.assertFalse(self.R._alive(os.getpid(), me + 1))
         self.assertIsNone(self.R.proc_created(self.dead_pid()))
 
+    # --- worktree sweep: task worktrees that hold nothing master lacks go after each task
+
+    def left_worktree(self, slug, commit=False, dirty=False, dequeue=True):
+        """A task worktree left behind by an earlier run; its task file gone unless dequeue=False."""
+        self.add(slug)
+        task = next(t for t in self.R.load_queue() if t.slug == slug)
+        wt, branch = self.R.fresh_worktree(task)
+        if commit:
+            (wt / "work.txt").write_text("x")
+            subprocess.run(["git", "add", "work.txt"], cwd=wt, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-qm", "work"], cwd=wt, check=True, capture_output=True)
+        if dirty:
+            (wt / "scratch.txt").write_text("not committed")
+        if dequeue:
+            task.path.unlink()
+        return wt, branch
+
+    def branch_exists(self, branch):
+        return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                              cwd=self.repo, capture_output=True).returncode == 0
+
+    def test_sweep_removes_only_clean_landed_task_worktrees_and_keeps_branches(self):
+        ok, ok_branch = self.left_worktree("landed")
+        unmerged, _ = self.left_worktree("unmerged", commit=True)
+        dirty, _ = self.left_worktree("dirty", dirty=True)
+        queued, _ = self.left_worktree("queued", dequeue=False)
+        running, _ = self.left_worktree("running")
+        other = self.R.WORKTREES / "hand-made"  # detached, like the integration tree
+        subprocess.run(["git", "worktree", "add", "--detach", str(other), "HEAD"], cwd=self.repo,
+                       check=True, capture_output=True)
+        removed = self.R.sweep_worktrees(skip={"running"})
+        self.assertEqual(removed, ["landed"])
+        self.assertFalse(ok.exists())
+        self.assertTrue(self.branch_exists(ok_branch), "the branch is kept; only the folder goes")
+        self.assertTrue((self.repo / ".venv" / "keep.txt").exists(), "the real venv is untouched")
+        for wt in (unmerged, dirty, queued, running, other):
+            self.assertTrue(wt.exists(), wt.name)
+        self.assertIn("SWEPT 1 worktree(s)", self.R.LOG_FILE.read_text(encoding="utf-8"))
+
+    def test_sweep_switched_off_removes_nothing(self):
+        wt, _ = self.left_worktree("landed")
+        self.R.C["worktree_sweep"] = False
+        self.assertEqual(self.R.sweep_worktrees(), [])
+        self.assertTrue(wt.exists())
+
+    def test_a_finished_task_sweeps_an_old_landed_worktree(self):
+        old, branch = self.left_worktree("old")
+        self.add("new")
+        os.environ["FAKE_COMMIT"] = "1"
+        self.assertEqual(self.R.tick(), "PASS")
+        self.assertFalse(old.exists())
+        self.assertTrue(self.branch_exists(branch))
+
     def test_dead_owner_lock_is_reclaimed_at_once(self):
         self.add("dl")
         self.write_lock(pid=self.dead_pid(), created=12345)  # seconds old, far under the age rule
