@@ -195,5 +195,101 @@ class RunnerLeftoversTest(unittest.TestCase):
         self.assertEqual(git(self.repo, "rev-parse", "review/off"), git(self.repo, "rev-parse", "main"))
 
 
+class WorktreeCleanupTest(unittest.TestCase):
+    """classify_worktree / removable / removal_lines on real temp worktrees."""
+
+    def setUp(self):
+        testing_git.hermetic_git(self)
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = testing_git.init_repo(self.tmp / "repo", "-b", "main")
+        (self.repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "init")
+        self.wts = self.tmp / "wts"
+        self.wts.mkdir()
+
+    def add(self, name):
+        wt = self.wts / name
+        git(self.repo, "worktree", "add", "-q", "-b", "review/" + name.replace(" ", "-"), str(wt))
+        return wt
+
+    def kind(self, wt, current=None):
+        return leftovers.classify_worktree(self.repo, wt, "main", current)
+
+    def test_merged_and_clean_is_ok(self):
+        self.assertEqual(self.kind(self.add("merged")), leftovers.OK)
+
+    def test_branch_merged_after_commits_is_ok(self):
+        wt = self.add("done")
+        (wt / "b.py").write_text("b = 1\n", encoding="utf-8")
+        git(wt, "add", "b.py")
+        git(wt, "commit", "-qm", "work")
+        self.assertEqual(self.kind(wt), leftovers.UNMERGED)
+        git(self.repo, "merge", "-q", "--no-ff", "review/done", "-m", "merge")
+        self.assertEqual(self.kind(wt), leftovers.OK)
+
+    def test_uncommitted_and_untracked_are_dirty(self):
+        wt = self.add("edited")
+        (wt / "a.py").write_text("a = 2\n", encoding="utf-8")
+        self.assertEqual(self.kind(wt), leftovers.DIRTY)
+        wt2 = self.add("untracked")
+        (wt2 / "new.txt").write_text("x\n", encoding="utf-8")
+        self.assertEqual(self.kind(wt2), leftovers.DIRTY)
+
+    def test_dirty_and_unmerged_reads_dirty(self):
+        wt = self.add("both")
+        (wt / "b.py").write_text("b\n", encoding="utf-8")
+        git(wt, "add", "b.py")
+        git(wt, "commit", "-qm", "work")
+        (wt / "a.py").write_text("a = 3\n", encoding="utf-8")
+        self.assertEqual(self.kind(wt), leftovers.DIRTY)
+
+    def test_current_task_worktree_is_never_ok(self):
+        wt = self.add("running")  # merged and clean, so only being current protects it
+        self.assertEqual(self.kind(wt, current=wt), leftovers.CURRENT)
+
+    def test_main_checkout_and_missing_folder(self):
+        self.assertEqual(self.kind(self.repo), leftovers.MAIN)
+        wt = self.add("gone")
+        shutil.rmtree(wt, ignore_errors=True)
+        self.assertEqual(self.kind(wt), leftovers.MISSING)
+
+    def test_unknown_base_is_not_safe(self):
+        wt = self.add("nobase")
+        self.assertEqual(leftovers.classify_worktree(self.repo, wt, "no-such-branch"), leftovers.UNMERGED)
+
+    def test_removal_lines_only_for_ok_and_quoted(self):
+        ok = self.add("ok one")
+        dirty = self.add("dirty")
+        (dirty / "x.txt").write_text("x\n", encoding="utf-8")
+        cur = self.add("cur")
+        rows = leftovers.removable(self.repo, "main", current=cur, root=self.wts)
+        self.assertEqual({Path(p).name: k for k, p, _b in rows},
+                         {"ok one": "ok", "dirty": "dirty", "cur": "current"})
+        lines = leftovers.removal_lines(rows)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith('git worktree remove "') and lines[0].endswith('ok one"'))
+        text = leftovers.report(rows)
+        self.assertIn("1 ok, 1 dirty, 0 unmerged, 1 current", text)
+        self.assertNotIn("remove \"" + str(dirty), text)
+
+    def test_root_filter_skips_other_folders(self):
+        self.add("inside")
+        other = self.tmp / "elsewhere"
+        git(self.repo, "worktree", "add", "-q", "-b", "other", str(other))
+        rows = leftovers.removable(self.repo, "main", root=self.wts)
+        self.assertEqual([Path(p).name for _k, p, _b in rows], ["inside"])
+
+    def test_cli_prints_lines_and_removes_nothing(self):
+        wt = self.add("cli")
+        r = subprocess.run([sys.executable, str(HERE / "leftovers.py"), "--repo", str(wt), "--base", "main",
+                            "--current", str(self.add("me")), "--root", str(self.wts)],
+                           capture_output=True, text=True, check=True)
+        self.assertIn("git worktree remove", r.stdout)
+        self.assertIn("1 current", r.stdout)
+        self.assertTrue(wt.is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()
