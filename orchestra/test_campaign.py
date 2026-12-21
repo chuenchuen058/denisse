@@ -293,15 +293,20 @@ class RunnerCampaignTest(unittest.TestCase):
         out = {}
         th = threading.Thread(target=lambda: out.setdefault("r", self.R.tick()))
         th.start()
-        for _ in range(100):  # wait until the lane has started (its pid is in the lock)
-            try:
-                if "lane_pid" in json.loads(self.R.LOCK_FILE.read_text()):
-                    break
+        # Bounds are for a loaded machine: on the full suite this tick has outlived a 30 s join
+        # (master-health 21 Dec 2026), and teardown then deleted the repo under the live thread.
+        deadline = time.monotonic() + 120
+        started = False
+        while not started and th.is_alive() and time.monotonic() < deadline:
+            try:  # wait until the lane has started (its pid is in the lock)
+                started = "lane_pid" in json.loads(self.R.LOCK_FILE.read_text())
             except (OSError, ValueError):
                 pass
             time.sleep(0.1)
+        self.assertTrue(started, "the lane never started, so the pause would not test a running task")
         campaign.pause(self.R.REVIEW)
-        th.join(30)
+        th.join(300)
+        self.assertFalse(th.is_alive(), "the running task's tick never finished")
         self.assertEqual(out.get("r"), "PASS")  # the running task finished and merged
         self.assertTrue((self.repo / "done.txt").exists())
         os.environ.pop("FAKE_SLEEP")

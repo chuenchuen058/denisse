@@ -308,10 +308,20 @@ class WorkTest(Base):
     """'Show work awaiting review' (Codex review 2, 23 Nov 2026): each project with a repo says what
     its working tree holds (staged / unstaged / untracked, the branch, the upstream) and, opened,
     which files. Temporary repos only; git's own answers, except where a slow or missing git is made up."""
+    # The real git's timeout in these tests. The shipped timeout_s is for a responsive page; on
+    # the full suite, eight modules at a time, git status has taken longer than that (master-health
+    # 21 Dec 2026: "no answer in 5 s"), which reads as a wrong answer, not a slow one. The timeout
+    # path itself is test_a_slow_repo_costs_its_own_line_only, with the shipped value.
+    PATIENT_GIT_S = 120
+
     def setUp(self):
         super().setUp()
         self.git("init", "-q", "-b", "main")
         self.commit("First commit")
+
+    def projects(self, *entries, **over):
+        over.setdefault("work", dict(WORK, timeout_s=self.PATIENT_GIT_S))
+        super().projects(*entries, **over)
 
     def line(self, card=None) -> str:
         card = card if card is not None else self.card()
@@ -426,7 +436,8 @@ class WorkTest(Base):
                 self.assertEqual(k["timeout"], WORK["timeout_s"])
                 raise subprocess.TimeoutExpired(argv, k["timeout"])
             return real(argv, *a, **k)
-        self.projects({"key": "slow", "name": "Slow one", "roadmap": str(other), "repo": str(slow)}, self.demo())
+        self.projects({"key": "slow", "name": "Slow one", "roadmap": str(other), "repo": str(slow)}, self.demo(),
+                      work=WORK)
         with mock.patch.object(board.subprocess, "run", side_effect=run):
             card = self.card()
         slow_row, demo_row = card.split('<div class="proj"')[1:3]

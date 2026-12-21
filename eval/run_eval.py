@@ -254,6 +254,14 @@ def _fake_desktop(desk):
 FIXTURE_VAULT = ROOT / "eval" / "fixture_vault"
 
 
+def _copy_plain(src, dst):
+    """copytree's copy_function: shutil.copy2's own fallback path, without CopyFile2."""
+    import shutil
+    shutil.copyfile(src, dst)
+    shutil.copystat(src, dst)
+    return dst
+
+
 def _fixture_vault(which):
     """A case with `"vault": "fixture"` searches eval/fixture_vault -- tiny
     fake notes in the Atlas layout -- instead of his real vault, so the
@@ -283,7 +291,10 @@ def _fixture_vault(which):
     from tutor.conf import Paths as TutorPaths
     scratch = Path(tempfile.mkdtemp(prefix="denisse-eval-vault-"))
     copy = scratch / "vault"
-    shutil.copytree(FIXTURE_VAULT, copy)
+    # copyfile + copystat, not copy2: on Windows copy2 goes through CopyFile2, which has failed
+    # for every file with WinError 127 (master-health baseline, 21 Dec 2026) and Python only
+    # falls back from it on two other errors. Same bytes and times, no Win32 fast path.
+    shutil.copytree(FIXTURE_VAULT, copy, copy_function=_copy_plain)
     stack.enter_context(patch.object(tutor_chat, "PATHS", TutorPaths(vault=str(copy), state=str(scratch / "state"))))
     from learner import core as learner_core
     stack.enter_context(patch.object(learner_core, "STORE", scratch / "learner" / "model.json"))
