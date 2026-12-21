@@ -74,7 +74,7 @@ class EndToEnd(unittest.TestCase):
         return "f" * 40
 
     def tree(self):
-        return {str(p.relative_to(self.vault)): p.read_bytes()
+        return {p.relative_to(self.vault).as_posix(): p.read_bytes()  # "/" keys, so STAMPED matches on Windows
                 for p in pathlib.Path(self.vault).rglob("*") if p.is_file() and ".git" not in p.parts}
 
     def run_cmd(self, *argv):
@@ -110,6 +110,8 @@ class EndToEnd(unittest.TestCase):
         messages = [m for m, _ in self.commits]
         self.assertEqual(len(messages), 2, messages)  # the migration, then the ingest: one commit each
         self.assertIn(os.path.relpath(sidecar, self.vault).replace(os.sep, "/"), self.commits[0][1])
+        self.assertTrue(all(not r.startswith(("..", "/")) and not os.path.isabs(r)
+                            for _, rels in self.commits for r in rels))  # every commit names vault paths only
 
     def test_ingest_twice_changes_nothing_the_second_time(self):
         self.ingest()
@@ -162,6 +164,15 @@ class EndToEnd(unittest.TestCase):
         self.cards()
         after = {str(p): p.read_bytes() for p in FIXTURES.rglob("*") if p.is_file()}
         self.assertEqual(after, before)
+
+    def test_the_old_state_folder_is_only_read_never_written(self):
+        def snap():
+            return {str(p.relative_to(self.state)): p.read_bytes()
+                    for p in pathlib.Path(self.state).rglob("*") if p.is_file()}
+        before = snap()
+        self.ingest()
+        self.cards()
+        self.assertEqual(snap(), before)
 
 
 if __name__ == "__main__":
