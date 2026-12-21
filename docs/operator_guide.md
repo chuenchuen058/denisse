@@ -49,7 +49,10 @@ command blocks exists.
 A tick: tidy up dead locks and finished lanes, then pick the top runnable task (urgent
 first, your work before maintenance), make its worktree and start the session. When the
 session writes its report, the runner re-runs the gate, reviews, tests the combined tree,
-merges to master and pushes.
+merges to master and pushes. After each task it also removes task worktrees that hold
+nothing master lacks (clean, tip already on master), keeping their branches (`worktree_sweep`
+in `orchestra/config.json`). Dirty, unmerged (a squash-merged branch counts) and running ones
+stay; `orchestra\leftovers.py --root ..\denisse-wt` lists every worktree and why it stays.
 
 ## Daily commands
 

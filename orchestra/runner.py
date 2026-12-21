@@ -4424,6 +4424,41 @@ def running_tasks() -> set[str]:
     return out
 
 
+def sweep_worktrees(skip: set[str] | frozenset = frozenset()) -> list[str]:
+    """Remove the target's task worktrees that hold nothing master lacks (leftovers.classify_worktree
+    OK: clean, HEAD already on land_ref); their branches stay. Returns the folders removed.
+    Worktrees piled up (50+ by 21 Dec 2026) because only a PASS merged by this runner removed its
+    own; a branch landed later (merge_landed), or a parked run with no commits, kept its folder.
+    Never touched: a task named in `skip` (still running: swept after it ends), one in the queue,
+    a folder whose branch isn't review/<folder> (integration and master-health trees, a hand-made
+    checkout), and anything dirty or unmerged -- a squash-merged branch reads unmerged and stays.
+    Never raises: a sweep that fails is logged and the tick goes on."""
+    if not C["worktree_sweep"]:
+        return []
+    removed = []
+    try:
+        root = worktrees()
+        if not root.is_dir():
+            return []
+        queued = {p.stem for p in QUEUE.glob("*.md")}
+        rows = leftovers.removable(target().path, target().land_ref, root=root, timeout=C["git_timeout_s"])
+        for kind, path, branch in rows:
+            wt = Path(path)
+            if kind != leftovers.OK or wt.name in skip or wt.name in queued:
+                continue
+            if branch != f"{C['worktree_sweep_branch_prefix']}{wt.name}":
+                continue
+            remove_worktree(wt, branch, delete_branch=False)
+            if not wt.exists():
+                removed.append(wt.name)
+        if removed:
+            git("worktree", "prune", check=False)
+            log(C["worktree_sweep_log"].format(count=len(removed), names=", ".join(removed)))
+    except Exception as e:
+        log(f"worktree sweep skipped: {e!r}")
+    return removed
+
+
 def _record_crash(state: dict, task: Task, e: BaseException) -> None:
     """The runner raised while a task was dispatched: one counted attempt, like a lane that died,
     so the INFRA backoff and retry limit apply instead of an immediate re-dispatch."""
@@ -4761,7 +4796,9 @@ def _tick(dry_run: bool = False) -> str:
             if early:
                 return early
             timeout, ts, mtxt, run = _claim_attempt(task, state)
-        return _tick_run_claimed(task, state, ts, mtxt, timeout, run)
+        result = _tick_run_claimed(task, state, ts, mtxt, timeout, run)
+        sweep_worktrees(skip=running_tasks() - {task.slug})  # this tick's own task is finished
+        return result
     except Exception as e:
         if task is not None:  # dispatched, then the runner itself failed: count it, don't just re-dispatch
             _record_crash(state, task, e)

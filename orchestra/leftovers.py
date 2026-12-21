@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -165,3 +166,116 @@ def note_in_report(report: Path, line: str) -> None:
         else:
             lines.insert(end, f"- {line}")
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# -- worktree cleanup: which task worktrees can Chuen remove? ------------------------------------
+# Why (13 Dec 2026): an agent asked to remove 53 merged worktrees was refused by the guard hook
+# (the runner manages worktrees), so the step went to Chuen as prose. This lists them and prints
+# the exact lines for him; nothing here ever removes anything.
+OK, DIRTY, UNMERGED, CURRENT, MAIN, MISSING = "ok", "dirty", "unmerged", "current", "main", "missing"
+
+
+def list_worktrees(repo: Path, timeout: float = 60) -> list[dict]:
+    """[{path, branch, prunable}] from `git worktree list --porcelain`; the main checkout is first."""
+    r = _git(repo, timeout, "worktree", "list", "--porcelain")
+    if r.returncode != 0:
+        raise RuntimeError(f"git worktree list failed: {(r.stderr or r.stdout).strip()}")
+    out, one = [], None
+    for line in r.stdout.splitlines() + [""]:
+        word, _, rest = line.partition(" ")
+        if word == "worktree":
+            one = {"path": rest, "branch": "", "prunable": False}
+        elif one is None:
+            continue
+        elif word == "branch":
+            one["branch"] = rest.removeprefix("refs/heads/")
+        elif word == "prunable":
+            one["prunable"] = True
+        elif not line.strip():
+            out.append(one)
+            one = None
+    return out
+
+
+def _same_path(a, b) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def classify_worktree(repo: Path, wt: Path, base: str, current: Path | None = None,
+                      timeout: float = 60) -> str:
+    """One of OK (clean and every commit already on `base`: safe to remove), DIRTY (uncommitted
+    or untracked files), UNMERGED (commits `base` lacks), CURRENT (the worktree of the running
+    task, never removable), MAIN (the main checkout) or MISSING (folder gone; `git worktree prune`).
+    Checked in that order of danger: a worktree that is both dirty and unmerged reads DIRTY."""
+    if _same_path(wt, repo):
+        return MAIN
+    if current is not None and _same_path(wt, current):
+        return CURRENT
+    if not wt.is_dir():
+        return MISSING
+    st = _git(wt, timeout, "status", "--porcelain=v1", "--untracked-files=all")
+    if st.returncode != 0 or st.stdout.strip():  # unreadable counts as not safe
+        return DIRTY
+    # exit 0 = HEAD is an ancestor of base; 1 = not; anything else (bad base name) = not safe
+    anc = _git(wt, timeout, "merge-base", "--is-ancestor", "HEAD", base)
+    return OK if anc.returncode == 0 else UNMERGED
+
+
+def removable(repo: Path, base: str, current: Path | None = None, root: Path | None = None,
+              timeout: float = 60) -> list[tuple[str, str, str]]:
+    """[(class, path, branch)] for every worktree but the main checkout; with `root`, only those
+    directly inside that folder (the runner's own worktrees). `base` is resolved to a commit in
+    `repo` first: classify_worktree runs git inside each worktree, where a symbolic base such as
+    HEAD (the runner's land_ref for its own repo) would name that worktree's own tip and read OK.
+    A base that won't resolve is passed on as given, and every worktree then reads UNMERGED."""
+    r = _git(repo, timeout, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+    base = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else base
+    out = []
+    for w in list_worktrees(repo, timeout):
+        wt = Path(w["path"])
+        if root is not None and not _same_path(wt.parent, root):
+            continue
+        kind = classify_worktree(repo, wt, base, current, timeout)
+        if kind != MAIN:
+            out.append((kind, w["path"], w["branch"]))
+    return out
+
+
+def removal_lines(rows: list[tuple[str, str, str]]) -> list[str]:
+    """The `git worktree remove` line for each OK row, for Chuen to run from the main checkout.
+    Paths are double-quoted (a space is legal in them); no --force, so git itself still refuses
+    a worktree that turned dirty after the listing."""
+    return [f'git worktree remove "{path}"' for kind, path, _b in rows if kind == OK]
+
+
+def report(rows: list[tuple[str, str, str]]) -> str:
+    """Counts per class, the rows that are not OK with why, then the removal lines."""
+    kinds = [OK, DIRTY, UNMERGED, CURRENT, MISSING]
+    head = ", ".join(f"{sum(1 for r in rows if r[0] == k)} {k}" for k in kinds)
+    body = [f"# {kind}: {path}" for kind, path, _b in rows if kind != OK]
+    return "\n".join([f"# worktrees: {head}", *body, *removal_lines(rows)]) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import json
+    p = argparse.ArgumentParser(description="List removable Orchestra worktrees and print the "
+                                "`git worktree remove` lines (prints only; removes nothing).")
+    p.add_argument("--repo", default=".", help="any checkout of the repo (default: here)")
+    p.add_argument("--base", help="branch a worktree must be merged into (default: config default_branch)")
+    p.add_argument("--current", help="the running task's worktree, never listed as removable")
+    p.add_argument("--root", help="only worktrees directly inside this folder")
+    a = p.parse_args(argv)
+    here = Path(a.repo).resolve()
+    cfg = json.loads((Path(__file__).resolve().parent / "config.json").read_text(encoding="utf-8"))
+    base = a.base or cfg["default_branch"]
+    # the first listed worktree is the main checkout whichever worktree --repo points at
+    main_repo = Path(list_worktrees(here)[0]["path"])
+    current = Path(a.current).resolve() if a.current else None
+    root = Path(a.root).resolve() if a.root else None
+    sys.stdout.write(report(removable(main_repo, base, current, root)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
