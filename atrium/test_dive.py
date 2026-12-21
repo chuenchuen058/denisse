@@ -354,9 +354,14 @@ class BrowserTest(Setup, BrowserBase):
         self.on(tick_ms=50, away={"gap_ms": STALL_MS})
         with mock.patch.dict(TK, seconds=1, grace_s=0):
             page = self.go(390)  # and on a phone-wide page
+            # Keys typed before the box is enabled and focused go to the page ("f" is focus mode, which hid
+            # the card), and a starved browser had run the one second out before the box was ever enabled
+            # (gate, 21 Dec 2026): the clock is held until the answer is typed in, then let go.
+            page.evaluate(HOLD_CLOCK)
             page.click("button[data-dive-act=start]")
-            page.wait_for_selector("input[data-dive-answer]")
+            page.wait_for_selector("input[data-dive-answer]:enabled:focus")
             page.keyboard.type("half an ans")
+            page.evaluate(FREE_CLOCK)
             page.wait_for_selector(".dv-out.expired", timeout=10000)
             s = page.evaluate(STAGE)
         self.assertEqual(s["out"], TK["say"]["outcome"]["expired"])
