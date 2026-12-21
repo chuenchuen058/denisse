@@ -193,9 +193,11 @@ def main(argv=None) -> int:
     if a.print:
         print(section)
         return 0
-    readme_path.write_text(splice(readme, section, cfg), encoding="utf-8", newline="")
-    print(f"{cfg['readme']}: stats section written ({merges} merges)")
-    return 0
+    written = splice(readme, section, cfg)
+    readme_path.write_text(written, encoding="utf-8", newline="")
+    have = readme_merge_total(written, cfg)
+    print(f"{cfg['readme']}: stats section written; git: {merges} Orchestra PR merges; README: {have}")
+    return 0 if have == merges else 1
 
 
 if __name__ == "__main__":
