@@ -890,6 +890,11 @@ class PlannerTest(unittest.TestCase):
     SPEC = {"goal": "The tray is fixed.", "done_when": "the gate passes", "files": ["tray.py"], "gate": [],
             "risks": [], "decisions": [], "question": ""}
 
+    def last_planner_try(self):
+        """No planner answer files a draft only on the last try (atrium/test_autopilot_retry.py has the
+        tries before it, held and planned again next refill): make this refill that last try."""
+        self.cfg["autopilot_spec"] = {**self.cfg["autopilot_spec"], "max_planner_retries": 1}
+
     def gpu_busy_refill(self, claude, spec=None):
         """A refill with the GPU busy: the local model must not be asked; `claude` is the Claude
         planner's classify answer and `spec(prompt, cfg)` its spec answer (default SPEC). Never a
@@ -943,6 +948,7 @@ class PlannerTest(unittest.TestCase):
 
         def no_spec(prompt, cfg):
             raise RuntimeError("Claude planner calls used up for this refill")
+        self.last_planner_try()
         made = self.gpu_busy_refill(claude, spec=no_spec)
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertIn("no spec (planner: RuntimeError", made[0].read_text(encoding="utf-8"))
@@ -963,6 +969,7 @@ class PlannerTest(unittest.TestCase):
 
         def claude(c, cfg):
             raise AssertionError("no Claude call without allowance")
+        self.last_planner_try()
         made = self.gpu_busy_refill(claude)
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertTrue(any("GPU busy" in l and "80% busy" in l for l in self.logs), self.logs)
@@ -972,6 +979,7 @@ class PlannerTest(unittest.TestCase):
 
         def claude(c, cfg):
             raise RuntimeError("claude exited 1")
+        self.last_planner_try()
         made = self.gpu_busy_refill(claude)
         self.assertEqual(self.header(made[0], "Queue"), "draft")
         self.assertTrue(any("Claude planner could not classify" in l for l in self.logs), self.logs)

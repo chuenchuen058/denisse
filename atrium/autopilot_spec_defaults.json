@@ -1,0 +1,5 @@
+{
+  "_note": "Defaults for autopilot_spec keys (atrium/autopilot.py spec_setting) that orchestra/config.json's autopilot_spec does not set. A key set there wins. Kept here, not in orchestra/config_defaults.json, because orchestra/test_config.py requires every config_defaults key to equal config.json's, and config.json is Chuen's live file. max_planner_retries: failed spec-planner attempts (timeout, error, broken JSON) per Source-Key before the idea is filed as a draft; until then it is held and planned again next refill. respec_why: what orchestra/respec.py --apply puts on a re-planned draft's Planner line ({at}: when).",
+  "max_planner_retries": 3,
+  "respec_why": "auto: repo-only, gate runnable; spec re-planned {at} by orchestra/respec.py"
+}

@@ -104,6 +104,19 @@ file. A task with no gate block is never merged automatically.
 Approving a draft (yours, or one the producer wrote): open it in `.review/queue/`, check the
 evidence and gate still make sense, change `Queue: draft` to `Queue: auto`. That's all.
 
+A draft whose Planner line says `no spec (planner: ...)` is not a question for you: the spec
+planner timed out or errored. The autopilot now holds such an idea and plans it again next
+refill, filing the draft only after `autopilot_spec` `max_planner_retries` tries (default in
+`atrium/autopilot_spec_defaults.json`). For the ones already filed:
+
+```commands
+.venv\Scripts\python.exe orchestra\respec.py
+.venv\Scripts\python.exe orchestra\respec.py --apply
+```
+
+The first only lists them. `--apply` asks the planner again and turns a draft into `Queue: auto`
+only when the missing spec was its one draft reason and the new spec needs no decision of yours.
+
 Putting a parked task back:
 
 ```commands

@@ -62,7 +62,9 @@ decisions), which becomes the task body; a decision no note or repo file backs i
 an idea whose decisions are mostly GUESS becomes one question for Chuen (a draft titled with it,
 listed in hot.md "Waiting on Chuen") instead of a task to build. The planner is the local model when
 the classifier is, or the Claude planner when that answered instead (GPU busy; refill's `grill`
-injects one in tests); with no planner answer the task is a draft.
+injects one in tests). With no planner answer (timeout, error, broken JSON) the idea is held and planned
+again next refill, counted per Source-Key in .review/autopilot_planner_retries.json; after
+autopilot_spec max_planner_retries tries it is a draft. orchestra/respec.py re-plans such drafts.
 
 From every source, a line struck through (it starts with one of config autopilot_struck_open:
 ~~...~~ and the like) or marked done (a regex in autopilot_done_markers) is done, not work.
@@ -109,6 +111,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = "autopilot.json"
 FINAL = ("created", "dropped", "exists")  # statuses that block the same source line again
+PLANNER_RETRIES = "autopilot_planner_retries.json"
 
 
 @dataclass
@@ -801,8 +804,51 @@ def grill_one(c: Candidate, cls: dict, cfg: dict, grill, classify, gate: list[st
         return autopilot_spec.grill(c, cls, cfg, vault=vault, repo=repo, gate=gate, ask=grill), ""
     except Exception as e:  # noqa: BLE001 -- no spec: the task is a draft, logged
         why = f"{type(e).__name__}: {str(e)[:120]}"
-        log(f"AUTOPILOT planner could not write a spec for {c.key} ({why}); a draft")
+        log(f"AUTOPILOT planner could not write a spec for {c.key} ({why})")
         return None, sc["words"]["no_planner"].format(why=why)
+
+
+def spec_setting(cfg: dict, key: str):
+    """autopilot_spec[key], else atrium/autopilot_spec_defaults.json's (why it is there: its _note).
+    runner.validated fills top-level keys only, so a nested key config.json lacks has no other default."""
+    sc = cfg.get("autopilot_spec") or {}
+    if key in sc:
+        return sc[key]
+    return json.loads((Path(__file__).with_name("autopilot_spec_defaults.json")).read_text(encoding="utf-8"))[key]
+
+
+def load_planner_retries(review: Path) -> dict:
+    """Source-Key -> {"n": failed planner attempts, "why", "at"} (PLANNER_RETRIES under .review/)."""
+    try:
+        data = json.loads((Path(review) / PLANNER_RETRIES).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_planner_retries(review: Path, data: dict) -> None:
+    review = Path(review)
+    review.mkdir(parents=True, exist_ok=True)
+    tmp = review / (PLANNER_RETRIES + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, review / PLANNER_RETRIES)
+
+
+def planner_failed(review: Path, key: str, why: str, at: dt.datetime) -> int:
+    """Count one more failed planner attempt for this Source-Key; returns the count so far."""
+    data = load_planner_retries(review)
+    entry = data.get(key) if isinstance(data.get(key), dict) else {}
+    n = int(entry.get("n", 0)) + 1
+    data[key] = {"n": n, "why": why, "at": at.isoformat()}
+    _save_planner_retries(review, data)
+    return n
+
+
+def planner_settled(review: Path, key: str) -> None:
+    """The planner answered, or its last try filed a draft: the count starts again from nothing."""
+    data = load_planner_retries(review)
+    if data.pop(key, None) is not None:
+        _save_planner_retries(review, data)
 
 
 def task_headers(c: Candidate, cfg: dict) -> dict:
@@ -985,7 +1031,8 @@ def _creator(create):
 class _Run:
     """One refill's working state and its per-candidate steps. Built by refill(); its attributes are the
     refill's inputs (cfg, review, repo, vault, available, busy, log, classify, files_of, grill, prefer,
-    at, ledger, entries, create, same_title, claude_ok, room, draft_room, held, held_before) plus what it
+    at, ledger, entries, create, same_title, claude_ok, room, draft_room, held, held_before, rereadable:
+    the keys the sources gave, which come back next refill) plus what it
     makes: made, made_slugs, made_from, made_n, taken, load, outcome."""
 
     def __init__(self, **kw):
@@ -1094,6 +1141,8 @@ class _Run:
         cfg = self.cfg
         spec, no_spec = grill_one(c, cls, cfg, self.grill, self.classify, gate, self.vault, c_repo, self.log)
         spec_text, spec_state = "", ""
+        if no_spec and self.retry_planner(c, cls, no_spec):
+            return None
         if no_spec:  # the planner should have run and did not: never unattended without a spec
             auto, why_queue, spec_state = False, f"draft: {no_spec}" if auto else f"{why_queue}; {no_spec}", "none"
         elif spec is not None:
@@ -1109,7 +1158,30 @@ class _Run:
                 auto, spec_state = False, "waiting"
                 why_queue = cfg["autopilot_spec"]["words"]["waiting_why"].format(
                     guesses=spec["guesses"], decisions=len(spec["decisions"]))
+        if spec is not None:
+            planner_settled(self.review, c.key)
         return title, auto, why_queue, spec_text, spec_state
+
+    def retry_planner(self, c: Candidate, cls: dict, no_spec: str) -> bool:
+        """True = held for the next refill instead of filed. A planner that timed out, errored or gave
+        broken JSON is not a question for Chuen, yet as a draft nothing ever re-plans it (21 Dec 2026: 40
+        of 79 drafts were such, with the queue unrunnable). Only for a candidate the sources give again
+        next refill (an improvement-review idea is not re-read, so held it would be lost), and only
+        until config autopilot_spec max_planner_retries attempts; the last one files the draft."""
+        if c.key not in self.rereadable:
+            return False
+        tries = planner_failed(self.review, c.key, no_spec, self.at)
+        limit = int(spec_setting(self.cfg, "max_planner_retries"))
+        if tries >= limit:
+            planner_settled(self.review, c.key)
+            self.log(f"AUTOPILOT planner failed {tries} of {limit} times for {c.key}; a draft")
+            return False
+        why = f"held: {no_spec}; planner try {tries} of {limit}, again next refill"
+        self.log(f"AUTOPILOT {why} ({c.source} {c.where})")
+        # A fallback reading (no model answer) is not kept: the next refill asks the classifier again,
+        # else grill_one would see the fallback and never run the planner.
+        self.note(c, "held", why, **({} if cls.get("fallback") else {"cls": cls}))
+        return True
 
     def write(self, c: Candidate, cls: dict, title: str, lane: str, lane_why: str, gate: list, files: set,
               auto: bool, why_queue: str, spec_text: str, spec_state: str) -> None:
@@ -1244,7 +1316,8 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
     run = _Run(cfg=cfg, review=review, repo=repo, vault=vault, state=state, available=available, busy=busy,
                files_of=files_of, log=log, classify=classify, create=create, same_title=same_title, at=at,
                prefer=prefer, grill=grill, ledger=ledger, entries=entries, claude_ok=claude_ok, room=room,
-               draft_room=draft_room, held=src["held"], held_before=src["held_before"])
+               draft_room=draft_room, held=src["held"], held_before=src["held_before"],
+               rereadable={c.key for c in src["cands"]})
     run.process(src["cands"])
     if must and not run.made_n["auto"]:
         run.review_or_explain(rv, src["known"] | set(src["decided"]), src["reasons"], ask)
