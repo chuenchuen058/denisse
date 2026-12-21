@@ -78,7 +78,7 @@ Day-to-day operation: [docs/operator_guide.md](docs/operator_guide.md).
   (off by default) runs the tutor's daily dive of open prompts, and `/dive`
   plays the same dive full screen: an ocean that darkens with the depth, a
   countdown ring, and a sea creature for each tier
-  ([`atrium/dive.py`](atrium/dive.py)). The live page's four
+  ([`atrium/dive.py`](atrium/dive.py)). The live page's five
   themes and every size it uses (type scale, spacing, corners, motion) are
   config values (`live.board.theme` and `live.board.look`); the look follows
   an [unslop](https://x.com/heydamir) pass (Damir Sokolovsky, CC BY 4.0).
@@ -210,7 +210,7 @@ While it runs, the hub refreshes its snapshot tables by itself. It also restarts
 itself when its own code changes on disk: the new code is checked first, it waits
 until no button is being handled, and it does at most a few restarts per half hour.
 Coding loops are never touched. The page's "last updated" line shows the last
-refresh and the last restart. Intervals and limits are in `atrium/config.json`
+refresh and the last restart. Intervals and limits are in `atrium/config_defaults.json`
 under `live` → `upkeep`.
 
 If the hub is not running at all (after a crash or a reboot), Orchestra's runner
