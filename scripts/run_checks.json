@@ -1,5 +1,5 @@
 {
   "slowest_shown": 10,
   "module_ceiling_seconds": 300,
-  "_note": "A module slower than module_ceiling_seconds fails a --fast run (full runs only warn: the slow-marked orchestra modules legitimately take minutes). Per module, not per test: modules are plain scripts, so there is no common per-test hook. RUN_CHECKS_MODULE_CEILING_S overrides. 300 not 120: orchestra/test_power.py (not slow-marked) measured 105 s alone and 188-195 s inside a loaded --fast run on 20-21 Dec 2026."
+  "_note": "A module slower than module_ceiling_seconds fails a --fast run (full runs only warn: the slow-marked orchestra modules legitimately take minutes). Per module, not per test: modules are plain scripts, so there is no common per-test hook. RUN_CHECKS_MODULE_CEILING_S overrides. 300 not 120: orchestra/test_power.py (not slow-marked) measured 105 s alone and 188-260 s inside a loaded --fast run on 20-21 Dec 2026."
 }
