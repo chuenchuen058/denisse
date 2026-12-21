@@ -280,6 +280,9 @@ class RefillGrillTest(Base):
         self.assertEqual(self.refill(guess), [])  # the same idea: decided, and its question is queued
 
     def test_no_planner_answer_is_a_draft(self):
+        # once the retries are used up (atrium/test_autopilot_retry.py has the tries before that)
+        self.cfg["autopilot_spec"] = {**self.cfg["autopilot_spec"], "max_planner_retries": 1}
+
         def broken(prompt, cfg):
             raise ValueError("no answer")
         made = AP.refill(cfg=self.cfg, review=self.review, repo=self.repo, vault=self.vault, state={"tasks": {}},
