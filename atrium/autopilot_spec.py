@@ -44,7 +44,10 @@ def resolve(src: str, vault: Path | None, repo: Path) -> Path | None:
     """The file a decision cites (a vault-relative note, with or without .md or [[ ]], or a
     repo-relative file; a trailing :line is ignored), only if it exists inside its root."""
     s = str(src or "").strip().strip("`").strip()
+    link = s.startswith("[[")
     s = re.sub(r"^\[\[|\]\]$", "", s).split("|")[0].strip()
+    if link:  # [[note#heading]], as the vault_ideas context shows its notes: the note is the file
+        s = s.split("#")[0].strip()
     s = re.sub(r":\d+(?:-\d+)?$", "", s).replace("\\", "/").strip()
     if not s:
         return None
@@ -154,7 +157,7 @@ def grill(c, cls: dict, cfg: dict, *, vault: Path | None, repo: Path, gate: list
     ask = ask or model_ask
     prompt = str(sc["prompt"]).format(
         text=c.text, source=cfg.get("autopilot_source_names", {}).get(c.source, c.source), where=c.where,
-        context=c.context or "-", title=cls.get("title") or "-", files=", ".join(cls.get("files") or []) or "-",
+        context=c.context or "-", title=cls.get("title") or "-", files=", ".join(_list(cls.get("files"))) or "-",
         repo=c.repo or "-", gate="\n".join(gate) or "-", evidence=evidence(c, cls, cfg, vault, repo),
         max_decisions=int(sc.get("max_decisions", 5)),
         owner_kinds="; ".join(sc.get("owner_kinds") or []) or "-")

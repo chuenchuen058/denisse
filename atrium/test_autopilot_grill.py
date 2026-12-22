@@ -214,6 +214,21 @@ class SpecTest(Base):
         self.assertTrue(spec["waiting"])  # no done-when check: not buildable
         self.assertEqual(SP.waiting_title(spec, self.cfg), "Question for Chuen: Should it be per-device?")
 
+    def test_a_note_cited_as_a_wikilink_with_its_heading_backs(self):
+        # the vault_ideas context shows a note as [[note#heading]]; the planner cites it the same way
+        quote = "should follow the Windows theme setting"
+        spec = self.grill(self.answer(("Follow?", "yes", "[[hot#Active right now]]", quote),
+                                      ("Follow 2?", "yes", "[[hot#Active right now|the hot note]]", quote),
+                                      ("Follow 3?", "yes", "[[hot]]", quote)))
+        self.assertEqual([d["backed"] for d in spec["decisions"]], [True, True, True])
+        self.assertEqual(SP.resolve("[[../elsewhere#x]]", self.vault, self.repo), None)
+
+    def test_a_classifier_file_that_is_not_text_does_not_stop_the_spec(self):
+        self.cls = {"title": "Dark mode toggle", "files": ["atrium/live_page/app.js", None, 3]}
+        spec = self.grill(self.answer(self.BACKED))
+        self.assertIn("atrium/live_page/app.js", self.prompts[0])
+        self.assertFalse(spec["waiting"])
+
     def test_a_cited_file_outside_the_vault_and_repo_backs_nothing(self):
         outside = w(self.tmp, "elsewhere.md", "should follow the Windows theme setting")
         spec = self.grill(self.answer(("Follow?", "yes", str(outside), "should follow the Windows theme setting"),
