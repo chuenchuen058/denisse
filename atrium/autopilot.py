@@ -231,9 +231,6 @@ def _read(p: Path) -> str:
 def report_sections(text: str) -> dict:
     """RESULT and the NOT DONE / ODD blocks of a session report."""
     out, key = {}, None
-    first = (text.strip().splitlines() or [""])[0]
-    m = re.match(r"^RESULT:\s*(\w+)", first, re.I)
-    out["RESULT"] = m.group(1).upper() if m else ""
     for line in text.splitlines():
         h = re.match(r"^([A-Z][A-Z ]+):\s*(.*)$", line)
         if h:
@@ -241,6 +238,9 @@ def report_sections(text: str) -> dict:
             out[key] = h.group(2)
         elif key:
             out[key] += "\n" + line
+    # Consumers compare a status word, even when the section includes commentary.
+    m = re.search(r"^RESULT:[ \t]*(\w+)", text.lstrip(), re.I | re.M)
+    out["RESULT"] = m.group(1).upper() if m else ""
     return out
 
 

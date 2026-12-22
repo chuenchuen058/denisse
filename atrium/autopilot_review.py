@@ -404,9 +404,8 @@ def review_candidates(*, cfg: dict, review: Path, home: Path, vault, ledger: dic
         turns = ledger.setdefault("review_turns", {})
         turns[name] = turns.get(name, 0) + 1
         out = _as_candidates(tasks, label, name, how, cfg, gate_of, known)
-        if not out and how == "claude":  # Claude's ideas all taken: the facts still have some
-            out = _as_candidates(from_templates(facts, cfg), label, name, "templates", cfg, gate_of, known)
-        if not out and how == "templates":
+        if not out:  # no Claude answer, or its ideas all taken: the facts still have some
+            how = "templates"
             out = _as_candidates(from_templates(facts, cfg), label, name, how, cfg, gate_of, known)
         if out:
             reasons.append(f"review {label}: {len(out)} idea(s) ({how})")
