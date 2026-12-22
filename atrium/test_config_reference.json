@@ -4056,7 +4056,8 @@
     },
     "lane_card": {
      "bar_full_pct": 100,
-     "max_tasks": 2
+     "max_tasks": 2,
+     "show_all_slots": true
     },
     "limits": {
      "far_days": 7,
@@ -4860,6 +4861,7 @@
      "queued": "{n} queued",
      "resets": "resets {time}",
      "result_running": "running",
+     "slot_tag": "Slot {n}",
      "slots": "{busy} of {slots}",
      "state_down": "Unavailable",
      "state_free": "Free",
