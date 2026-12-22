@@ -524,10 +524,11 @@ class PlannerTest(unittest.TestCase):
         ship = {**shipped(), "autopilot_repo_docs": {}}
         self.assertEqual(set(ship["autopilot_sources"]) - set(ship["autopilot_sources_off"]),
                          {"projects", "inbox", "plans", "followups", "repo_plans", "next_steps", "waiting",
-                          "sessions", "vault_ideas", "goals"})
+                          "sessions", "vault_ideas", "goals", "maintenance"})
         (parked / "2026-11-08T0900-b.md").write_text("# B\n", encoding="utf-8")
         (parked / "2026-11-08T0900-b.why.txt").write_text("2026-11-08T09:30:00 FAIL: see report\n", encoding="utf-8")
-        self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"]},
+        self.assertEqual(AP.candidates(cfg={**ship, "autopilot_report_days": cfg["autopilot_report_days"],
+                                            "autopilot_maintenance_jobs": []},  # reports only here (MaintenanceTest)
                                        review=self.review, vault=None, state={}, at=AT), [])
 
     def test_parked_tasks_but_not_those_waiting_on_chuen(self):
@@ -805,7 +806,7 @@ class PlannerTest(unittest.TestCase):
                      self.PLAIN)
         self.inbox("Fix the tray")
         made = self.refill(autopilot_sources=list(shipped()["autopilot_sources"]), autopilot_max_per_hour=5,
-                           autopilot_repo_docs={})
+                           autopilot_repo_docs={}, autopilot_maintenance_jobs=[])  # vault sources only (MaintenanceTest)
         # Neither hot.md "Active right now" (status, off since 16 Dec: its "- other") nor Waiting on Chuen.
         self.assertEqual([p.read_text(encoding="utf-8").splitlines()[0] for p in made], ["# Fix the tray"])
         self.assertEqual({c.source for c in self.calls}, {"inbox"})
@@ -1085,7 +1086,8 @@ class PlannerTest(unittest.TestCase):
         (self.vault / "hot.md").write_text("# Hot\n\n## Active right now\n- Prep doc for Zhenting\n- Update CV link\n",
                                            encoding="utf-8")
         ship = {**shipped(), "autopilot_repo_docs": {}, "autopilot_gate": self.known_gate(),
-                "autopilot_goals": self.cfg["autopilot_goals"]}  # off: never the real Claude planner
+                "autopilot_goals": self.cfg["autopilot_goals"],  # off: never the real Claude planner
+                "autopilot_maintenance_jobs": []}  # hot.md only here (MaintenanceTest)
         self.assertNotIn("hot_active", {c.source for c in AP.candidates(cfg=ship, review=self.review, vault=self.vault,
                                                                         state={}, at=AT)})
         made = AP.refill(cfg=ship, review=self.review, repo=self.repo, vault=self.vault, state=self.state,
@@ -1192,6 +1194,81 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(order.count(""), 2)
         self.assertEqual(order[0], "mmia")  # MMIA highest
         self.assertNotIn("off", order)
+
+
+class MaintenanceTest(unittest.TestCase):
+    """The daily maintenance jobs (task 2026-12-21T0241): config autopilot_maintenance_jobs."""
+    setUp, classify, known_gate, header = PlannerTest.setUp, PlannerTest.classify, PlannerTest.known_gate, PlannerTest.header
+
+    JOBS = [{"key": "dead", "title": "Dead-code sweep", "spec": "Remove unused helpers.", "files": "**/*.py"},
+            {"key": "dupes", "title": "Merge duplicates", "spec": "Merge near-duplicate code.", "files": "atrium/*.py"}]
+
+    def mrefill(self, at=AT, busy=None, **cfg):
+        cfg = {"autopilot_sources": ["maintenance"], "autopilot_sources_off": [], "autopilot_maintenance_jobs": self.JOBS,
+               "autopilot_maintenance_repos": [""], "autopilot_gate": self.known_gate(), **cfg}
+        return AP.refill(cfg={**self.cfg, **cfg}, review=self.review, repo=self.repo, vault=self.vault, state=self.state,
+                         available=self.available, power={"ac": True}, busy=busy or {}, files_of=lambda t: set(),
+                         log=self.logs.append, classify=self.classify, at=at)
+
+    def titles(self, made):
+        return sorted(Path(p).read_text(encoding="utf-8").splitlines()[0] for p in made)
+
+    def test_shipped_config_lists_the_source_and_five_jobs(self):
+        ship = shipped()
+        self.assertIn("maintenance", ship["autopilot_sources"])
+        self.assertNotIn("maintenance", ship["autopilot_sources_off"])
+        self.assertEqual(len(ship["autopilot_maintenance_jobs"]), 5)
+        for job in ship["autopilot_maintenance_jobs"]:
+            self.assertTrue(job["key"] and job["title"] and job["spec"] and job["files"], job)
+
+    def test_each_job_at_most_once_a_day(self):
+        made = self.mrefill()
+        self.assertEqual(self.titles(made), ["# Maintenance 2026-11-09 denisse: Dead-code sweep",
+                                             "# Maintenance 2026-11-09 denisse: Merge duplicates"])
+        self.assertEqual({self.header(p, "Queue") for p in made}, {"auto"})
+        self.assertEqual(self.calls, [])  # the job text is the reading: no model call
+        self.assertEqual(self.state["maintenance"]["/dead"]["day"], "2026-11-09")
+        for p in made:  # the tasks finish and leave the queue
+            Path(p).unlink()
+        self.assertEqual(self.mrefill(at=AT + dt.timedelta(hours=3)), [])  # same day: not again
+        again = self.mrefill(at=AT + dt.timedelta(days=1))
+        self.assertEqual(self.titles(again), ["# Maintenance 2026-11-10 denisse: Dead-code sweep",
+                                              "# Maintenance 2026-11-10 denisse: Merge duplicates"])
+
+    def test_a_job_whose_last_task_is_queued_or_running_is_skipped(self):
+        made = {Path(p).stem: p for p in self.mrefill()}
+        dead = next(s for s in made if "dead-code" in s)
+        dupes = next(s for s in made if "merge-duplicates" in s)
+        Path(made[dupes]).unlink()  # dupes left the queue; dead is still queued
+        self.assertEqual(self.titles(self.mrefill(at=AT + dt.timedelta(days=1))),
+                         ["# Maintenance 2026-11-10 denisse: Merge duplicates"])
+        Path(made[dead]).unlink()  # dead left the queue but is running
+        self.assertEqual(self.mrefill(at=AT + dt.timedelta(days=2), busy={dead: set()}, autopilot_maintenance_jobs=self.JOBS[:1]),
+                         [])
+
+    def test_job_text_comes_from_config(self):
+        jobs = [{**self.JOBS[0], "title": "Prune the attic", "spec": "Sweep the attic clean."}]
+        made = self.mrefill(autopilot_maintenance_jobs=jobs, autopilot_maintenance_title="Daily {title} ({day})")
+        self.assertEqual(self.titles(made), ["# Daily Prune the attic (2026-11-09)"])
+        body = Path(made[0]).read_text(encoding="utf-8")
+        self.assertIn("Sweep the attic clean.", body)
+        self.assertIn("**/*.py", body)  # the rules name the files glob it may touch
+
+    def test_off_in_sources_off(self):
+        self.assertEqual(self.mrefill(autopilot_sources_off=["maintenance"]), [])
+        self.assertNotIn("maintenance", self.state)
+
+    def test_a_job_parked_twice_stops_being_offered(self):
+        parked = self.review / "parked"
+        parked.mkdir()
+        for s in ("2026-11-07T0100-a", "2026-11-08T0100-b"):
+            (parked / f"{s}.md").write_text("# x\n", encoding="utf-8")
+        self.state["maintenance"] = {"/dead": {"day": "2026-11-08", "slugs": ["2026-11-07T0100-a", "2026-11-08T0100-b"]}}
+        self.assertEqual(self.titles(self.mrefill()), ["# Maintenance 2026-11-09 denisse: Merge duplicates"])
+        self.assertEqual(len(self.mrefill(at=AT + dt.timedelta(days=1), autopilot_maintenance_park_limit=0)), 1)
+
+    def test_caps_still_apply(self):
+        self.assertEqual(len(self.mrefill(autopilot_max_per_refill=1)), 1)
 
 
 # ---------------------------------------------------------------- the runner
