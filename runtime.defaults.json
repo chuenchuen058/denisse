@@ -1,5 +1,5 @@
 {
-  "_about": "Defaults for standing_instructions.py, conversation.py and runtime_status.py (AGENTS.md Rule 0). Don't edit this file to change a value: copy the key into config.json under settings.runtime (same nesting) and change it there. runtime_config.py checks every value against the one here -- same type, numbers above 0, templates using only the {fields} used here -- and a bad one logs a line and falls back to this default.",
+  "_about": "Defaults for standing_instructions.py, conversation.py, runtime_status.py and reply_preferences.py (AGENTS.md Rule 0). Don't edit this file to change a value: copy the key into config.json under settings.runtime (same nesting) and change it there. runtime_config.py checks every value against the one here -- same type, numbers above 0, templates using only the {fields} used here -- and a bad one logs a line and falls back to this default.",
   "standing_instructions": {
     "_jobs": "The jobs a fresh tray starts with (memory/standing_instructions.json takes over once it exists). Ids are the code's: task_review, project_review, downloads.",
     "jobs": [
@@ -79,6 +79,31 @@
       "safe": "Safe to restart: yes",
       "unsafe": "Safe to restart: no -- {reasons}",
       "reason_separator": "; "
+    }
+  },
+  "reply_preferences": {
+    "_about": "reply_preferences.py: his standing instructions on how to reply. max_items: the oldest goes when a new one arrives past this, so a wrong one can't pile up unseen. max_chars: one instruction, not an essay -- the prompt pays for every word, every turn. remove_ignore_words: words in a 'forget that one about ...' request that don't count towards matching a saved preference. actions: the words the reply_preference tool's `action` argument may use for remove and for list; anything else adds. wording: what the tool returns ({text} a preference, {error} the OS error, {saved} the saved ones joined by saved_separator) and the block added to the system prompt (prompt, with {items} one `item` line per preference).",
+    "max_items": 12,
+    "max_chars": 200,
+    "remove_ignore_words": ["that", "this", "the", "one", "forget", "preference", "rule", "about"],
+    "actions": {
+      "remove": ["remove", "forget", "delete", "drop"],
+      "list": ["list", "show"]
+    },
+    "wording": {
+      "empty": "Nothing to save: the preference was empty.",
+      "duplicate": "Already noted: {text}",
+      "save_failed": "Error: couldn't save that preference ({error}). Tell him it wasn't saved.",
+      "added": "Noted, and I'll follow it from now on: {text}",
+      "none_to_remove": "There are no saved reply preferences to remove.",
+      "no_match": "No saved preference matches that. Saved: {saved}",
+      "saved_separator": "; ",
+      "update_failed": "Error: couldn't update the preferences file ({error}).",
+      "removed": "Forgot: {text}",
+      "none_saved": "No reply preferences saved.",
+      "listing": "Reply preferences, oldest first:\n{items}",
+      "prompt": "Standing instructions from Chuen about how to reply -- follow every one, every time, without mentioning them:\n{items}",
+      "item": "- {text}"
     }
   }
 }
