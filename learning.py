@@ -129,7 +129,8 @@ def configure(path=None) -> dict:
     global CONFIG, LEARNED_FILE, _TOOL_FAILURE, _ADMITS_FAILURE, _CORRECTION, CLAIMS_DONE, _THANKS
     path = path or os.environ.get(CONFIG_ENV_VAR) or CONFIG_FILE
     CONFIG = json_config.load("learning", path, DEFAULTS_FILE, extra=_extra_checks)
-    LEARNED_FILE = os.path.join(BASE_DIR, *CONFIG["learned_file"].replace("\\", "/").split("/"))
+    # Relative to this checkout; an absolute path is used as it is.
+    LEARNED_FILE = os.path.normpath(os.path.join(BASE_DIR, CONFIG["learned_file"].replace("\\", "/")))
     # Tool results that mean the call did not do what was asked.
     _TOOL_FAILURE = _BUILDERS["tool_failure"][1](CONFIG["tool_failure"])
     # A reply that owns up to a failure.
@@ -157,6 +158,8 @@ def split_turns(history: list) -> list:
     everything Denisse did before the next one."""
     turns = []
     for m in history:
+        if not isinstance(m, dict):
+            continue  # a hand-edited or damaged entry; the rest still counts
         role = m.get("role")
         if role == "user":
             turns.append({"user": m.get("content") or "", "tools": [], "results": [], "reply": "",
