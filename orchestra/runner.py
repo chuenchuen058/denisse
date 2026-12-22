@@ -1505,6 +1505,25 @@ def git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.C
                           errors="replace", timeout=C["git_timeout_s"], check=check)
 
 
+_DIFF_FILES: dict = {}  # (repo, range) -> files; see changed_files()
+
+
+def forget_changed_files() -> None:
+    """Drop changed_files()'s memory: call where a branch or the landing ref may have moved."""
+    _DIFF_FILES.clear()
+
+
+def changed_files(rng: str) -> list[str]:
+    """`git diff --name-only <rng>` in the target's main checkout, asked once per range until
+    forget_changed_files(): one PASS asked the same `master...branch` four times (risk, the
+    touched-files note, the clash check before testing and again under the merge lock). Cleared
+    at the start of every tick and of every PASS's after-work, and before integrate() redoes."""
+    key = (str(TARGET.path) if TARGET else "", rng)  # TARGET: another repo while its task runs; else the home repo
+    if key not in _DIFF_FILES:
+        _DIFF_FILES[key] = git("diff", "--name-only", rng, check=False).stdout.split()
+    return list(_DIFF_FILES[key])
+
+
 def is_link(p: Path) -> bool:
     return p.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(p))
 
@@ -1625,7 +1644,7 @@ def dirty_clash(branch: str) -> list[str]:
         return []
     dirty = {l[3:].strip().strip('"') for l in
              git("status", "--porcelain", "--untracked-files=no").stdout.splitlines() if l.strip()}
-    touched = set(git("diff", "--name-only", f"{t.land_ref}...{branch}", check=False).stdout.split())
+    touched = set(changed_files(f"{t.land_ref}...{branch}"))
     return sorted(dirty & touched)
 
 
@@ -1768,7 +1787,7 @@ def _never_commit_park(branch: str, t) -> str | None:
     never_commit: scan data and the like), refused whatever the gate says; else None."""
     if not t.never_commit:
         return None
-    banned = repos.never_commit_hits(git("diff", "--name-only", f"{t.land_ref}...{branch}", check=False).stdout.split(),
+    banned = repos.never_commit_hits(changed_files(f"{t.land_ref}...{branch}"),
                                      t.never_commit)
     if not banned:
         return None
@@ -1848,6 +1867,8 @@ def integrate(task: Task, branch: str, rec: dict, on_merged=None, before_land=No
     judged = None  # the diff before_land last cleared, as merge_diff_digest
     for _ in range(2):  # master moved while testing -> redo once, then park
         rec["tries"] += 1
+        if rec["tries"] > 1:
+            forget_changed_files()  # master moved while testing
         base = git("rev-parse", t.land_ref).stdout.strip()
         rec.update(base=base, commit=None, checks=[])
         try:
@@ -1916,7 +1937,7 @@ def risk(branch: str, rng: str | None = None) -> str | None:
     """Why this branch's diff (vs master) needs a reviewer, or None if it doesn't. `rng` is the
     diff to judge instead of HEAD...branch (a merge-only run: <master>..<tested merge commit>)."""
     rng = rng or f"{target().land_ref}...{branch}"
-    files = git("diff", "--name-only", rng, check=False).stdout.split()
+    files = changed_files(rng)
     pats = C["review_risky_patterns"]
     hits = [f for f in files if any(re.search(p, f) for p in pats)]
     lines = 0
@@ -2913,6 +2934,7 @@ def _guarded_after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path
     # killed the tick with no log line and no state change, so the task was dispatched again while
     # its finished branch still stood -- then hit the retry limit with its PASS never merged.
     progress = {"stage": "gate"}
+    forget_changed_files()  # this PASS's branch is final now; earlier answers were about older commits
     try:
         return _after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded, progress)
     except Exception as e:
@@ -3275,7 +3297,7 @@ def _after_pass(task: Task, state: dict, ts: dict, entry: dict, wt: Path, branch
     progress["stage"] = "integration"
     ts.pop("push", None)
     integ: dict = {}
-    touched = set(git("diff", "--name-only", f"{target().land_ref}...{branch}", check=False).stdout.split())
+    touched = set(changed_files(f"{target().land_ref}...{branch}"))
     merge = integrate(task, branch, integ, on_merged=lambda: _push_merged(task, state, ts, entry, report, integ, progress),
                       before_land=before_land)
     ts["integration"] = entry["integration"] = integ
@@ -3442,6 +3464,7 @@ def merge_only(task: Task, state: dict, ts: dict) -> str:
     ts["history"].append(entry)
     ts.update(last_end=entry["end"], last_result="PASS")
     progress = {"stage": "gate"}
+    forget_changed_files()  # this PASS's branch is final now; earlier answers were about older commits
     try:
         return _after_pass(task, state, ts, entry, wt, branch, report, [], True, progress, park_unmerged=True)
     except Exception as e:
@@ -4764,6 +4787,7 @@ def _tick(dry_run: bool = False) -> str:
     if gamemode.is_on(REVIEW):
         return _tick_game_mode(dry_run)
     _tick_prepare(dry_run)
+    forget_changed_files()
     state = load_state()
     tasks = route(load_queue(), state)  # each task's lane, picked now (lane_pick)
     if dry_run:
