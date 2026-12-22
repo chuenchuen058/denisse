@@ -23,9 +23,18 @@
                          them in their day notes (any other args: python -m atrium.import_chats)
 """
 import argparse
+import datetime as dt
 import sys
 
 from . import conf, context, credits, snapshot
+
+
+def _day(s: str) -> dt.date:
+    """--week's value; a date that cannot be read is argparse's usage error, not a traceback."""
+    try:
+        return dt.date.fromisoformat(s)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a YYYY-MM-DD date: {s!r}") from None
 
 
 def main(argv=None) -> int:
@@ -45,7 +54,7 @@ def main(argv=None) -> int:
     dg.add_argument("--since", type=float, default=None, metavar="HOURS")
     dg.add_argument("--dry", action="store_true")
     dg.add_argument("--weekly", action="store_true")
-    dg.add_argument("--week", default=None, metavar="YYYY-MM-DD")
+    dg.add_argument("--week", default=None, type=_day, metavar="YYYY-MM-DD")
     dg.add_argument("--morning", action="store_true")
     dg.add_argument("--results", action="store_true")
     hs = sub.add_parser("hub-save"); hs.add_argument("file")
@@ -66,13 +75,10 @@ def main(argv=None) -> int:
         if a.morning:
             print(digest.morning(dry=a.dry))
         elif a.results:
-            import datetime as dt
             from . import results
-            print(results.run(dry=a.dry, week=dt.date.fromisoformat(a.week) if a.week else None))
+            print(results.run(dry=a.dry, week=a.week))
         elif a.weekly or a.week:
-            import datetime as dt
-            week = dt.date.fromisoformat(a.week) if a.week else None
-            print(digest.weekly(dry=a.dry, week=week))
+            print(digest.weekly(dry=a.dry, week=a.week))
         else:
             print(digest.run(since_hours=a.since, dry=a.dry))
         return 0
