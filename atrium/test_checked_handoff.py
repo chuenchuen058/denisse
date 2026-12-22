@@ -80,3 +80,75 @@ class OnlyLeadingPaths(unittest.TestCase):
             (repo / "a.json").write_text("{}", encoding="utf-8")
             checks = ch.file_checks(draft(files="- `a.json` - new `some_block` block\n"), repo, ch.cfg())
             self.assertEqual([ok for ok, _ in checks], [True])
+
+
+class GitFacts(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false"]
+        subprocess.run([*git, "init", "-q"], cwd=self.repo, check=True)
+        for name in ("alpha.py", "beta.py"):
+            (self.repo / name).write_text("x = 1\n", encoding="utf-8")
+        subprocess.run([*git, "add", "."], cwd=self.repo, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "first"], cwd=self.repo, check=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def dirty_line(self, c):
+        return [t for _, t in ch.git_facts(self.repo, c)][-1]
+
+    def test_the_first_changed_file_keeps_its_whole_name(self):
+        # " M alpha.py" is the output's first line: stripping the output cut the name to "lpha.py"
+        for name in ("alpha.py", "beta.py"):
+            (self.repo / name).write_text("x = 2\n", encoding="utf-8")
+        c = ch.cfg()
+        self.assertEqual(self.dirty_line(c), c["labels"]["dirty"].format(n=2, files="alpha.py, beta.py", more=""))
+
+    def test_a_status_that_cannot_be_read_is_a_failed_check_not_a_file_list(self):
+        c = dict(ch.cfg(), git_status_args=["status", "--no-such-flag"])
+        facts = ch.git_facts(self.repo, c)
+        self.assertEqual([ok for ok, _ in facts], [True, False])
+        self.assertNotIn("uncommitted file(s)", facts[-1][1])
+        self.assertNotEqual(facts[-1][1], c["labels"]["clean"])
+
+
+class Sections(unittest.TestCase):
+    def test_a_comment_in_a_code_block_is_not_a_heading(self):
+        got = ch.sections("## Next step\nRun:\n```bash\n# from the repo root\npytest\n```\nthen push\n## Goal\ng\n")
+        self.assertEqual(sorted(got), ["goal", "next step"])
+        self.assertIn("# from the repo root", got["next step"])
+        self.assertTrue(got["next step"].endswith("then push"))
+
+    def test_a_heading_given_twice_keeps_both_bodies(self):
+        got = ch.sections("## Files\n- `a.py`\n## Goal\ng\n## Files\n- `b.py`\n")
+        self.assertIn("a.py", got["files"])
+        self.assertIn("b.py", got["files"])
+
+
+class Main(unittest.TestCase):
+    def test_a_draft_that_cannot_be_read_exits_2(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = ch.main(["--project", "demo", "--draft", str(Path(d) / "gone.md"), "--cwd", d])
+        self.assertEqual(code, 2)  # 1 would say "saved, a check failed"
+        self.assertIn("gone.md", out.getvalue())
+
+    def test_a_message_outside_the_console_codepage_still_prints(self):
+        import io
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            raw = io.BytesIO()
+            console = io.TextIOWrapper(raw, encoding="cp1252")  # a Windows console's default
+            with mock.patch.object(ch, "save", return_value=(1, "`gone→.py` NOT FOUND")), \
+                    mock.patch("sys.stdout", console):
+                draft_file = Path(d) / "draft.md"
+                draft_file.write_text(draft(), encoding="utf-8")
+                code = ch.main(["--project", "demo", "--draft", str(draft_file), "--cwd", d])
+                console.flush()
+        self.assertEqual(code, 1)
+        self.assertIn("gone→.py", raw.getvalue().decode("utf-8"))
