@@ -24,6 +24,7 @@ Not wired into the tray or the brain's tools yet: this is the engine.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -35,6 +36,8 @@ import json_config
 CONFIG_ENV_VAR = "DENISSE_MEETING_MODE_CONFIG"
 CONFIG_FILE = Path(__file__).with_name("meeting_mode.json")
 DEFAULTS_FILE = Path(__file__).with_name("meeting_mode.defaults.json")
+
+log = logging.getLogger("denisse.meeting_mode")
 
 IDLE, ASKING, CONSENTED, RECORDING, SAVED = "idle", "asking", "consented", "recording", "saved"
 
@@ -119,6 +122,7 @@ class Meeting:
         self.consented_at = None
         self.started_at = None
         self._timer = None
+        self._stop_lock = threading.Lock()
 
     # -- consent -----------------------------------------------------------
     def request(self, title: str = "", people=()) -> str:
@@ -169,26 +173,39 @@ class Meeting:
         return banner
 
     def _auto_stop(self):
-        if self.state == RECORDING:
+        try:
             self.stop()
+        except ConsentError:
+            pass  # stopped by hand just as the limit ran out
+        except Exception:
+            # On the timer's thread there is nobody to raise to.
+            log.exception("meeting %r hit its time limit but could not be saved", self.title)
 
     def stop(self) -> Path:
-        """End the recording, transcribe, summarise and write the note. Returns its path."""
-        if self.state != RECORDING:
-            raise ConsentError("no meeting is being recorded")
+        """End the recording, transcribe, summarise and write the note. Returns its path.
+
+        The audio is the only copy of the meeting until it is transcribed, so a
+        failed transcription leaves it on disk (and raises). A failed summary
+        still writes the note, with the transcript and no summary."""
+        # The limit timer and the user can both call this; only one may pass.
+        with self._stop_lock:
+            if self.state != RECORDING:
+                raise ConsentError("no meeting is being recorded")
+            self.state = SAVED
         if self._timer is not None:
             self._timer.cancel()
-        self.state = SAVED  # set first: a second stop (timer + user) can't run this twice
         audio = self.recorder.stop()
+        transcript = (self.transcriber(audio) or "").strip()
+        if audio and not self.cfg["recording"]["keep_audio"]:
+            try:
+                os.remove(audio)
+            except OSError:
+                pass
         try:
-            transcript = (self.transcriber(audio) or "").strip()
             result = self.summariser(transcript, self.title) if transcript else {}
-        finally:
-            if audio and not self.cfg["recording"]["keep_audio"]:
-                try:
-                    os.remove(audio)
-                except OSError:
-                    pass
+        except Exception:
+            log.exception("meeting %r: the summary failed; saving the transcript without one", self.title)
+            result = {}
         return self.write_note(transcript, result)
 
     # -- notes -------------------------------------------------------------
