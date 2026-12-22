@@ -88,6 +88,72 @@ class AtriumTest(unittest.TestCase):
         self.assertEqual(len(list((self.v / "Calendar" / "Sessions").rglob("*.md"))), 1)  # one note per session
         self.assertIn("session abcdef12 in denisse saved", handoff.path().read_text(encoding="utf-8"))
 
+    def _capture(self, folder="", asks=6):
+        """(the reloaded capture module, a Stop event for a transcript of `asks` asks)."""
+        from atrium import capture, handoff
+        importlib.reload(handoff); cap = importlib.reload(capture)
+        cap.CAPTURE_EVERY_TOKENS = 100  # 400 bytes
+        t = self.v / folder / "t.jsonl"
+        w(self.v, t.relative_to(self.v), "".join(
+            json.dumps({"type": "user", "message": {"role": "user", "content": f"please fix the tray bug number {i}"}}) + "\n"
+            for i in range(asks)))
+        return cap, {"session_id": "abcdef1234", "transcript_path": str(t), "cwd": "C:/x/denisse", "hook_event_name": "Stop"}
+
+    def test_capture_skips_transcript_lines_that_are_not_records(self):
+        cap, ev = self._capture()
+        t = Path(ev["transcript_path"])
+        t.write_text('3\n[1, 2]\n"words"\nnull\n{"type": "user", "message": "not an object"}\n'
+                     + t.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(len(cap.digest(t)["asks"]), 6)
+
+    def test_capture_reads_the_hook_json_as_utf8_whatever_the_console_codepage(self):
+        import io
+        from unittest import mock
+        cap, ev = self._capture(folder="café")
+        raw = json.dumps(dict(ev, hook_event_name="PreCompact"), ensure_ascii=False).encode("utf-8")
+        with mock.patch("sys.stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252")):  # Windows' default
+            self.assertEqual(cap.main(), 0)
+        self.assertEqual(len(list((self.v / "Calendar" / "Sessions").rglob("*abcdef12.md"))), 1)
+
+    def test_capture_keeps_a_record_another_session_saved_meanwhile(self):
+        from unittest import mock
+        cap, ev = self._capture()
+        other = {"bytes": 9, "started": "2026-12-01T10:00", "note": None}
+        real = cap.digest
+
+        def digest(tp):  # a parallel session's hook finishes while this one parses its transcript
+            w(self.v, cap.STATE.relative_to(self.v), json.dumps({"other-session": other}))
+            return real(tp)
+
+        with mock.patch.object(cap, "digest", digest):
+            self.assertTrue(cap.handle(ev).startswith("saved"))
+        state = json.loads(cap.STATE.read_text(encoding="utf-8"))
+        self.assertEqual(state["other-session"], other)
+        self.assertIn("abcdef1234", state)
+
+    def test_capture_state_that_is_not_an_object_is_started_again(self):
+        cap, ev = self._capture()
+        w(self.v, cap.STATE.relative_to(self.v), "[]")
+        self.assertTrue(cap.handle(ev).startswith("saved"))
+        self.assertIn("abcdef1234", json.loads(cap.STATE.read_text(encoding="utf-8")))
+
+    def test_capture_state_is_replaced_whole_or_not_at_all(self):
+        from unittest import mock
+        cap, ev = self._capture()
+        before = json.dumps({"other-session": {"bytes": 9, "started": "2026-12-01T10:00", "note": None}})
+        w(self.v, cap.STATE.relative_to(self.v), before)
+        with mock.patch.object(cap.os, "replace", side_effect=PermissionError("held by a sync client")):
+            with self.assertRaises(PermissionError):
+                cap.handle(ev)
+        self.assertEqual(cap.STATE.read_text(encoding="utf-8"), before)
+        self.assertEqual([p.name for p in cap.STATE.parent.iterdir()], [cap.STATE.name])  # no temp file left
+
+    def test_capture_counts_a_rewritten_transcript_from_its_start(self):
+        cap, ev = self._capture(asks=40)
+        self.assertTrue(cap.handle(ev).startswith("saved"))
+        cap, ev = self._capture(asks=10)  # rewritten shorter, still past the threshold on its own
+        self.assertTrue(cap.handle(ev).startswith("saved"))
+
     def test_credits_flags_untagged_decisions(self):
         bad = self.cr.check()
         self.assertEqual(len(bad), 1)
