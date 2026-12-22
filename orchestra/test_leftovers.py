@@ -355,5 +355,56 @@ class NotDoneListTest(unittest.TestCase):
         self.assertNotIn("not tracked", text)
 
 
+FIXTURES = HERE / "fixtures" / "not_done"
+PARTIAL_ITEMS = ["Backfill the list from the real report archive on Chuen's machine",
+                 "refused: git push origin HEAD:master"]
+TIMEOUT_ITEMS = ["Move the theme picker to the new tab", "Re-run the gate after the split"]
+
+
+class RecordNotDoneTest(unittest.TestCase):
+    """The runner's hook (record_not_done): one report's text in, its items added to the list."""
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.out = self.repo / SHIPPED["not_done_file"]
+        self.partial = (FIXTURES / "partial.report.md").read_text(encoding="utf-8")
+        # A lane killed mid-write: its report has no RESULT line, only the runner's verdict says TIMEOUT.
+        self.timeout = (FIXTURES / "timeout.report.md").read_text(encoding="utf-8")
+
+    def record(self, rid, text, result=None):
+        return leftovers.record_not_done(self.repo, SHIPPED, rid, text, result)
+
+    def test_partial_and_timeout_reports_add_every_item(self):
+        self.assertEqual([i for _r, i in self.record("t-partial", self.partial, "PARTIAL")], PARTIAL_ITEMS)
+        self.assertEqual([i for _r, i in self.record("t-timeout", self.timeout, "TIMEOUT")], TIMEOUT_ITEMS)
+        self.assertEqual(leftovers.read_not_done(self.out),
+                         [("t-partial", i) for i in PARTIAL_ITEMS] + [("t-timeout", i) for i in TIMEOUT_ITEMS])
+
+    def test_timeout_needs_the_runner_verdict(self):
+        self.assertEqual(self.record("t-timeout", self.timeout), [], "no RESULT line and no verdict: not counted")
+        self.assertFalse(self.out.exists())
+
+    def test_a_rerun_adds_nothing_twice_and_keeps_what_is_there(self):
+        self.out.parent.mkdir(parents=True)
+        self.out.write_text(leftovers.render_not_done([("older", "an item from an earlier run")]), encoding="utf-8")
+        self.record("t-partial", self.partial, "PARTIAL")
+        before = self.out.read_text(encoding="utf-8")
+        self.assertEqual(self.record("t-partial", self.partial, "PARTIAL"), [], "the same report again")
+        self.assertEqual(self.out.read_text(encoding="utf-8"), before)
+        self.assertEqual(leftovers.read_not_done(self.out),
+                         [("older", "an item from an earlier run")] + [("t-partial", i) for i in PARTIAL_ITEMS])
+        # the archive backfill after the runner already recorded a report adds nothing twice either
+        review = self.repo / ".review"
+        (review / "parked").mkdir(parents=True)
+        (review / "parked" / "t-partial.report.md").write_text(self.partial, encoding="utf-8")
+        self.assertEqual(leftovers.write_not_done(review, self.repo, SHIPPED), [])
+
+    def test_other_results_add_nothing(self):
+        for result in ("PASS", "FAIL", "NO_REPORT"):
+            self.assertEqual(self.record("t", self.partial, result), [], result)
+        self.assertFalse(self.out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

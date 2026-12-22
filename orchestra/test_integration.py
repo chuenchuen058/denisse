@@ -198,6 +198,26 @@ class IntegrationTest(unittest.TestCase):
         self.assertFalse(any(p.name.endswith("--integration") for p in self.R.WORKTREES.iterdir()),
                          "integration worktree cleaned up")
 
+    def test_partial_and_timeout_reports_add_their_not_done_items_to_the_list(self):
+        fixtures = HERE / "fixtures" / "not_done"
+        listed = self.repo / self.R.C["not_done_file"]
+        runs = [("nd-partial", "ran", "partial.report.md", "PARTIAL"),
+                ("nd-timeout", "TIMEOUT", "timeout.report.md", "TIMEOUT")]
+        for slug, outcome, fixture, want in runs:
+            task, wt, branch = self.worked(slug, {f"{slug}.txt": "x"})
+            shutil.copyfile(fixtures / fixture, self.R.REPORTS / f"{slug}.md")
+            st = self.R.load_state()
+            self.assertEqual(self.R.finish(task, st, wt, branch, outcome, 1, self.R.main_checkout_status()), want)
+            self.R.save_state(st)
+        self.assertEqual(self.R.leftovers.read_not_done(listed), [
+            ("nd-partial", "Backfill the list from the real report archive on Chuen's machine"),
+            ("nd-partial", "refused: git push origin HEAD:master"),
+            ("nd-timeout", "Move the theme picker to the new tab"),
+            ("nd-timeout", "Re-run the gate after the split")])
+        self.assertTrue((self.R.PARKED / "nd-partial.md").exists(), "the PARTIAL is parked as before")
+        self.assertFalse((self.R.PARKED / "nd-timeout.md").exists(), "the TIMEOUT is retried as before")
+        self.assertIn("NOT DONE nd-timeout: 2 item(s) added", self.R.LOG_FILE.read_text(encoding="utf-8"))
+
     def test_master_is_fast_forwarded_to_the_tested_merge_commit(self):
         result, ts = self.finish(*self.worked("ff", {"done.txt": "x"}))
         self.assertEqual(result, "PASS")
