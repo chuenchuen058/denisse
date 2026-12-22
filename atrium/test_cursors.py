@@ -181,7 +181,7 @@ class CursorsTest(unittest.TestCase):
                   new=[".review/report.md", "atrium/__pycache__/live.cpython-312.pyc", "stray.pyc",
                        ".venv/lib.py", "runner.log", "keep/me.py"])
         self.assertEqual(sorted(f["path"] for f in self.where()["files"]), ["README.md", "keep/me.py"])
-        self.cfg["live"]["cursors"]["use_runner_ignores"] = False  # .venv/ was the runner's rule, not ours
+        self.cfg["live"]["cursors"]["use_runner_ignores"] = False  # .venv/ is the runner's rule, not ours
         self.cfg["live"]["cursors"]["ignore"].append("keep/*")
         self.write_cfg()
         self.cur._cache.clear()

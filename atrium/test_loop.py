@@ -4,8 +4,8 @@ The Loop card (atrium/ROADMAP.md "Claude Code loop control", Chuen 18 Nov 2026; 
 each project's Claude Code loop read from its .claude-loop/loop.log and newest session log. The
 state from sample loop.log text (building, between sessions, sleeping until the reset, stopped at
 the limit, stopped, roadmap done, never run), checked against the loop's process (alive however
-quiet, a confirmed unexpected exit, a clean stop, or not checkable: "Verify loop liveness",
-Codex review 20 Nov 2026; the process list is always a made-up one); the card's row; the Start / Stop buttons (off unless the config turns them on, the
+quiet, a confirmed unexpected exit, a clean stop, or not checkable: "Verify loop liveness";
+the process list is always a made-up one); the card's row; the Start / Stop buttons (off unless the config turns them on, the
 page's token, Start opens the config's command line, Stop only writes the STOP file) and their
 POST route. Temp .review, temp vault and a temp repo, a fixed clock (noon, 15 Jun 2026); no real
 loop is read, nothing is started."""
@@ -211,7 +211,7 @@ class StateTest(unittest.TestCase):
 
 class LivenessStateTest(unittest.TestCase):
     """The log's last line against what the process list said (atrium/ROADMAP.md "Verify loop
-    liveness", Codex review 20 Nov 2026): alive, confirmed gone, or not checkable."""
+    liveness"): alive, confirmed gone, or not checkable."""
 
     QUIET = NOW + dt.timedelta(minutes=C["quiet_min"])
 
@@ -908,7 +908,7 @@ class ButtonsTest(ButtonBase):
 
 
 class SerializeTest(ButtonBase):
-    """"Serialize loop controls" (Codex review, 20 Nov 2026): one press per repo at a time, a Start
+    """"Serialize loop controls": one press per repo at a time, a Start
     pending until its loop shows, a STOP file put back when the launch fails."""
 
     def setUp(self):

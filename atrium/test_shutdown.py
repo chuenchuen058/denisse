@@ -1,10 +1,10 @@
 """python -m unittest atrium.test_shutdown -v
 
-Bound hub shutdown and serialize restart admission (atrium/ROADMAP.md, Codex review 3, 25 Nov
-2026): a browser's idle HTTP/1.1 keep-alive connection kept LiveServer.server_close() waiting on
+Bound hub shutdown and serialize restart admission (atrium/ROADMAP.md): a
+browser's idle HTTP/1.1 keep-alive connection kept LiveServer.server_close() waiting on
 its handler thread for ever, so Restart hub never started the new hub; and a write could enter
 between Restart's busy check and the server stopping. Here, through a real loopback server: an
-idle keep-alive no longer holds the close (nor the relaunch), an open event stream ends, a write
+idle keep-alive does not hold the close (nor the relaunch), an open event stream ends, a write
 already let in finishes before the close returns, a write arriving while the restart decides is
 refused (never run) and the restart refuses while another write is in flight; idle connections
 end after idle_s; the POST body cap is config. No coding loop is touched; the token still guards

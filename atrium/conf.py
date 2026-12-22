@@ -13,7 +13,7 @@ block is config.json's laid over the defaults file's (layered()), by one of two 
 (overlay()). The defaults file is held the same way as config.json: once per thread inside
 held(), fresh on every call outside it, so the next build sees an edit to either file. Every
 module asks here; none reads the defaults file or lays one block over another itself (ROADMAP
-'Centralize configuration overlays', Codex 23 Nov 2026).
+'Centralize configuration overlays').
 """
 from __future__ import annotations
 
@@ -164,7 +164,7 @@ def _deep(base, top):
 
 def _flat(base, top) -> dict:
     """top's keys over base's, one level; notes dropped. A top that is not an object (a broken
-    block) raises TypeError, as it always did, so the card that reads it says so."""
+    block) raises TypeError, so the card that reads it says so."""
     base, top = base or {}, top or {}
     if not isinstance(top, dict) or not isinstance(base, dict):
         raise TypeError(f"config block is {type(top if not isinstance(top, dict) else base).__name__}, not an object")
@@ -206,7 +206,7 @@ def layered(default_at: tuple[str, ...], config_at: tuple[str, ...],
     """config.json's block at config_at laid over the defaults file's at default_at (overlay()).
 
     The defaults block is {} when the file or any key on the way is missing. config.json is
-    walked strictly up to its last key (a config with no "live" -> "board" fails as before); the
+    walked strictly up to its last key (a config with no "live" -> "board" fails); the
     last key may be missing, empty or null (an older config copy): the defaults then stand."""
     base = _at(defaults(), default_at)
     node = load()

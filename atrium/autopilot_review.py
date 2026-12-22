@@ -1,9 +1,7 @@
 """Where the autopilot finds work once the vault's lists are used up (task 2026-12-16T0001; Chuen,
 16 Dec 2026: "why nothing was queued ... don't tell me it ran out of ideas"; "there's always
 improvements"). On 15 Dec 23:00-23:58 every slot sat idle with Claude at 95% of its five-hour
-window while parked reports held seven written NOT DONE steps. (Written as atrium/autopilot_ideas.py
-on that branch; landed under this name on 16 Dec 2026 because master's autopilot_ideas.py is the
-vault-ideas source and the Inbox home, task 2026-12-16T1340.)
+window while parked reports held seven written NOT DONE steps.
 
 Sources (each a name in config autopilot_sources, read by atrium/autopilot.py candidates()):
   followups   the NOT DONE list of a PARTIAL / TIMEOUT report (config autopilot_followups: the

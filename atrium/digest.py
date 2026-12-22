@@ -13,8 +13,8 @@ line, nothing is written. Sources, wording, order, limits and the state file liv
 atrium/config.json ("digest"); nothing from the vault is written to the repo.
 
 weekly() (python -m atrium digest --weekly; the hourly task runs it after the digest) writes
-one entry per project of the Projects card (live.board.roadmaps.projects) per finished week
-(Codex review, 23 Nov 2026): the roadmap items ticked that week, the scope added or dropped,
+one entry per project of the Projects card (live.board.roadmaps.projects) per finished week:
+the roadmap items ticked that week, the scope added or dropped,
 the blockers still open and the next unchecked item, all read from the roadmap's own git
 history (the version before the week against the week's versions), with the commits that
 ticked or added each one; the repo's commits; its Claude Code loop's sessions (loop.log); the
@@ -262,7 +262,7 @@ def run(since_hours: float | None = None, dry: bool = False, repo: Path | None =
     return msg + (f" (not committed: {out['error']})" if out["error"] else "")
 
 
-# -- weekly project digests (Codex review, 23 Nov 2026) --------------------
+# -- weekly project digests --------------------------------------------------
 def _wc() -> dict | None:
     """digest.weekly, or None when an older config copy has no such block."""
     return _c().get("weekly")
@@ -704,7 +704,7 @@ def weekly(dry: bool = False, repo: Path | None = None, vault: Path | None = Non
         weeks=", ".join(s.strftime(c["week_format"]) for s in weeks))
 
 
-# -- the autopilot's night, in the morning (task 2026-12-16T1300) ----------
+# -- the autopilot's night, in the morning --------------------------------
 def _task_file(review: Path, slug: str) -> tuple[Path | None, Path | None]:
     """(the task file, its report) wherever the runner moved it: queue, parked or an archive day folder."""
     for d in [review / "queue", review / "parked"] + sorted((review / "archive").glob("*"), reverse=True):

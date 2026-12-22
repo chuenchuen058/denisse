@@ -1,5 +1,4 @@
-"""Each card's own sources and how old they are (atrium/ROADMAP.md "Expose each source's freshness",
-Codex review 20 Nov 2026).
+"""Each card's own sources and how old they are (atrium/ROADMAP.md "Expose each source's freshness").
 
 The header's "last updated hh:mm" is when the board was last built; a card built a minute ago can
 still show a state.json the runner last wrote days ago. So every card the config maps gets one

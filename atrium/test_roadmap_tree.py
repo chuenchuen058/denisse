@@ -1,5 +1,5 @@
 """The tree's "roadmap" group: a project's ROADMAP.md checklist as Building now / Up next / Done.
-Building now is only the item a running loop session is on (Codex review, 20 Nov 2026); the loop's
+Building now is only the item a running loop session is on; the loop's
 state is always a made-up one here."""
 import datetime as dt
 import tempfile
@@ -79,14 +79,14 @@ class RoadmapTree(unittest.TestCase):
             self.assertEqual([i["title"] for i in board.roadmap_items(self.group(p))],
                              ["URGENT - lag and scenery trim", "Gadgets", "API keys"])
             self.assertEqual([i["title"] for i in board.roadmap_items(dict(self.group(p), title_lead=""))],
-                             ["URGENT", "Gadgets", "API keys"])  # without the setting: the old reading
+                             ["URGENT", "Gadgets", "API keys"])  # without title_lead: the title ends at the first separator
 
     def test_missing_file_is_empty(self):
         self.assertEqual(board.roadmap_items(self.group(Path(tempfile.gettempdir()) / "no-such-roadmap.md")), [])
 
 
 class WindowsText(unittest.TestCase):
-    """Roadmaps as Windows writes them (Codex review, 20 Nov 2026): a BOM before a first-line item,
+    """Roadmaps as Windows writes them: a BOM before a first-line item,
     CRLF line ends, a non-ASCII folder named through %VARS%, and bytes that are not UTF-8; and the
     tree keeps its other branches when one roadmap cannot be read."""
     WORDS = board.roadmaps_cfg()["words"]

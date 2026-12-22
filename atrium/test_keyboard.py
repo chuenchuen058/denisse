@@ -1,7 +1,7 @@
 """python -m unittest atrium.test_keyboard -v
 
-Keyboard-only use of the live page (atrium/ROADMAP.md "Complete keyboard navigation", Codex
-review 20 Nov 2026): task rows and hot.md bullets are reached by Tab and pressed by the
+Keyboard-only use of the live page (atrium/ROADMAP.md "Complete keyboard navigation"):
+task rows and hot.md bullets are reached by Tab and pressed by the
 configured activate keys (a bullet still asks first), the Keys button and keys.help open the
 keyboard help in the drawer, the open drawer is a dialog that keeps Tab inside it and gives focus
 back on close, no shortcut fires while typing in an editable field, and a live update that

@@ -229,7 +229,7 @@ class ConfigDrivesAtrium(unittest.TestCase):
 
 
 # -- one place for the defaults file and laying blocks over it (ROADMAP 'Centralize configuration
-# overlays', Codex 23 Nov 2026) -----------------------------------------------------------
+# overlays') -----------------------------------------------------------
 # every block a module reads over the defaults file: (module, reader, defaults path)
 LAYERED = (("loop", "cfg", ("live", "board", "loop")), ("board", "needs_cfg", ("live", "board", "needs")),
            ("board", "allowance_cfg", ("live", "board", "allowance")), ("board", "today_cfg", ("live", "board", "today")),
@@ -254,11 +254,11 @@ class OverlayTest(unittest.TestCase):
         top = {"words": {"b": "b!", "_n": "note"}, "legend": {"ok": 9}, "work": {"words": {"v": 2}}}
         out = conf.overlay(base, top, ("words", "work", "work.words", "work.codes"))
         self.assertEqual(out["words"], {"a": "A", "b": "b!"})
-        self.assertEqual(out["legend"], {"ok": 9})  # not named: top's whole, as before
+        self.assertEqual(out["legend"], {"ok": 9})  # not named: top's whole
         self.assertEqual(out["work"], {"n": 1, "words": {"w": 1, "v": 2}, "codes": {}})
         self.assertEqual(conf.overlay(base, None, ())["legend"], base["legend"])  # an empty top: the defaults
         with self.assertRaises(TypeError):
-            conf.overlay(base, ["broken"], ("words",))  # a broken block says so, as it did
+            conf.overlay(base, ["broken"], ("words",))  # a broken block says so
         with self.assertRaises(TypeError):
             conf.overlay(base, {"words": "broken"}, ("words",))
 
@@ -331,7 +331,7 @@ class LayeredTest(unittest.TestCase):
         self.assertEqual(freshness.cfg(), conf.overlay({}, self.cfg["live"]["board"]["freshness"]))
         self.def_path.write_text("[1, 2]", encoding="utf-8")  # not an object: the same
         self.assertEqual(board.needs_cfg(), {})
-        self.cfg["live"].pop("board")  # a config with no board at all fails as before
+        self.cfg["live"].pop("board")  # a config with no board at all fails
         self.write()
         with self.assertRaises(KeyError):
             board.needs_cfg()

@@ -572,7 +572,7 @@ LAYOUT_PAGE_KEYS = ("on", "default_width", "columns", "row_px", "fill", "spans",
 
 def layout_cfg() -> dict:
     """ "live" -> "board" -> "layout": how the cards pack on the page (app.js pack; ROADMAP 'too
-    much blank space', 25 Nov 2026) and how the stat tiles that say nothing collapse. config.json's
+    much blank space') and how the stat tiles that say nothing collapse. config.json's
     block laid over atrium/config_defaults.json "live" -> "board" -> "layout" dict by dict."""
     return conf.layered(("live", "board", "layout"), ("live", "board", "layout"))
 
@@ -588,8 +588,8 @@ FOCUS_PAGE_KEYS = ("storage_key", "override", "cards", "rows", "keep", "pick", "
 
 
 def focus_cfg() -> dict:
-    """ "live" -> "board" -> "focus": the study focus view (ROADMAP 'Add a study focus view', Codex
-    23 Nov 2026). config.json's keys laid over atrium/config_defaults.json "live" -> "board" -> "focus"
+    """ "live" -> "board" -> "focus": the study focus view (ROADMAP 'Add a study focus view').
+    config.json's keys laid over atrium/config_defaults.json "live" -> "board" -> "focus"
     (rows and words key by key)."""
     return conf.layered(("live", "board", "focus"), ("live", "board", "focus"), ("rows", "words"))
 
@@ -765,7 +765,7 @@ def _top(x: dict, b: dict) -> tuple[list, dict, str]:
 def _do_next_card(x: dict, b: dict, problems: dict):
     """The Do next card's builder; reads the suggestions once into x["do_next"]."""
     # the Do next card's inputs, each guarded: a bad parked reason or a dead model check
-    # costs the card those inputs (and says so), never the build (Codex review, 20 Nov 2026)
+    # costs the card those inputs (and says so), never the build
     try:
         up = _cached("ollama", b["local"]["cache_s"], _ollama) is not None
     except Exception:  # noqa: BLE001 -- read as the model being down
@@ -778,7 +778,7 @@ def _do_next_card(x: dict, b: dict, problems: dict):
             problems.setdefault("do_next", []).append(b["words"]["cant_needs"].format(why=type(exc).__name__))
 
     # the suggestions are read once: the Do next card shows them, the Today card lists the
-    # ones with a due date (Codex review, 20 Nov 2026); a failure is the Do next card's line
+    # ones with a due date; a failure is the Do next card's line
     from . import suggest  # the Do next card: atrium/suggest.py
     try:
         x["do_next"], do_err = suggest.current(x["now"], needs, model_up=up), None

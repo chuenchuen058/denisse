@@ -1,6 +1,6 @@
 """python -m unittest atrium.test_tail -v
 
-Bounded growing-log reads (atrium/ROADMAP.md "Bound growing-log reads", Codex review 20 Nov 2026):
+Bounded growing-log reads (atrium/ROADMAP.md "Bound growing-log reads"):
 snapshot.tail reads only the end of a log, in snapshot.tail chunk_bytes steps and never more than
 max_bytes, keeps only the lines asked for and only cache_files answers, and says when its window
 held fewer whole lines than asked rather than passing that off as the whole tail. Rotation,
@@ -248,7 +248,7 @@ class CacheBoundTest(TailBase):
         for _key, kept in snapshot._tail_cache.values():
             self.assertEqual(len(kept.lines), 3)
             self.assertEqual(kept.read, 0)
-        self.assertNotIn(str(paths[0]), snapshot._texts)  # the whole text is not kept any more
+        self.assertNotIn(str(paths[0]), snapshot._texts)  # the whole text is not kept
 
     def test_a_used_answer_stays_while_others_go(self):
         paths = [self.write(f"f{i}.log", f"{i}\n") for i in range(5)]

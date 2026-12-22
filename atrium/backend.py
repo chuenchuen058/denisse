@@ -1,16 +1,16 @@
-"""Is the hub running the code on disk? (atrium/ROADMAP.md "Detect outdated backend code", Codex 23 Nov 2026)
+"""Is the hub running the code on disk? (atrium/ROADMAP.md "Detect outdated backend code")
 
 live.page_stamp makes an open tab reload when app.js changes, but the Python behind /data is
-whatever was imported when the server started: after new code landed, a tab ran the new app.js
-against the old Python, and /data lacked the keyboard block and every card's source line, with
-nothing on the page saying why. Here:
+whatever was imported when the server started: after new code lands, a tab can run the new
+app.js against the old Python, whose /data lacks what the page expects, with nothing on the page
+saying why. Here:
 
 - Identity: each module the hub has imported from the config's roots (tests skipped), as the size
   and mtime of its file when the server started, or when it was first seen imported after that.
 - view(): which of those files differ on disk now (stat only, at most every check_s). Any: the
   page says the hub needs a restart and names them. The page files are one generation per run
   (live.Assets: read at start, served from memory), so app.js and /data are always one version;
-  page files changed on disk since are named here too (Codex review 3, 25 Nov 2026).
+  page files changed on disk since are named here too.
 - request() / relaunch(): the page's Restart hub button (a POST with the page's token). Refused
   while a loop's Start or Stop is being handled, a Start the hub launched has not shown yet, or
   another write is in flight; else the server stops, closes its socket, starts the same command
@@ -177,7 +177,7 @@ def request(body: dict, server) -> dict:
     Admission is one step under the server's write lock (live.LiveServer.counting, the lock every
     POST takes to count itself in): no other write in flight, no loop control pending, then
     draining is set, so a write arriving a moment later is refused instead of slipping in after
-    the check (Codex review 3, 25 Nov 2026). This POST is itself one of server.inflight."""
+    the check. This POST is itself one of server.inflight."""
     c = cfg()
     r, w = c.get("restart") or {}, c["words"]
     if not r.get("on"):
@@ -194,7 +194,7 @@ def request(body: dict, server) -> dict:
 
     def stop():
         time.sleep(float(r["delay_s"]))
-        server.shutdown()  # serve_forever returns; live.serve closes the socket, then relaunch()
+        server.shutdown()  # serve_forever returns; live.run closes the socket, then relaunch()
 
     threading.Thread(target=stop, name="atrium-hub-restart", daemon=True).start()
     return {"ok": True, "said": w["restarting"]}

@@ -2,8 +2,7 @@
 
 Shared by the hub app (scripts/atrium_app.pyw, when Chuen opens it) and Orchestra's runner
 (orchestra/runner.py atrium_live_step, every tick), so both look at the same address the same
-way and start the same command. Ported on 26 Nov 2026 from the parked branch
-review/2026-11-15T1407-atrium-hub-orchestra-restarts-the-live-server-when.
+way and start the same command.
 
 Two questions, on purpose:
 - listening(): does anything accept a connection on the hub's address? The runner asks this

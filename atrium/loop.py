@@ -7,7 +7,7 @@ stopped / roadmap done, the item it is on and for how long, the last actions of 
 session and how many sessions started today.
 
 A log only says what the loop last wrote, so whether the loop is still there is asked of the
-running processes (Codex review, 20 Nov 2026): a process whose command line runs the loop's
+running processes: a process whose command line runs the loop's
 script for this repo (config "process"). Three answers, kept apart: the process is there (the
 loop is live however quiet its log is, and Start is refused), it is not (a log that ends without
 a stop line is a confirmed unexpected exit; one that ends with a stop line is a clean stop), or
@@ -19,7 +19,7 @@ Two buttons, off unless the config turns them on, through live.py's POST guard a
 per-run token (as atrium/run_claude.py): Start opens the config's command line in a new console
 window, Stop writes the STOP file the loop looks for before each session. Nothing here ever
 kills a process. Presses for one repo (by its canonical path, whatever key names it) are taken
-one at a time (Codex review, 20 Nov 2026), and a Start that launched is remembered as pending
+one at a time, and a Start that launched is remembered as pending
 until the process list shows the loop (or its command exits, or buttons.pending_s runs out):
 until then the card reads starting_state and a second Start is refused, however slow the new
 loop is to write its first line. A STOP file Start had to clear is put back when the launch
@@ -629,7 +629,7 @@ def _freeze(v):
 
 
 class Observations:
-    """One board build's view of the loops (Codex review, 23 Nov 2026): status() is asked once
+    """One board build's view of the loops: status() is asked once
     per canonical repo (repo_key), whichever card asks first, and every later card gets that same
     frozen answer, so a loop that starts or stops while the page is being built cannot read
     "building" on one card and "exited" on the next. A repo that could not be read raises the

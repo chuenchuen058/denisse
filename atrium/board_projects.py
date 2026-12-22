@@ -1,6 +1,6 @@
 """The Projects card (hot.md) and the roadmaps card: each project's roadmap,
-last commit and working-tree status: split out of atrium/board.py, which re-exports
-every name here, so board.<name> works as before. Behaviour unchanged.
+last commit and working-tree status: part of the board, kept out of atrium/board.py, which
+re-exports every name here, so board.<name> works too.
 
 What still lives in board (its helpers, config readers and reads, the clock as B.dt) is
 looked up on it at call time as B.<name>, so a test that patches board.<name> reaches
@@ -51,7 +51,7 @@ def read_roadmap(g: dict) -> dict:
     "unreadable" (it could not be opened or decoded; why says how, with no file text). The path goes
     through _path (~ and %VARS%, relative = this checkout); it is decoded as g's encoding / errors
     (roadmaps.parse: utf-8-sig drops the BOM Windows editors write, which kept a first-line item from
-    matching), and CRLF / lone CR read as LF (Codex review, 20 Nov 2026). Which item is being built
+    matching), and CRLF / lone CR read as LF. Which item is being built
     is not read here: it is what a running loop's session says it is on (roadmap_activity)."""
     out = {"items": [], "error": None, "why": ""}
     rc = roadmaps_cfg()
@@ -231,7 +231,7 @@ def last_commit(repo: Path) -> dict | None:
     return B._cached(key, g["cache_s"], lambda: B._git_commit(repo, g))
 
 
-# -- work awaiting review: the repo's working tree (ROADMAP 'Show work awaiting review', Codex 23 Nov) --
+# -- work awaiting review: the repo's working tree (ROADMAP 'Show work awaiting review') --
 def parse_status(out: str) -> dict:
     """`git status --porcelain=v2 --branch -z` read: {oid, branch (None = detached), upstream (None =
     none set), ahead, behind (None = not known: no upstream, or one git cannot find), files: [{path,
@@ -321,7 +321,7 @@ def work_status(repo: Path, paths: list | None = None) -> dict:
     if hit and age < wk["min_s"] and hit[1][0] != marks:
         # moved too soon after the last read: the old answer now, and a read owed at hit + min_s.
         # The Hub has already taken the new fingerprint, so without this nothing asks again until
-        # its refresh_s (Codex review 3, 25 Nov 2026); work_due() tells it when.
+        # its refresh_s; work_due() tells it when.
         _work_due[key] = hit[0] + wk["min_s"]
         return hit[1][1]
     if hit and (age < wk["min_s"] or (hit[1][0] == marks and age < wk["cache_s"])):
@@ -464,7 +464,7 @@ def project_row(p: dict, c: dict, x: dict) -> str:
             continue
         if l.get("newest_first"):
             rows.reverse()
-        listed = rows[:l["max"]]  # (was `shown`, which then no longer held the row's item for a later list)
+        listed = rows[:l["max"]]  # not `shown`: that still holds the row's item for a later list
         more = len(rows) - len(listed)
         head = w["list_head"].format(label=l["label"], n=len(rows))
         body = ("".join(f'<div class="lg"><span class="x">{B.e(B._cut(r["title"], c["item_chars"]))}</span></div>'
