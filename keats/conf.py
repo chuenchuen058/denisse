@@ -25,6 +25,8 @@ def inside(root, relative, config):
     root = Path(root).resolve()
     path = (root / relative).resolve()
     parts = path.relative_to(root).parts
-    if not parts or set(parts) & set(config["paths"]["never_write"]):
+    # Compared as Windows opens them: ".GIT" and ".git." are the same folder as ".git".
+    banned = {name.casefold() for name in config["paths"]["never_write"]}
+    if not parts or any(part.rstrip(" .").casefold() in banned for part in parts):
         raise ValueError("Unsafe vault path: " + str(relative))
     return path

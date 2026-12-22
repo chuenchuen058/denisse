@@ -36,10 +36,7 @@ def task_xml(config, repo=None, now=None, user=None):
     child(principal, "LogonType", "InteractiveToken")
     child(principal, "RunLevel", "LeastPrivilege")
     settings = child(task, "Settings")
-    for key, value in {"MultipleInstancesPolicy": "IgnoreNew", "DisallowStartIfOnBatteries": "true",
-                       "StopIfGoingOnBatteries": "true", "StartWhenAvailable": "true",
-                       "RunOnlyIfNetworkAvailable": "true", "Enabled": "true",
-                       "ExecutionTimeLimit": c["execution_limit"]}.items():
+    for key, value in {**c["settings"], "ExecutionTimeLimit": c["execution_limit"]}.items():
         child(settings, key, value)
     action = child(child(task, "Actions", Context="Author"), "Exec")
     child(action, "Command", str(repo / c["python"]))
