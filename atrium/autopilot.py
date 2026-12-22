@@ -108,6 +108,7 @@ import re
 import shlex
 import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -888,12 +889,20 @@ def load_planner_retries(review: Path) -> dict:
         return {}
 
 
+def _write_state(path: Path, data: dict) -> None:
+    # Separate writers must never share a staging file. Windows requires closing it before replacement.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
 def _save_planner_retries(review: Path, data: dict) -> None:
-    review = Path(review)
-    review.mkdir(parents=True, exist_ok=True)
-    tmp = review / (PLANNER_RETRIES + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, review / PLANNER_RETRIES)
+    _write_state(Path(review) / PLANNER_RETRIES, data)
 
 
 def planner_failed(review: Path, key: str, why: str, at: dt.datetime) -> int:
@@ -975,10 +984,7 @@ def load_ledger(review: Path) -> dict:
 def save_ledger(review: Path, ledger: dict, at: dt.datetime, keep_days: int) -> None:
     cutoff = (at - dt.timedelta(days=keep_days)).isoformat()
     ledger["entries"] = [e for e in ledger["entries"] if str(e.get("at", "")) >= cutoff]
-    review.mkdir(parents=True, exist_ok=True)
-    tmp = review / (LEDGER + ".tmp")
-    tmp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
-    os.replace(tmp, review / LEDGER)
+    _write_state(review / LEDGER, ledger)
 
 
 def _since(entries: list, at: dt.datetime, delta: dt.timedelta, status: str, auto: bool | None = None) -> int:
@@ -1423,10 +1429,7 @@ def idle_since(review: Path, idle: bool, at: dt.datetime) -> dt.datetime | None:
     now = (before or at.isoformat()) if idle else None
     if now != before:
         ledger["idle_since"] = now
-        review.mkdir(parents=True, exist_ok=True)
-        tmp = review / (LEDGER + ".tmp")
-        tmp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
-        os.replace(tmp, review / LEDGER)
+        _write_state(review / LEDGER, ledger)
     try:
         return dt.datetime.fromisoformat(now) if now else None
     except ValueError:
@@ -1443,8 +1446,5 @@ def idle_ticks(review: Path, idle: bool, *, reset: bool = False) -> int:
     n = 0 if reset or not idle else before + 1
     if n != before:
         ledger["idle_ticks"] = n
-        review.mkdir(parents=True, exist_ok=True)
-        tmp = review / (LEDGER + ".tmp")
-        tmp.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
-        os.replace(tmp, review / LEDGER)
+        _write_state(review / LEDGER, ledger)
     return n

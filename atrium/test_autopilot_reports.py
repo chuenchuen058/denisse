@@ -8,6 +8,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from atrium import autopilot as AP
@@ -54,6 +55,13 @@ class Base(unittest.TestCase):
 
 
 class FollowupsTest(Base):
+    def test_repo_examples_below_the_configured_header_do_not_reassign_a_report(self):
+        self.park("a", "RESULT: FAIL\n")
+        self.cfg["autopilot_key_header_lines"] = 2
+        with (self.review / "parked" / "a.md").open("a", encoding="utf-8") as f:
+            f.write("\nExample\nRepo: elsewhere\n")
+        self.assertEqual(len(RV.weak_reports(self.review, "", self.cfg, AT)), 1)
+
     def test_a_partial_report_with_a_blank_line_after_result_still_gets_its_follow_up(self):
         self.park("a", "RESULT: PARTIAL\nGATE: g -> ok\nNOT DONE:\n- the last step\n")
         self.park("b", "RESULT: PARTIAL\n\nGATE: g -> ok\nNOT DONE:\n- the other step\n")
@@ -71,6 +79,17 @@ class FollowupsTest(Base):
         self.assertTrue(weak[0].startswith("b: PARTIAL; NOT DONE: the other step"), weak)
         bug = {c.origin: c.bugfix for c in AP.from_reports(self.review, self.cfg, AT) if c.source == "not_done"}
         self.assertEqual(bug, {"b": True, "c": False})
+
+
+class StateWriteTest(Base):
+    def test_failed_replacements_leave_no_scratch_file(self):
+        before = set(self.review.iterdir())
+        with mock.patch.object(AP.os, "replace", side_effect=PermissionError):
+            for write in (lambda: AP.idle_ticks(self.review, True),
+                          lambda: AP.planner_failed(self.review, "key", "busy", AT)):
+                with self.assertRaises(PermissionError):
+                    write()
+                self.assertEqual(set(self.review.iterdir()), before)
 
 
 class ReviewLabelTest(Base):

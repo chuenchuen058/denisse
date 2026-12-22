@@ -314,7 +314,8 @@ def weak_reports(review: Path, name: str, cfg: dict, at: dt.datetime) -> list[st
             continue
         slug = p.name[: -len(".report.md")]
         repo = ""
-        for line in AP._read(p.with_name(f"{slug}.md")).splitlines()[:25]:
+        head = AP._read(p.with_name(f"{slug}.md")).splitlines()
+        for line in head[:int(cfg["autopilot_key_header_lines"])]:
             if line.startswith(f"{cfg.get('repo_header') or 'Repo'}:"):
                 repo = line.split(":", 1)[1].strip()
         if repo == name:
