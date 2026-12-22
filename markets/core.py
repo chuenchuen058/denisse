@@ -366,9 +366,6 @@ def _followed_managers(config: dict[str, Any] | None = None) -> list[dict[str, A
             continue
         row = dict(item)
         row.setdefault("name", "Unknown manager")
-        if "Scion" in row.get("name", ""):
-            row.setdefault("historical_only", True)
-            row.setdefault("note", "Deregistered in 2025, no new filings; last filing shown")
         out.append(row)
     return out
 
@@ -447,8 +444,6 @@ def render_big_investors_tab(config: dict[str, Any] | None = None, filings: list
     rows = []
     for manager in managers:
         row = {"name": manager.get("name"), "historical_only": bool(manager.get("historical_only")), "note": manager.get("note"), "top_10": [], "new": [], "sold": [], "changed": [], "overlap": []}
-        if manager.get("historical_only"):
-            row["note"] = "Deregistered in 2025, no new filings; last filing shown"
         rows.append(row)
     return {"disabled": False, "message": "13F filings arrive up to 45 days after quarter end and show US long positions only (no shorts, no timing). Information only.", "managers": rows, "toast": []}
 
@@ -475,12 +470,12 @@ def _headline_text(item: dict[str, Any]) -> str:
     return f"{source}: {link}" if link else source
 
 
-def _last_good_snapshot_path() -> Path:
-    return Path(".review/hub/markets.json")
+def _last_good_snapshot_path(config: dict[str, Any] | None = None) -> Path:
+    cfg = config or CONFIG
+    return Path(cfg.get("markets_path", ".review/hub/markets.json"))
 
-
-def _load_last_good_snapshot() -> dict[str, Any]:
-    path = _last_good_snapshot_path()
+def _load_last_good_snapshot(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    path = _last_good_snapshot_path(config)
     if not path.exists():
         return {"tickers": []}
     data = _load_json(path)
@@ -489,7 +484,7 @@ def _load_last_good_snapshot() -> dict[str, Any]:
     return {"tickers": []}
 
 
-def _resolve_price_record(ticker: str, group: str) -> dict[str, Any] | None:
+def _resolve_price_record(ticker: str, group: str, config: dict[str, Any] | None = None) -> dict[str, Any] | None:
     fixture = FIXTURE_DATA.get(ticker)
     if fixture:
         record = copy.deepcopy(fixture)
@@ -497,7 +492,7 @@ def _resolve_price_record(ticker: str, group: str) -> dict[str, Any] | None:
         record["group"] = group
         record["headlines"] = list(record.get("headlines", []))[:2]
         return record
-    previous = _load_last_good_snapshot()
+    previous = _load_last_good_snapshot(config)
     for entry in previous.get("tickers", []):
         if entry.get("ticker") == ticker:
             out = copy.deepcopy(entry)
@@ -507,8 +502,9 @@ def _resolve_price_record(ticker: str, group: str) -> dict[str, Any] | None:
     return None
 
 
-def _snapshot_entry(ticker: str, group: str, data: dict[str, Any] | None) -> dict[str, Any]:
-    prev = _load_last_good_snapshot()
+def _snapshot_entry(ticker: str, group: str, data: dict[str, Any] | None,
+                    config: dict[str, Any] | None = None) -> dict[str, Any]:
+    prev = _load_last_good_snapshot(config)
     prev_by_ticker = {item.get("ticker"): item for item in prev.get("tickers", []) if isinstance(item, dict) and item.get("ticker")}
     previous = prev_by_ticker.get(ticker, {})
     if data is None:
@@ -545,8 +541,8 @@ def build_snapshot_data(config: dict[str, Any] | None = None) -> dict[str, Any]:
     tickers = []
     for group, members in cfg.get("watchlist", {}).get("groups", {}).items():
         for ticker in members:
-            raw = _resolve_price_record(ticker, group)
-            tickers.append(_snapshot_entry(ticker, group, raw))
+            raw = _resolve_price_record(ticker, group, cfg)
+            tickers.append(_snapshot_entry(ticker, group, raw, cfg))
     # scope: where the prices come from (config "scope"; "offline fixture" = sample data), so a
     # reader such as the Atrium Markets card can say so instead of passing them off as quotes
     payload = {"fetched_at": _iso_now(), "tickers": tickers, "footer": "Information only, not financial advice",
@@ -569,12 +565,12 @@ def snapshot(path: str | Path | None = None, dry_run: bool = False) -> str:
     return str(target)
 
 
-def _alert_state_path() -> Path:
-    return Path(CONFIG.get("alert_state_path", ".review/markets_alert_state.json"))
+def _alert_state_path(config: dict[str, Any] | None = None) -> Path:
+    cfg = config or CONFIG
+    return Path(cfg.get("alert_state_path", ".review/markets_alert_state.json"))
 
-
-def _load_alert_state() -> dict[str, Any]:
-    p = _alert_state_path()
+def _load_alert_state(config: dict[str, Any] | None = None) -> dict[str, Any]:
+    p = _alert_state_path(config)
     if not p.exists():
         return {"tickers": {}}
     payload = _load_json(p)
@@ -583,15 +579,15 @@ def _load_alert_state() -> dict[str, Any]:
     return {"tickers": {}}
 
 
-def _save_alert_state(state: dict[str, Any]) -> None:
-    _write_json(_alert_state_path(), state)
+def _save_alert_state(state: dict[str, Any], config: dict[str, Any] | None = None) -> None:
+    _write_json(_alert_state_path(config), state)
 
 
 def collect_alerts(snapshot_data: dict[str, Any] | None = None, dry_run: bool = False, config: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     data = snapshot_data or build_snapshot_data(config)
     cfg = config or CONFIG
     threshold = float(cfg.get("alert_move_pct", 5.0))
-    state = _load_alert_state()
+    state = _load_alert_state(cfg)
     alerts: list[dict[str, Any]] = []
     today = datetime.utcnow().strftime("%Y-%m-%d")
     tracked = state.setdefault("tickers", {})
@@ -609,7 +605,7 @@ def collect_alerts(snapshot_data: dict[str, Any] | None = None, dry_run: bool = 
                        "footer": "Information only, not financial advice"})
         if not dry_run:
             tracked[ticker] = today
-            _save_alert_state(state)
+            _save_alert_state(state, cfg)
     return alerts
 
 
