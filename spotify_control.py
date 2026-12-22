@@ -13,7 +13,10 @@ for actual playback.
 First real call opens a one-time browser login (spotipy's standard OAuth
 flow) so you can authorize Denisse against your own Spotify account; the
 resulting token is cached at memory/.spotify_cache and silently refreshed
-after that -- no repeated logins.
+after that -- no repeated logins. The redirect URI that login returns to
+has to match one registered on the Spotify Developer app, so it, the scope,
+the cache file and every sentence returned are data: runtime.defaults.json
+"spotify", overridden in config.json settings.runtime (AGENTS.md Rule 0).
 
 Also needs the Spotify app itself open and playing (or at least active)
 on some device -- "Spotify Connect" only controls a device that's already
@@ -26,13 +29,30 @@ import os
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CACHE_PATH = os.path.join(BASE_DIR, "memory", ".spotify_cache")
+import runtime_config
 
-REDIRECT_URI = "http://127.0.0.1:8888/callback"
-SCOPE = "user-modify-playback-state user-read-playback-state"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# The reason codes and message Spotify's Web API puts in a playback error
+# (its protocol, not wording): which of them means what to tell him.
+_API_ERRORS = (("no_active_device", ("NO_ACTIVE_DEVICE", "No active device")),
+               ("premium_required", ("PREMIUM_REQUIRED",)))
 
 _client = None
+
+
+def _cfg() -> dict:
+    return runtime_config.get("spotify")
+
+
+def _say(key, /, **fields) -> str:
+    return runtime_config.wording("spotify", key, **fields)
+
+
+def cache_path() -> str:
+    """The login token cache: config's cache_file, under the repo unless absolute."""
+    p = os.path.expanduser(_cfg()["cache_file"])
+    return os.path.normpath(p if os.path.isabs(p) else os.path.join(BASE_DIR, p))
 
 
 def _get_client() -> "spotipy.Spotify | None":
@@ -43,32 +63,33 @@ def _get_client() -> "spotipy.Spotify | None":
     client_secret = os.environ.get("SPOTIFY_CLIENT_SECRET")
     if not client_id or not client_secret:
         return None
-    os.makedirs(os.path.dirname(CACHE_PATH), exist_ok=True)
+    cache = cache_path()
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
     auth = SpotifyOAuth(
         client_id=client_id,
         client_secret=client_secret,
-        redirect_uri=REDIRECT_URI,
-        scope=SCOPE,
-        cache_path=CACHE_PATH,
+        redirect_uri=_cfg()["redirect_uri"],
+        scope=_cfg()["scope"],
+        cache_path=cache,
     )
     _client = spotipy.Spotify(auth_manager=auth)
     return _client
 
 
 def _not_configured() -> str:
-    return (
-        "Spotify isn't set up yet -- needs SPOTIFY_CLIENT_ID and "
-        "SPOTIFY_CLIENT_SECRET in .env (see .env.example for how to get them)."
-    )
+    return _say("not_configured")
 
 
 def _friendly_error(e: Exception) -> str:
     msg = str(e)
-    if "NO_ACTIVE_DEVICE" in msg or "No active device" in msg:
-        return "Spotify doesn't see an active device -- make sure the Spotify app is open and try again."
-    if "PREMIUM_REQUIRED" in msg:
-        return "That needs Spotify Premium -- this account doesn't have it."
-    return f"Spotify error: {msg}"
+    for key, markers in _API_ERRORS:
+        if any(m in msg for m in markers):
+            return _say(key)
+    return _say("error", error=msg)
+
+
+def _artists(item: dict) -> str:
+    return _say("artist_separator").join(a["name"] for a in item["artists"])
 
 
 def play_song(query: str) -> str:
@@ -78,61 +99,43 @@ def play_song(query: str) -> str:
     if sp is None:
         return _not_configured()
     try:
-        results = sp.search(q=query, type="track", limit=1)
-        items = results.get("tracks", {}).get("items", [])
+        results = sp.search(q=query, type="track", limit=_cfg()["search_limit"])
+        items = ((results or {}).get("tracks") or {}).get("items") or []
         if not items:
-            return f"Couldn't find a track matching {query!r} on Spotify."
+            return _say("no_match", query=query)
         track = items[0]
-        name = track["name"]
-        artist = ", ".join(a["name"] for a in track["artists"])
         sp.start_playback(uris=[track["uri"]])
-        return f"Now playing {name} by {artist}."
+        return _say("now_playing", name=track["name"], artists=_artists(track))
+    except Exception as e:
+        return _friendly_error(e)
+
+
+def _command(method: str, done: str) -> str:
+    """One no-argument playback call; `done` is the wording key for success."""
+    sp = _get_client()
+    if sp is None:
+        return _not_configured()
+    try:
+        getattr(sp, method)()
+        return _say(done)
     except Exception as e:
         return _friendly_error(e)
 
 
 def pause_music() -> str:
-    sp = _get_client()
-    if sp is None:
-        return _not_configured()
-    try:
-        sp.pause_playback()
-        return "Paused."
-    except Exception as e:
-        return _friendly_error(e)
+    return _command("pause_playback", "paused")
 
 
 def resume_music() -> str:
-    sp = _get_client()
-    if sp is None:
-        return _not_configured()
-    try:
-        sp.start_playback()
-        return "Resumed."
-    except Exception as e:
-        return _friendly_error(e)
+    return _command("start_playback", "resumed")
 
 
 def skip_song() -> str:
-    sp = _get_client()
-    if sp is None:
-        return _not_configured()
-    try:
-        sp.next_track()
-        return "Skipped to the next track."
-    except Exception as e:
-        return _friendly_error(e)
+    return _command("next_track", "skipped")
 
 
 def previous_song() -> str:
-    sp = _get_client()
-    if sp is None:
-        return _not_configured()
-    try:
-        sp.previous_track()
-        return "Went back to the previous track."
-    except Exception as e:
-        return _friendly_error(e)
+    return _command("previous_track", "previous")
 
 
 def current_track() -> str:
@@ -142,11 +145,9 @@ def current_track() -> str:
     try:
         playback = sp.current_playback()
         if not playback or not playback.get("item"):
-            return "Nothing is currently playing."
+            return _say("nothing_playing")
         item = playback["item"]
-        name = item["name"]
-        artist = ", ".join(a["name"] for a in item["artists"])
-        state = "playing" if playback.get("is_playing") else "paused"
-        return f"{name} by {artist} -- {state}."
+        state = _say("state_playing" if playback.get("is_playing") else "state_paused")
+        return _say("current", name=item["name"], artists=_artists(item), state=state)
     except Exception as e:
         return _friendly_error(e)

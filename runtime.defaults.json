@@ -1,5 +1,5 @@
 {
-  "_about": "Defaults for standing_instructions.py, conversation.py, runtime_status.py and reply_preferences.py (AGENTS.md Rule 0). Don't edit this file to change a value: copy the key into config.json under settings.runtime (same nesting) and change it there. runtime_config.py checks every value against the one here -- same type, numbers above 0, templates using only the {fields} used here -- and a bad one logs a line and falls back to this default.",
+  "_about": "Defaults for standing_instructions.py, conversation.py, runtime_status.py, reply_preferences.py and spotify_control.py (AGENTS.md Rule 0). Don't edit this file to change a value: copy the key into config.json under settings.runtime (same nesting) and change it there. runtime_config.py checks every value against the one here -- same type, numbers above 0, templates using only the {fields} used here -- and a bad one logs a line and falls back to this default.",
   "standing_instructions": {
     "_jobs": "The jobs a fresh tray starts with (memory/standing_instructions.json takes over once it exists). Ids are the code's: task_review, project_review, downloads.",
     "jobs": [
@@ -104,6 +104,30 @@
       "listing": "Reply preferences, oldest first:\n{items}",
       "prompt": "Standing instructions from Chuen about how to reply -- follow every one, every time, without mentioning them:\n{items}",
       "item": "- {text}"
+    }
+  },
+  "spotify": {
+    "_about": "spotify_control.py. redirect_uri must be one of the Redirect URIs registered on his Spotify Developer app (the one-time browser login returns to it); scope is the Web API permissions asked for at that login. cache_file: where the login token is kept, relative to the repo unless absolute (private: .gitignore lists it). search_limit: how many tracks a search asks for; the first is played. wording: what each tool returns ({name} the track, {artists} its artists joined by artist_separator, {state} playing or paused, {query} what he asked for, {error} the API's own message).",
+    "redirect_uri": "http://127.0.0.1:8888/callback",
+    "scope": "user-modify-playback-state user-read-playback-state",
+    "cache_file": "memory/.spotify_cache",
+    "search_limit": 1,
+    "wording": {
+      "not_configured": "Spotify isn't set up yet -- needs SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in .env (see .env.example for how to get them).",
+      "no_active_device": "Spotify doesn't see an active device -- make sure the Spotify app is open and try again.",
+      "premium_required": "That needs Spotify Premium -- this account doesn't have it.",
+      "error": "Spotify error: {error}",
+      "no_match": "Couldn't find a track matching {query!r} on Spotify.",
+      "now_playing": "Now playing {name} by {artists}.",
+      "artist_separator": ", ",
+      "paused": "Paused.",
+      "resumed": "Resumed.",
+      "skipped": "Skipped to the next track.",
+      "previous": "Went back to the previous track.",
+      "nothing_playing": "Nothing is currently playing.",
+      "current": "{name} by {artists} -- {state}.",
+      "state_playing": "playing",
+      "state_paused": "paused"
     }
   }
 }

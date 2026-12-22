@@ -4,14 +4,18 @@
     .venv\\Scripts\\python.exe scripts\\test_spotify_control.py
 The Spotify client is a Mock; no network, no credentials, no OAuth login.
 """
+import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+os.environ.setdefault("DENISSE_VAULT", tempfile.mkdtemp(prefix="spotify_vault_"))
+import runtime_config  # noqa: E402
 import spotify_control  # noqa: E402
 
 TRACK = {"name": "Song", "uri": "spotify:track:1", "artists": [{"name": "A"}, {"name": "B"}]}
@@ -88,6 +92,59 @@ class NotConfigured(unittest.TestCase):
                 self.assertIn("isn't set up", getattr(spotify_control, func)())
             self.assertIn("isn't set up", spotify_control.play_song("x"))
             sp_cls.assert_not_called()
+
+
+class Login(unittest.TestCase):
+    """What the one-time login is built from: config, not constants."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="spotify_cfg_"))
+        self.cfg = self.dir / "config.json"
+        self.cfg.write_text("{}", encoding="utf-8")
+        for p in (patch.dict(os.environ, {"DENISSE_CONFIG": str(self.cfg), "SPOTIFY_CLIENT_ID": "id",
+                                          "SPOTIFY_CLIENT_SECRET": "secret"}),
+                  patch.object(spotify_control, "_client", None),
+                  patch.object(spotify_control.spotipy, "Spotify"),
+                  patch.object(spotify_control, "SpotifyOAuth")):
+            self.oauth = p.start()
+            self.addCleanup(p.stop)
+        runtime_config.reload()
+        self.addCleanup(runtime_config.reload)
+
+    def configure(self, **values):
+        self.cfg.write_text(json.dumps({"settings": {"runtime": {"spotify": values}}}), encoding="utf-8")
+        runtime_config.reload()
+
+    def test_shipped_login_values(self):
+        spotify_control._get_client()
+        kw = self.oauth.call_args.kwargs
+        self.assertEqual(kw["redirect_uri"], "http://127.0.0.1:8888/callback")
+        self.assertEqual(kw["scope"], "user-modify-playback-state user-read-playback-state")
+        self.assertEqual(kw["cache_path"], str(ROOT / "memory" / ".spotify_cache"))
+        self.assertEqual((kw["client_id"], kw["client_secret"]), ("id", "secret"))
+
+    def test_login_values_follow_config(self):
+        cache = self.dir / "tokens" / "cache"
+        self.configure(redirect_uri="http://127.0.0.1:9999/back", scope="user-read-playback-state",
+                       cache_file=str(cache), wording={"paused": "Stopped for now."})
+        client = spotify_control._get_client()
+        kw = self.oauth.call_args.kwargs
+        self.assertEqual(kw["redirect_uri"], "http://127.0.0.1:9999/back")
+        self.assertEqual(kw["scope"], "user-read-playback-state")
+        self.assertEqual(kw["cache_path"], str(cache))
+        self.assertTrue(cache.parent.is_dir())
+        self.assertIs(spotify_control._get_client(), client)  # built once
+        self.oauth.assert_called_once()
+        self.assertEqual(spotify_control.pause_music(), "Stopped for now.")
+
+
+class OddResults(Base):
+    def test_search_with_no_tracks_section_is_no_match(self):
+        for result in (None, {}, {"tracks": None}, {"tracks": {"items": None}}):
+            with self.subTest(result=result):
+                self.sp.search.return_value = result
+                self.assertIn("Couldn't find", spotify_control.play_song("zzz"))
+        self.sp.start_playback.assert_not_called()
 
 
 if __name__ == "__main__":
