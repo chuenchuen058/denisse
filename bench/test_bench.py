@@ -4,6 +4,9 @@
 """
 from __future__ import annotations
 
+import contextlib
+import http.client
+import io
 import json
 import os
 import re
@@ -276,7 +279,98 @@ class TestRun(Base):
         self.assertEqual(os.environ.get(env_name), before)
 
 
+    def test_the_installed_list_is_asked_for_at_ollamas_tags_url(self):
+        self.assertEqual(core._tags_url(CFG), "http://127.0.0.1:11434/api/tags")
+
+    def test_a_missing_model_keeps_the_scores_it_already_has(self):
+        self.run_bench(["good:1b"], ["don_consult"])
+        code = self.run_bench(["good:1b"], ["don_consult", "don_teach"], installed=lambda: {"other:1b"})
+        self.assertEqual(code, core.EXIT["incomplete"])
+        cells = self.results()["cells"]
+        self.assertEqual(cells[core.cell_key("good:1b", "don_consult")]["status"], "done")
+        self.assertEqual(cells[core.cell_key("good:1b", "don_teach")]["status"], "skipped")
+
+    def test_a_job_that_scores_no_cases_is_not_done(self):
+        def make(model):
+            e = env_for(True)(model)
+            e.local_team_run = lambda m, spec: {"runs": [], "score": {}}
+            return e
+        code = core.run(["good:1b"], ["orchestra_local_team"], cfg=self.cfg, date="2026-11-10", root=ROOT,
+                        env_factory=make, lease=FakeLease(), power=lambda: AC, installed=lambda: {"good:1b"},
+                        vram=lambda m: {}, log=self.lines.append)
+        self.assertEqual(code, core.EXIT["incomplete"])
+        self.assertEqual(self.results()["cells"][core.cell_key("good:1b", "orchestra_local_team")]["status"], "error")
+        self.run_bench(["good:1b"], ["orchestra_local_team"])
+        self.assertEqual(self.results()["cells"][core.cell_key("good:1b", "orchestra_local_team")]["status"], "done")
+
+    def test_a_multi_line_error_stays_in_its_table_cell(self):
+        data = {"date": "2026-11-10", "models": ["m"], "jobs": ["don_consult"], "cells": {
+            core.cell_key("m", "don_consult"): {"status": "error", "why": "RuntimeError: exit 1:\nTraceback | last\r\n  line"}}}
+        rows = [line for line in core.markdown(data).splitlines() if line.startswith("|")]
+        self.assertEqual(len(rows), 3, rows)
+        self.assertEqual(rows[2].replace("\\|", "").count("|"), 3, rows[2])
+        self.assertIn("Traceback", rows[2])
+        self.assertIn("line", rows[2])
+
+    def test_no_override_env_refuses_the_run(self):
+        routing = self.tmp / "routing.json"
+        routing.write_text(json.dumps({"jobs": {}}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"MODEL_ROUTING": str(routing)}):
+            code = self.run_bench(["good:1b"], ["don_consult"])
+        self.assertEqual(code, core.EXIT["usage"])
+        self.assertEqual(self.results(), {})
+        self.assertTrue(any("override_env" in line for line in self.lines), self.lines)
+
+    def test_a_card_check_case_with_no_card_for_this_engine_is_not_scored(self):
+        from tutor import cards
+        spec = self.cfg["jobs"]["don_card_check"]
+        cases = jobs.fixtures(spec)
+        asked = []
+
+        def call(*a, **k):
+            asked.append(1)
+            return good_call(*a, **k)
+        with mock.patch.object(cards, "check_engine", lambda kind: "someone-else"):
+            got = jobs.don_card_check(spec, cases, jobs.Env(model="m", tutor_call=call), self.cfg["score"])
+        self.assertEqual((got, asked), ([], []))
+
+
+class TestMain(Base):
+    def main(self, *argv):
+        from bench import __main__ as cli
+        cfg_file = self.tmp / "bench.json"
+        cfg_file.write_text(json.dumps(self.cfg), encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"BENCH_CONFIG": str(cfg_file)}), contextlib.redirect_stdout(out), \
+                mock.patch.object(core, "run", lambda *a, **k: self.fail("run was reached")):
+            return cli.main(list(argv)), out.getvalue()
+
+    def test_a_date_that_is_not_a_date_is_refused(self):
+        for bad in ("../../escaped", "2026/11/10", "2026-13-40", "20261110"):
+            code, said = self.main("run", "--models", "good:1b", "--jobs", "don_consult", "--date", bad)
+            self.assertEqual(code, core.EXIT["usage"], bad)
+            self.assertIn("YYYY-MM-DD", said)
+
+    def test_pick_says_when_the_file_holds_no_results(self):
+        bad = self.tmp / "2026-11-10.json"
+        bad.write_text("{not json", encoding="utf-8")
+        code, said = self.main("pick", "--file", str(bad))
+        self.assertEqual(code, core.EXIT["usage"])
+        self.assertIn("no results", said)
+
+
 class TestPick(Base):
+    def test_a_results_file_without_cells_has_nothing_to_pick(self):
+        row = core.pick({"jobs": ["don_teach"], "models": ["x"]}, self.cfg, ROOT)[0]
+        self.assertIsNone(row["best"])
+
+    def test_latest_ignores_files_not_named_for_a_date(self):
+        out = core.out_dir(self.cfg, ROOT)
+        out.mkdir(parents=True)
+        for name in ("2026-11-08", "2026-11-10", "notes", "zz-scratch"):
+            (out / f"{name}.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(core.latest(self.cfg, ROOT).name, "2026-11-10.json")
+
     def test_picks_the_better_model_and_never_edits_routing(self):
         before = model_routing.path().read_text(encoding="utf-8")
         self.run_bench(["good:1b", "bad:1b"], ["don_consult", "atrium_autopilot"], good={"bad:1b": False})
@@ -399,6 +493,12 @@ class TestConfig(unittest.TestCase):
         from tutor import model
         self.assertTrue(set(model._M["route_jobs"].values()) <= set(model_routing.jobs()))
 
+    def test_deferred_exit_is_run_evals(self):
+        mine = {spec["deferred_exit"] for spec in CFG["jobs"].values()
+                if isinstance(spec, dict) and spec.get("kind") == "denisse_eval"}
+        theirs = json.loads((ROOT / "eval" / "eval.json").read_text(encoding="utf-8"))["exit_codes"]["deferred"]
+        self.assertEqual(mine, {theirs})
+
     def test_eval_case_ids_exist(self):
         from eval.cases import CASES
         ids = {c["id"] for c in CASES}
@@ -456,6 +556,28 @@ class TestMeter(unittest.TestCase):
         with mock.patch.object(urllib.request, "urlopen", refuse):
             self.assertEqual(meter.vram("http://x/api/ps", "m", 1), {"vram_mib": None, "size_mib": None})
             self.assertIsNone(meter.installed("http://x/api/tags", 1))
+
+
+    def test_a_half_answered_or_odd_reply_gives_no_vram_and_no_tags(self):
+        def dropped(*a, **k):
+            raise http.client.BadStatusLine("x")
+        with mock.patch.object(urllib.request, "urlopen", dropped):
+            self.assertEqual(meter.vram("http://x/api/ps", "m", 1), {"vram_mib": None, "size_mib": None})
+            self.assertIsNone(meter.installed("http://x/api/tags", 1))
+
+        class Resp(io.BytesIO):
+            pass
+        for body in (b"[]", b'{"models": [null, "x"]}'):
+            with mock.patch.object(urllib.request, "urlopen", lambda *a, **k: Resp(body)):
+                self.assertEqual(meter.vram("http://x/api/ps", "m", 1), {"vram_mib": None, "size_mib": None})
+                self.assertEqual(meter.installed("http://x/api/tags", 1), set())
+
+    def test_a_skipped_eval_is_the_configured_exit_code(self):
+        spec = dict(CFG["jobs"]["denisse_brain"], deferred_exit=7)
+        done = mock.MagicMock(returncode=7, stdout="", stderr="")
+        with mock.patch.object(jobs.subprocess, "run", lambda *a, **k: done):
+            with self.assertRaises(jobs.Skipped):
+                jobs.run_eval_subprocess("m", spec, 1, "BENCH_TEST_OVERRIDE", 100)
 
 
 class TestScore(unittest.TestCase):
