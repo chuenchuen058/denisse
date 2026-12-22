@@ -70,6 +70,49 @@ check("a snapshot from an exited process isn't trusted", any("isn't running" in 
 _, blockers = runtime_status.report(os.path.join(TMP, "missing.json"))
 check("no snapshot: says so, not 'safe'", blockers and "no readable status" in blockers[0], blockers)
 
+# A file that parses but isn't a usable snapshot gets a verdict, not a traceback.
+for label, damaged in (("no write time", {"pid": os.getpid()}),
+                       ("a garbled write time", {"pid": os.getpid(), "written": "nope"}),
+                       ("a pid that isn't a number", {"pid": "abc", "written": snap["written"]})):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(damaged, f)
+    try:
+        got, blockers = runtime_status.report(path)
+    except Exception as exc:  # noqa: BLE001
+        got, blockers = None, [f"raised {type(exc).__name__}: {exc}"]
+    check(f"a snapshot with {label} isn't trusted", got == {} and any("isn't a status snapshot" in b for b in blockers),
+          blockers)
+
+# A state the collector hands over that can't be written must not end the
+# writer thread (an exception out of once() does), and must not read as idle.
+for label, collect in (("a value JSON can't hold", lambda: {"timers": {1, 2}}), ("not a dict", lambda: ["timers"])):
+    odd = runtime_status.start(collect, path=path, every=3600)
+    try:
+        odd()
+        _, blockers = runtime_status.report(path)
+    except Exception as exc:  # noqa: BLE001
+        blockers = [f"raised {type(exc).__name__}: {exc}"]
+    check(f"a collected state that is {label} is reported, not raised",
+          any("couldn't read its own state" in b for b in blockers), blockers)
+
+# Windows refuses os.replace while a reader holds the file; the temp file must go.
+leak_dir = os.path.join(TMP, "leak")
+leak = runtime_status.start(lambda: {}, path=os.path.join(leak_dir, "s.json"), every=3600)
+leak()
+real_replace = os.replace
+
+
+def refused(*a, **k):
+    raise PermissionError("held open by a reader")
+
+
+os.replace = refused
+try:
+    leak()
+finally:
+    os.replace = real_replace
+check("a refused replace leaves no temp file behind", os.listdir(leak_dir) == ["s.json"], os.listdir(leak_dir))
+
 # The tray's own collector, against fake in-memory state.
 try:
     import tray

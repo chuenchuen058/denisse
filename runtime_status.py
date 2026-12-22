@@ -82,27 +82,49 @@ def code_version(root=BASE_DIR):
 def _write(snapshot, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".runtime-")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(snapshot, f, indent=2)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        # Windows refuses the replace while a reader has the file open, and
+        # this runs every few seconds: a temp file left per refusal piles up.
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def start(collect, path=None, every=None):
     """Write {pid, started, code, written, **collect()} every `every`
-    seconds on a daemon thread. A failing collect is recorded, not raised:
-    the tray must never stop because its status report did."""
+    seconds on a daemon thread. A failing collect, or a state that isn't a
+    JSON-serialisable dict, is recorded, not raised: the tray must never stop
+    because its status report did, and an exception escaping once() would end
+    the thread and leave the last good snapshot to go stale."""
     path = path or STATUS_FILE
     every = every or every_seconds()
     fixed = {"pid": os.getpid(), "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
              "code": code_version()}
 
+    def failed(exc):
+        return {"collect_error": f"{type(exc).__name__}: {exc}"[:_cfg()["collect_error_chars"]]}
+
+    def write(state):
+        _write({**fixed, "written": dt.datetime.now().astimezone().isoformat(timespec="seconds"), **state}, path)
+
     def once():
         try:
             state = collect()
+            if not isinstance(state, dict):
+                raise TypeError(f"collect() returned {type(state).__name__}, not a dict")
         except Exception as exc:  # noqa: BLE001
-            state = {"collect_error": f"{type(exc).__name__}: {exc}"[:_cfg()["collect_error_chars"]]}
+            state = failed(exc)
         try:
-            _write({**fixed, "written": dt.datetime.now().astimezone().isoformat(timespec="seconds"), **state}, path)
+            try:
+                write(state)
+            except (TypeError, ValueError) as exc:  # json can't serialise the state
+                write(failed(exc))
         except OSError:
             pass
 
@@ -151,9 +173,14 @@ def report(path=None, now=None):
                 return {}, [_say("no_status", error=type(exc).__name__)]
             time.sleep(_cfg()["read_retry_seconds"])
     blockers = []
-    if not isinstance(snap, dict) or "pid" not in snap:
+    # A file that parses but lacks a usable pid or write time is some other
+    # JSON, or a damaged snapshot: either way the verdict is "can't trust
+    # it", never a traceback from the command meant to answer that.
+    try:
+        age = (now or time.time()) - dt.datetime.fromisoformat(snap["written"]).timestamp()
+        int(snap["pid"])
+    except (KeyError, TypeError, ValueError):
         return {}, [_say("not_snapshot")]
-    age = (now or time.time()) - dt.datetime.fromisoformat(snap["written"]).timestamp()
     if not _alive(snap["pid"]):
         blockers.append(_say("exited", pid=snap["pid"]))
     elif age > stale_seconds():
