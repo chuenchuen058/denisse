@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import subprocess
+import time
 from pathlib import Path
 
 STATE_NAME = "default_branch.json"  # in .review/: what was last logged, so it is logged once per change
@@ -29,8 +30,26 @@ def remote_of(cfg: dict | None) -> str:
     return str((cfg or {}).get("default_remote") or "origin")
 
 
+_CACHE: dict = {}  # (repo, remote, configured name) -> (monotonic time, answer): see default_branch()
+
+
 def default_branch(repo: Path, cfg: dict | None = None) -> str | None:
-    """The default branch's short name, or None when it can't be told."""
+    """The default branch's short name, or None when it can't be told.
+
+    The answer (not the checkout's current branch, which is always asked fresh) is kept for config
+    `default_branch_cache_s` seconds: one runner tick asked it five times, two git calls each, and
+    the remote's HEAD does not move inside a tick. 0 asks every time."""
+    ttl = float((cfg or {}).get("default_branch_cache_s") or 0)
+    key = (str(repo), remote_of(cfg), str((cfg or {}).get("default_branch") or ""))
+    hit = _CACHE.get(key)
+    if ttl > 0 and hit and time.monotonic() - hit[0] < ttl:
+        return hit[1]
+    answer = _lookup(repo, cfg)
+    _CACHE[key] = (time.monotonic(), answer)
+    return answer
+
+
+def _lookup(repo: Path, cfg: dict | None) -> str | None:
     remote = remote_of(cfg)
     r = _git(repo, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD")
     name = r.stdout.strip()
@@ -42,8 +61,28 @@ def default_branch(repo: Path, cfg: dict | None = None) -> str | None:
     return None
 
 
+def _head_file(repo: Path) -> tuple[bool, str | None]:
+    """(answered, branch) from `<repo>/.git/HEAD` itself: the same answer as `git symbolic-ref
+    --short HEAD` without starting a process (it is asked on every dispatch and merge, fresh
+    each time: that is what catches a `git switch`). Not answered (a linked worktree, whose .git
+    is a file; a reftable repo; a HEAD that isn't under refs/heads) means ask git."""
+    try:
+        text = (Path(repo) / ".git" / "HEAD").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return False, None
+    if not text.startswith("ref:"):
+        return (True, None) if len(text) >= 40 and all(c in "0123456789abcdef" for c in text.lower()) else (False, None)
+    ref = text[4:].strip()
+    prefix = "refs/heads/"
+    name = ref[len(prefix):] if ref.startswith(prefix) else ""
+    return (True, name) if name and name != ".invalid" else (False, None)
+
+
 def current_branch(repo: Path) -> str | None:
     """The branch the checkout at `repo` is on; None on a detached HEAD."""
+    answered, name = _head_file(repo)
+    if answered:
+        return name
     r = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
