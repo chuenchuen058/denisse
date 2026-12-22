@@ -99,7 +99,9 @@ def _addresses(text: str) -> list:
 
 
 def _header(original: str, name: str) -> str:
-    m = re.search(rf"^\s*{re.escape(name)}\s*:\s*(.+)$", original or "", re.I | re.M)
+    # Spaces and tabs only around the colon: \s also matches a newline, and an
+    # empty "Subject:" line then took the next header line as its value.
+    m = re.search(rf"^[ \t]*{re.escape(name)}[ \t]*:[ \t]*(.+)$", original or "", re.I | re.M)
     return m.group(1).strip() if m else ""
 
 
