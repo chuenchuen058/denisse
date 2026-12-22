@@ -194,6 +194,27 @@ class SwitchTest(SwitchBase):
         self.assertTrue(all(p.alive and not p.killed for p in bystanders))
         self.assertEqual(self.ps.waits[0], 0.01)  # it was given its stop_wait_s first
 
+    def test_off_says_so_when_a_process_will_not_be_killed(self):
+        class AccessDenied(Exception):  # psutil.AccessDenied is a psutil.Error, like NoSuchProcess
+            pass
+
+        stuck = self.tray(801, closes=False)
+        stuck.kill = mock.Mock(side_effect=AccessDenied("801"))
+        gone = self.tray(802, closes=False)  # the one after it is still killed
+        out = self.dn.act({"token": self.token, "on": False})
+        self.assertEqual((out["ok"], out["on"]), (False, True))
+        self.assertEqual(out["said"], DN["words"]["still_running"].format(pids="801"))
+        self.assertTrue(gone.killed)
+        self.assertFalse(self.stop_file.exists())
+
+    def test_a_cleared_look_is_taken_again_not_an_error(self):
+        self.tray(901)
+        self.assertTrue(self.dn.view()["on"])
+        self.ps.procs.clear()
+        self.assertTrue(self.dn.view()["on"])  # within status_s: the last look
+        self.dn._SEEN.clear()  # what act() does when a switch ends
+        self.assertFalse(self.dn.view()["on"])
+
     def test_off_while_off_does_nothing(self):
         bystanders = self.others()
         out = self.dn.act({"token": self.token, "on": False})
