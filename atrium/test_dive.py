@@ -323,6 +323,7 @@ class BrowserTest(Setup, BrowserBase):
         self.assertTrue(s["meta"].startswith(PW["meta"].format(n=1, of=TK["count"], module="Electromagnetism", topic="")))
         self.assertEqual((s["value"], s["focused"], s["buttons"], s["go"]), ("", True, ["answer"], False))
         self.assertRegex(s["left"], r"^\d+ s$")
+        self.assertTrue(page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, cancelable:true}))"))
         page.keyboard.type("it obeys superposition")
         # a live update that redraws the card: the prompt, what he typed and the focus are still there
         page.evaluate("() => { document.querySelector('#grid > [data-key=dive]').shownHtml = null; draw(); }")

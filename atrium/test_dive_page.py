@@ -311,6 +311,7 @@ class DiveTest(PageBase):
             if n == 1:
                 self.assertEqual((s["ring"]["n"], s["ring"]["state"]), (str(TK["seconds"]), ""))
                 self.assertEqual(s["ring"]["label"], PW["seconds_label"].format(s=TK["seconds"]))
+                self.assertTrue(page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, cancelable:true}))"))
                 page.keyboard.press(key)  # an empty Enter does not use the prompt up
                 s = self.look(page)
                 self.assertEqual((s["screen"], s["said"]), ("ask", PW["empty"]))

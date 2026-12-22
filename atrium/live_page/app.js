@@ -1,4 +1,4 @@
-// Atrium hub (v3 mission board): shows what /events sends. Read-only. atrium/board.py renders
+// Atrium hub (v3 mission board): shows what /events sends. atrium/board.py renders
 // every section from real data; this file only puts that HTML on screen and adds what moves
 // with the clock: the date and time, the lane timers, the gliding agent pointers, the favicon
 // and the theme; and what answers the reader: a lane card opens in place, a task row opens the
@@ -849,7 +849,7 @@ function refreshButton() {
   b.classList.toggle("busy", refreshBusy);
   b.setAttribute("aria-busy", refreshBusy ? "true" : "false");
 }
-function toast(text) {
+function toast(text, duration) {
   let t = $("toast");
   if (!t) {
     t = document.createElement("div");
@@ -858,7 +858,7 @@ function toast(text) {
   }
   t.textContent = text; t.classList.add("on");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("on"), (D && D.refresh && D.refresh.toast_ms) || 5000);
+  toastTimer = setTimeout(() => t.classList.remove("on"), duration);
 }
 function refreshPress() {
   const r = D && D.refresh;
@@ -873,9 +873,9 @@ function refreshPress() {
       toast(j.said && !names.length && !j.ok ? j.said
             : j.throttled ? fill(r.words.toast_throttled, {s: j.took_s})
             : names.length ? fill(r.words.toast_failed, {s: j.took_s, names: names.join(r.words.names_join)})
-            : fill(r.words.toast_ok, {s: j.took_s}));
+            : fill(r.words.toast_ok, {s: j.took_s}), r.toast_ms);
     })
-    .catch(err => toast(fill(r.words.toast_error, {why: err.message})))
+    .catch(err => toast(fill(r.words.toast_error, {why: err.message}), r.toast_ms))
     .finally(() => { refreshBusy = false; guard(refreshButton); fetchData(); });
 }
 
@@ -1300,7 +1300,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("input", e => { if (e.target.matches && e.target.matches("input[data-dive-answer]")) dvTyped = e.target.value; });
 document.addEventListener("keydown", e => {
-  if (!D || !D.dive || e.key !== D.dive.submit_key || !e.target.matches || !e.target.matches("input[data-dive-answer]") || !dv || !dv.current) return;
+  if (e.isComposing || e.repeat || !D || !D.dive || e.key !== D.dive.submit_key || !e.target.matches || !e.target.matches("input[data-dive-answer]") || !dv || !dv.current) return;
   e.preventDefault();
   diveSend("answer", {n: dv.current.n, answer: dvTyped}, D.dive.words.submit);
 });
