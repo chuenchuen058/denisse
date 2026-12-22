@@ -42,7 +42,8 @@ def settings() -> dict:
     return out
 
 
-def _try_take(path: Path, stale_s: float) -> bool:
+def _try_take(path: Path, stale_s: float) -> str | None:
+    """Create the slot's lock file. Returns the owner line written to it, or None if it is held."""
     try:
         fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -55,37 +56,49 @@ def _try_take(path: Path, stale_s: float) -> bool:
         except OSError:
             old = True
         if pid_alive(pid) and not old:
-            return False
+            return None
         try:
             path.unlink()
         except OSError:
-            return False
+            return None
         return _try_take(path, stale_s)
     except OSError:
-        return False
+        return None
+    mine = f"{os.getpid()} {time.time():.0f}\n"
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(f"{os.getpid()} {time.time():.0f}\n")
-    return True
+        f.write(mine)
+    return mine
+
+
+def _release(path: Path, mine: str) -> None:
+    """Free the slot, unless it is no longer ours: a gate that outlived gate_slot_stale_s had its
+    slot taken over, and deleting the new owner's lock would let one more gate in."""
+    try:
+        if path.read_text(encoding="utf-8") == mine:
+            path.unlink()
+    except OSError:
+        pass
 
 
 @contextmanager
 def slot(cfg: dict | None = None, lock_dir: Path | None = None, log=None):
     """Hold one gate slot for the block. Yields the slot number, or None when it ran without one."""
-    c = cfg or settings()
-    n = max(1, int(c.get("gate_slots", 2)))
+    c = {**settings(), **(cfg or {})}  # a key the caller leaves out is the config's, not a number here
+    n = max(1, int(c["gate_slots"]))
     d = Path(lock_dir) if lock_dir else REPO / ".review"
     d.mkdir(parents=True, exist_ok=True)
-    name = str(c.get("gate_slot_name", "gate-slot"))
-    wait_s = float(c.get("gate_slot_wait_s", 1800))
-    stale_s = float(c.get("gate_slot_stale_s", 3600))
-    poll_s = float(c.get("gate_slot_poll_s", 5))
+    name = str(c["gate_slot_name"])
+    wait_s = float(c["gate_slot_wait_s"])
+    stale_s = float(c["gate_slot_stale_s"])
+    poll_s = float(c["gate_slot_poll_s"])
     end = time.monotonic() + wait_s
     held = None
     while held is None:
         for i in range(n):
             p = d / f"{name}-{i}.lock"
-            if _try_take(p, stale_s):
-                held = (i, p)
+            mine = _try_take(p, stale_s)
+            if mine:
+                held = (i, p, mine)
                 break
         if held is None:
             if time.monotonic() >= end:
@@ -97,7 +110,4 @@ def slot(cfg: dict | None = None, lock_dir: Path | None = None, log=None):
         yield held[0] if held else None
     finally:
         if held:
-            try:
-                held[1].unlink()
-            except OSError:
-                pass
+            _release(held[1], held[2])
