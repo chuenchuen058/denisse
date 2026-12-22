@@ -316,7 +316,8 @@ def _running(x: dict) -> list[dict]:
         since = _dt((x["state"].get("tasks") or {}).get(r["id"], {}).get("last_start")) \
             or x["now"] - dt.timedelta(minutes=r["minutes"])
         timeout = timeouts.get(r["id"])
-        rows.append({"id": r["id"], "lane": r["lane"], "task": r["task"], "file": files.get(r["id"], ""),
+        rows.append({"id": r["id"], "lane": r["lane"], "slot": r.get("slot"), "task": r["task"],
+                     "file": files.get(r["id"], ""),
                      "start_h": round((since - midnight).total_seconds() / 3600, 4), "timeout_s": timeout,
                      "stuck": bool(timeout and (x["now"] - since).total_seconds() > timeout)})
     return rows
@@ -422,21 +423,27 @@ def dress_header(header: str, gm: dict, running: int) -> str:
 
 def _lane_card(a: dict, x: dict, runs: list[dict]) -> str:
     w, c = x["words"], _b()["lane_card"]
-    mine = [r for r in runs if r["lane"] == a["lane"]]
+    mine = sorted((r for r in runs if r["lane"] == a["lane"]), key=lambda r: r.get("slot") or 0)
     from . import loop  # atrium/loop.py imports this module
     loops = loop.working(x, a["lane"])  # the Claude Code loops running on this agent (config live.board.loop.lane)
     u = x["usage"].get(a["lane"], {})
+    # show_all_slots (Chuen, 22 Dec 2026: "show all the slots that are doing jobs"): every busy
+    # slot gets a row, however many the campaign allows; else max_tasks as before.
+    cap = max(c["max_tasks"], len(mine)) if c.get("show_all_slots") else c["max_tasks"]
+    tag = w.get("slot_tag") if c.get("show_all_slots") else None
     body, meta = "", []
     if mine or loops:
         state = w["state_working"]
-        for r in mine[:c["max_tasks"]]:
-            body += (f'<div class="task">{e(r["task"])}</div>'
+        for r in mine[:cap]:
+            slot = (f'<span class="badge">{e(tag.format(n=r["slot"]))}</span> '
+                    if tag and r.get("slot") and u.get("slots", 0) > 1 else "")
+            body += (f'<div class="task">{slot}{e(r["task"])}</div>'
                      + (f'<div class="file">{e(r["file"])}</div>' if r["file"] else "")
                      + f'<div class="prog"><i></i></div><div class="meta" data-timer data-start-h="{r["start_h"]}" '
                        f'data-timeout-s="{r["timeout_s"] or ""}"></div>')
-        body += loop.lane_rows(loops[:max(0, c["max_tasks"] - len(mine))], x["now"])
-        if len(mine) + len(loops) > c["max_tasks"]:
-            body += f'<div class="meta">{e(loop.cfg()["words"]["lane_more"].format(n=len(mine) + len(loops) - c["max_tasks"]))}</div>'
+        body += loop.lane_rows(loops[:max(0, cap - len(mine))], x["now"])
+        if len(mine) + len(loops) > cap:
+            body += f'<div class="meta">{e(loop.cfg()["words"]["lane_more"].format(n=len(mine) + len(loops) - cap))}</div>'
     elif a["until"]:
         state = w["state_limited"]
         meta.append(w["resets"].format(time=_until(_dt(a["until"]), x["now"])))

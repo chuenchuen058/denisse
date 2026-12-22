@@ -228,6 +228,7 @@ class BoardFixtureTest(BoardBase):
         start_h = float(re.search(r'data-start-h="([\d.]+)"', claude).group(1))
         self.assertAlmostEqual(start_h, 12 - 20 / 60, places=2)
         self.assertIn(words["slots"].format(busy=1, slots=2), claude)
+        self.assertIn(words["slot_tag"].format(n=1), claude)  # show_all_slots: each busy slot named
         self.assertIn(lw["queued"].format(n=1), claude)
         codex = section(page, "lane:codex")
         self.assertIn(f'>{words["state_limited"]}', codex)
