@@ -19,6 +19,7 @@ Config: config.json leftover_* keys (mirrored in config_defaults.json).
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -256,6 +257,112 @@ def report(rows: list[tuple[str, str, str]]) -> str:
     return "\n".join([f"# worktrees: {head}", *body, *removal_lines(rows)]) + "\n"
 
 
+# ---------------------------------------------------------------- tracked NOT DONE list
+# Separate from the worktree leftovers above: these are steps a PARTIAL (or timed-out) run left
+# for Chuen. The list is only ever added to: a re-run, or the archive backfill after the runner
+# already recorded a report, keeps what is there and adds nothing twice.
+
+def _report_result(report_text: str) -> str:
+    m = re.match(r"RESULT:\s*(\w+)", (report_text.lstrip().splitlines() or [""])[0], re.I)
+    return m.group(1).upper() if m else ""
+
+
+def not_done_items(report_text: str, results=("PARTIAL",), result: str | None = None) -> list[str]:
+    """The NOT DONE bullets of a report whose result is in `results`; [] otherwise or for a
+    missing/empty section. `result` overrides the report's own RESULT line: the runner's verdict
+    for a lane it killed (TIMEOUT) is not written in the report the lane left behind."""
+    if (result or _report_result(report_text)).upper() not in {r.upper() for r in results}:
+        return []
+    try:
+        from orchestra.aftercare import _not_done_items
+    except ImportError:  # runner.py runs with orchestra/ itself on sys.path
+        from aftercare import _not_done_items
+    return [i for i in _not_done_items(report_text) if i.strip(" .").lower() not in ("none", "n/a")]
+
+
+def _results(cfg: dict) -> list[str]:
+    return cfg.get("not_done_results") or ["PARTIAL"]
+
+
+def collect_not_done(review: Path, globs: list[str], results=("PARTIAL",)) -> list[tuple[str, str]]:
+    """(report id, item) for every report under `review` matching `globs` whose result is in
+    `results`, ordered by report id."""
+    seen: dict[str, Path] = {}
+    for g in globs:
+        for f in review.glob(g):
+            seen.setdefault(f.name.removesuffix(".md").removesuffix(".report"), f)
+    out = []
+    for rid in sorted(seen):
+        text = seen[rid].read_text(encoding="utf-8", errors="replace")
+        out += [(rid, item) for item in not_done_items(text, results)]
+    return out
+
+
+def render_not_done(entries: list[tuple[str, str]]) -> str:
+    lines = ["# NOT DONE items of PARTIAL and TIMEOUT reports", "",
+             f"Written by orchestra/leftovers.py; {len(entries)} open item(s). Do not edit by hand.", ""]
+    last = None
+    for rid, item in entries:
+        if rid != last:
+            lines += ["", f"## {rid}"]
+            last = rid
+        lines.append(f"- {item}")
+    return "\n".join(lines) + "\n"
+
+
+def read_not_done(path: Path) -> list[tuple[str, str]]:
+    """The (report id, item) entries already in a list render_not_done wrote; [] if there is none."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out, rid = [], None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            rid = line[3:].strip()
+        elif rid and line.startswith("- "):
+            out.append((rid, line[2:].strip()))
+    return out
+
+
+def add_not_done(path: Path, entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Add `entries` to the list at `path`, keeping every entry already there and skipping one it
+    already holds. Returns the entries actually added; the file is untouched when there are none."""
+    have = read_not_done(path)
+    known = set(have)
+    new = []
+    for e in entries:
+        if e not in known:
+            known.add(e)
+            new.append(e)
+    if new:
+        merged = have + new
+        # keep a report's items together, reports in the order they first appeared
+        order = {rid: n for n, rid in enumerate(dict.fromkeys(r for r, _ in merged))}
+        merged.sort(key=lambda e: order[e[0]])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_not_done(merged), encoding="utf-8")
+    return new
+
+
+def record_not_done(repo: Path, cfg: dict, report_id: str, report_text: str,
+                    result: str | None = None) -> list[tuple[str, str]]:
+    """The runner's hook: add one finished report's NOT DONE items to cfg not_done_file under
+    `repo`. Reads only the text it is given (no archive, no git), and only records: it never
+    changes whether the task is parked or retried."""
+    if not cfg.get("not_done_file"):
+        return []
+    items = not_done_items(report_text, _results(cfg), result)
+    return add_not_done(repo / cfg["not_done_file"], [(report_id, i) for i in items])
+
+
+def write_not_done(review: Path, repo: Path, cfg: dict) -> list[tuple[str, str]]:
+    """Backfill cfg not_done_file under `repo` from the reports under `review` (the archive is only
+    on Chuen's machine); entries already listed are kept. Returns the entries added."""
+    entries = collect_not_done(review, cfg.get("not_done_globs") or [], _results(cfg))
+    return add_not_done(repo / cfg["not_done_file"], entries)
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import json
@@ -265,9 +372,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base", help="branch a worktree must be merged into (default: config default_branch)")
     p.add_argument("--current", help="the running task's worktree, never listed as removable")
     p.add_argument("--root", help="only worktrees directly inside this folder")
+    p.add_argument("--not-done", metavar="REVIEW_DIR",
+                   help="instead, add the NOT DONE items of the PARTIAL reports under this .review folder "
+                        "to the tracked list (items already there are kept, none added twice)")
     a = p.parse_args(argv)
     here = Path(a.repo).resolve()
     cfg = json.loads((Path(__file__).resolve().parent / "config.json").read_text(encoding="utf-8"))
+    if a.not_done:
+        n = write_not_done(Path(a.not_done), here, cfg)
+        sys.stdout.write(f"{len(n)} new NOT DONE item(s) added to {cfg['not_done_file']}\n")
+        return 0
     base = a.base or cfg["default_branch"]
     # the first listed worktree is the main checkout whichever worktree --repo points at
     main_repo = Path(list_worktrees(here)[0]["path"])

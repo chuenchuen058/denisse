@@ -70,3 +70,8 @@ atrium/design/after-*.png
 
 # local_llm.py reply cache: model output from his lectures and notes. (2026-11-12)
 memory/cache/
+
+# The runner adds every PARTIAL/TIMEOUT report's NOT DONE items here in the main checkout, outside
+# any merge (orchestra/leftovers.py record_not_done). Tracked, it would show as a stray change in
+# another lane's finish() and reject that lane's PASS. (22 Dec 2026)
+orchestra/docs/not_done.md
