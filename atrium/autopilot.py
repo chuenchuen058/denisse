@@ -43,6 +43,9 @@ docs/orchestra_vs_thomas.md):
   goals     when the Inbox runs low, the Claude planner reads Atlas/Goals.md, each project's vault
             pages and repo docs and writes next steps (a result, a demo, an open question closed)
             into the Inbox (atrium/autopilot_goals.py, config autopilot_goals); not read directly
+  maintenance  the daily maintenance jobs in config autopilot_maintenance_jobs (dead code, shipped
+            experiments, missing tests, stale tests, near-duplicate code; task 2026-12-21T0241): at most
+            one task per job per repo per day, its text from config, last day kept in state.json
 hot_active is off as shipped (16 Dec 2026: hot.md "Active right now" is status, not tasks).
 
 Never idle (task 2026-12-16T0001): when a lane slot with allowance has been free for
@@ -128,6 +131,7 @@ class Candidate:
     raw: str = ""          # an Inbox line's exact bullet text, to move it when picked (inbox, found)
     detail: str = ""       # more of the task body: a follow-up's report facts, a review idea's before/after
     weight: str = ""       # the task's Weight: ("" = config autopilot_weight); a TIMEOUT follow-up gets a longer cap
+    reading: dict | None = None  # the source's own reading, written from config (maintenance): no model, no grilling
 
     @property
     def where(self) -> str:
@@ -427,14 +431,70 @@ def from_waiting(vault: Path | None, cfg: dict) -> list[Candidate]:
     return [Candidate("waiting", note, s, line=n) for n, s in bullets_at(body, cfg)]
 
 
+MAINTENANCE = "maintenance"  # the source name and its state.json key (runner.py _merge_into keeps it)
+
+
+def maintenance_repo_label(name: str, cfg: dict, repo: Path | None) -> str:
+    """The repo a maintenance job runs in, as its title names it: the config repos name, else this repo's."""
+    return name or str(cfg.get("autopilot_home_repo_name") or (Path(repo).name if repo else ""))
+
+
+def from_maintenance(review: Path, state: dict, cfg: dict, at: dt.datetime, repo: Path | None = None,
+                     busy=()) -> list[Candidate]:
+    """At most one candidate per job in config autopilot_maintenance_jobs, per repo in
+    autopilot_maintenance_repos, per day: not a job already offered today (state.json maintenance),
+    nor one whose last task is still queued or running (`busy` slugs, <review>/queue), nor one with
+    autopilot_maintenance_park_limit of its tasks parked. Each carries its reading: the job text is
+    config's, repo-only by definition (task 2026-12-21T0241)."""
+    review = Path(review)
+    day = at.date().isoformat()
+    seen = state.get(MAINTENANCE) or {}
+    limit = int(cfg.get("autopilot_maintenance_park_limit") or 0)
+    busy = set(busy)
+    out = []
+    for name in cfg.get("autopilot_maintenance_repos") or [""]:
+        label = maintenance_repo_label(name, cfg, repo)
+        for job in cfg.get("autopilot_maintenance_jobs") or []:
+            key = str(job.get("key") or "")
+            if not key:
+                continue
+            mine = seen.get(f"{name}/{key}") or {}
+            slugs = [str(s) for s in mine.get("slugs") or []]
+            if mine.get("day") == day:
+                continue
+            if slugs and (slugs[-1] in busy or (review / "queue" / f"{slugs[-1]}.md").exists()):
+                continue
+            if limit and sum((review / "parked" / f"{s}.md").exists() for s in slugs) >= limit:
+                continue
+            title = cfg["autopilot_maintenance_title"].format(day=day, repo=label, title=job.get("title") or key)
+            rules = str(cfg.get("autopilot_maintenance_rules") or "").format(files=job.get("files") or "-")
+            text = " ".join(f"{job.get('spec') or ''} {rules}".split())
+            reading = {"actionable": True, "repo_only": True, "bugfix": False, "title": title, "files": [],
+                       "why": f"config autopilot_maintenance_jobs {key}", "maintenance_job": f"{name}/{key}"}
+            out.append(Candidate(MAINTENANCE, f"autopilot_maintenance_jobs {key}", text,
+                                 context=f"may touch {job.get('files') or '-'} in {label}", repo=name,
+                                 ident=f"{MAINTENANCE}|{name}|{key}|{day}", weight=str(job.get("weight") or ""),
+                                 reading=reading))
+    return out
+
+
+def maintenance_mark(state: dict, job: str, slug: str, at: dt.datetime, cfg: dict) -> None:
+    """Record that a maintenance job was offered today as task `slug` (state.json maintenance)."""
+    entry = state.setdefault(MAINTENANCE, {}).setdefault(job, {})
+    keep = max(1, int(cfg.get("autopilot_maintenance_keep") or 1))
+    entry["day"] = at.date().isoformat()
+    entry["slugs"] = ([str(s) for s in entry.get("slugs") or []] + [slug])[-keep:]
+
+
 def candidates(*, cfg, review, vault, state, at, only=None, repo: Path | None = None,
-               reasons: dict | None = None) -> list[Candidate]:
+               reasons: dict | None = None, busy=()) -> list[Candidate]:
     """Every candidate from the sources switched on in config autopilot_sources, in that order,
     less those in autopilot_sources_off, and less "waiting" unless autopilot_waiting_source. The
     sources the ideas home collects (home_collects) are left out: their ideas reach the planner
     through the Inbox. `only`: read just these sources (what the home collects).
     `repo`: this repo's folder, for the repo-doc sources (None = this repo's docs are not read).
-    `reasons` (if given) gets source -> why it gave nothing, for each source that gave nothing."""
+    `reasons` (if given) gets source -> why it gave nothing, for each source that gave nothing.
+    `busy`: the queued and running task slugs (the maintenance source skips a job still in flight)."""
     from atrium import autopilot_review as review_src
     want = wanted(cfg)
     off = [s for s in cfg["autopilot_sources"] if s not in want]
@@ -461,6 +521,8 @@ def candidates(*, cfg, review, vault, state, at, only=None, repo: Path | None = 
             out += from_parked(review, state, cfg)
         elif src == "plans":
             out += from_plans(vault, cfg)
+        elif src == MAINTENANCE:
+            out += from_maintenance(review, state, cfg, at, repo, busy)
         elif src == "waiting":
             out += from_waiting(vault, cfg)
         elif src == "sessions":
@@ -999,7 +1061,7 @@ def _task_room(cfg: dict, entries: list, at: dt.datetime) -> tuple[int, int, str
 
 
 def _read_sources(cfg: dict, review: Path, repo: Path, vault: Path | None, state: dict, at: dt.datetime,
-                  entries: list) -> dict:
+                  entries: list, busy=()) -> dict:
     """The sources' candidates minus what is decided or already written: decided, known, held, held_before,
     cands, reasons (source -> why it gave nothing)."""
     from atrium import autopilot_review as rv
@@ -1009,7 +1071,8 @@ def _read_sources(cfg: dict, review: Path, repo: Path, vault: Path | None, state
     known = rv.known_keys(review, cfg)  # ideas already written, in any folder, whatever became of them
     held = {e["key"]: e for e in entries if e.get("status") == "held"}
     reasons: dict = {}
-    every = candidates(cfg=cfg, review=review, vault=vault, state=state, at=at, repo=repo, reasons=reasons)
+    every = candidates(cfg=cfg, review=review, vault=vault, state=state, at=at, repo=repo, reasons=reasons,
+                       busy=busy)
     cands = [c for c in every if c.key not in decided and c.key not in known]
     for src in dict.fromkeys(c.source for c in every):
         if not any(c.source == src for c in cands):
@@ -1084,7 +1147,7 @@ class _Run:
     def reading(self, c: Candidate):
         """The model's reading of the candidate, or None when it was held or dropped (noted)."""
         # A held candidate keeps its reading: the model is asked once, not every tick.
-        cached = (self.held.get(c.key) or {}).get("cls")
+        cached = c.reading or (self.held.get(c.key) or {}).get("cls")
         cls = dict(cached) if isinstance(cached, dict) else classify_one(
             c, self.cfg, self.classify, self.log, self.repo, self.claude_ok)
         if cls.get("fallback") and c.source in (self.cfg.get("autopilot_fallback_hold") or []):
@@ -1139,6 +1202,8 @@ class _Run:
     def spec_for(self, c: Candidate, cls: dict, gate: list, c_repo, title: str, auto: bool, why_queue: str):
         """(title, auto, why_queue, spec_text, spec_state), or None when the question is already asked."""
         cfg = self.cfg
+        if c.reading is not None:  # the job's spec is config's own text: nothing for the planner to grill
+            return title, auto, why_queue, "", ""
         spec, no_spec = grill_one(c, cls, cfg, self.grill, self.classify, gate, self.vault, c_repo, self.log)
         spec_text, spec_state = "", ""
         if no_spec and self.retry_planner(c, cls, no_spec):
@@ -1202,6 +1267,8 @@ class _Run:
         self.note(c, "created", why_queue, slug=Path(path).stem, lane=lane, auto=auto,
                   **({"spec": spec_state} if spec_state else {}))
         self.made_n["auto" if auto else "draft"] += 1
+        if cls.get("maintenance_job"):
+            maintenance_mark(self.state, str(cls["maintenance_job"]), Path(path).stem, self.at, cfg)
         self.log(f"AUTOPILOT created {Path(path).name} lane={lane} ({lane_why}) {why_queue}; from {c.source} {c.where}"
                  + (f"; repo {c.repo}" if c.repo else ""))
         if c.raw:  # an Inbox line: it moves to "Turned into tasks" with the task's name
@@ -1326,7 +1393,7 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
     if autopilot_goals.step(vault, cfg, ledger, at, home=repo, review=review, lock=lock, log=log,
                             claude_ok=claude_ok, ask=goals_ask) or ledger.get("goals_at") == at.isoformat():
         save_ledger(review, ledger, at, int(cfg["autopilot_dedupe_days"]))
-    src = _read_sources(cfg, review, repo, vault, state, at, entries)
+    src = _read_sources(cfg, review, repo, vault, state, at, entries, busy)
     if not src["cands"] and not must:
         return _skip(ledger, review, cfg, at, log,
                      "nothing new in the sources (" + "; ".join(f"{s}: {w}" for s, w in src["reasons"].items()) + ")")
