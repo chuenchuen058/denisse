@@ -160,6 +160,23 @@ class ControlTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.review, ignore_errors=True)
 
+    def test_autopilot_switch_is_runtime_and_does_not_block_dispatch(self):
+        self.assertFalse(campaign.autopilot_off(self.review))
+        campaign.set_autopilot(self.review, False, BEFORE)
+        self.assertTrue(campaign.autopilot_off(self.review))
+        self.assertIsNone(campaign.dispatch_block(self.review))  # queued tasks still run
+        campaign.set_autopilot(self.review, True, BEFORE)
+        self.assertFalse(campaign.autopilot_off(self.review))
+
+    def test_autopilot_off_makes_refill_write_nothing(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "atrium"))
+        import autopilot
+        campaign.set_autopilot(self.review, False, BEFORE)
+        made = autopilot.refill(cfg={"autopilot": True}, review=self.review, repo=self.review, vault=None,
+                                state={}, available={}, power={}, busy={}, files_of=None, log=lambda *_: None)
+        self.assertEqual(made, [])
+        self.assertFalse((self.review / "queue").exists())
+
     def test_pause_and_resume_within_the_deadline(self):
         self.assertIsNone(campaign.dispatch_block(self.review))
         campaign.pause(self.review, BEFORE)

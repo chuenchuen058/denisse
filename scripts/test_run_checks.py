@@ -34,6 +34,31 @@ class SlowestModules(unittest.TestCase):
         self.assertEqual(run_checks.slowest_lines([row("a.py")], ceiling=60)[1], [])
 
 
+class RetimeOver(unittest.TestCase):
+    """A module over the ceiling under parallel load is re-timed alone before it fails --fast."""
+
+    def retime(self, alone):
+        slow = dict(row("slow.py"), seconds=90.0)
+        rows = [row("a.py"), slow]
+        with patch.object(run_checks, "run_one", return_value=alone), redirect_stdout(io.StringIO()):
+            still = run_checks.retime_over(rows, [slow], {}, Path("."), ceiling=60)
+        return rows, still
+
+    def test_fast_alone_is_load_not_a_slow_suite(self):
+        rows, still = self.retime(dict(row("slow.py"), seconds=20.0))
+        self.assertEqual(still, [])
+        self.assertIn("20.0s alone", rows[1]["detail"])
+
+    def test_still_slow_alone_stays_over(self):
+        rows, still = self.retime(dict(row("slow.py"), seconds=75.0))
+        self.assertEqual([r["suite"] for r in still], ["slow.py"])
+
+    def test_failing_alone_replaces_the_row(self):
+        rows, still = self.retime(row("slow.py", status="FAIL"))
+        self.assertEqual(still, [])
+        self.assertFalse(rows[1]["passed"])
+
+
 class GitHubSummary(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

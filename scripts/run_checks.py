@@ -313,6 +313,25 @@ def slowest_lines(rows, shown=None, ceiling=None):
     return lines, [r for r in ran if r["seconds"] > ceiling]
 
 
+def retime_over(rows, over, env, guard_dir, ceiling=None):
+    """Re-run each over-ceiling module alone; only one still over the ceiling alone stays over.
+    Why (22 Dec 2026): about 20 lane branches parked as FAIL with every module passing; the only
+    cause was a `too slow:` line, measured while --jobs modules loaded the laptop at once.
+    A module that is fast alone is load, not a slow suite; it is listed, never hidden."""
+    ceiling = ceiling_seconds() if ceiling is None else ceiling
+    still = []
+    for old in over:
+        print(f"\n[run_checks] re-timing {old['suite']} alone ({old['seconds']}s under load)", flush=True)
+        r = run_one(ROOT / old["suite"], env, guard_dir)
+        if not r["passed"]:
+            rows[rows.index(old)] = r
+        elif r["seconds"] > ceiling:
+            still.append(old)
+        else:
+            old["detail"] = (old.get("detail") or "") + f" [{old['seconds']}s under load, {r['seconds']}s alone]"
+    return still
+
+
 def write_report(path, rows, fast, wall):
     report = {"kind": "offline-regressions", "python": sys.version.split()[0],
               "platform": sys.platform, "fast": fast, "wall_seconds": wall,
@@ -341,10 +360,13 @@ def main():
         env = build_env(sandbox, args.fast)
         run_all(todo, env, sandbox / "guard", args, rows)
         retry_failed(rows, env, sandbox / "guard", args.retries)
+        lines, over = slowest_lines(rows)
+        if args.fast and over and args.jobs > 1:
+            over = retime_over(rows, over, env, sandbox / "guard")
     wall = round(time.monotonic() - started, 1)
 
     rows.sort(key=lambda r: r["suite"])
-    lines, over = slowest_lines(rows)
+    lines, _ = slowest_lines(rows)
     print(os.linesep + os.linesep.join(lines), flush=True)
     if over:
         names = ", ".join(f"{r['suite']} ({r['seconds']}s)" for r in over)

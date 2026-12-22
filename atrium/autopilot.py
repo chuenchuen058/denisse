@@ -1274,6 +1274,25 @@ class _Run:
             ledger["last_reasons"] = text
 
 
+def _switched_off(review: Path) -> bool:
+    """Chuen's runtime off-switch (orchestra/campaign.py autopilot-off, in <review>/control.json).
+    Unreadable control file = not switched off, as campaign.dispatch_block treats it."""
+    try:
+        import importlib
+        campaign = importlib.import_module("campaign")
+    except ImportError:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "orchestra"))
+        try:
+            campaign = importlib.import_module("campaign")
+        except ImportError:
+            return False
+    try:
+        return campaign.autopilot_off(Path(review))
+    except Exception:
+        return False
+
+
 def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: dict, available: dict, power: dict,
            busy: dict, files_of, log, classify=None, create=None, at: dt.datetime | None = None,
            prefer: dict | None = None, grill=None, lock=None, must: bool = False, ask=None,
@@ -1288,7 +1307,7 @@ def refill(*, cfg: dict, review: Path, repo: Path, vault: Path | None, state: di
     goals source's (atrium/autopilot_goals.py: ideas into the Inbox when it runs low)."""
     at = at or dt.datetime.now().replace(microsecond=0)
     review, repo = Path(review), Path(repo)
-    if not cfg["autopilot"]:
+    if not cfg["autopilot"] or _switched_off(review):
         return []
     ledger = load_ledger(review)
     entries = ledger["entries"]

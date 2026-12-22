@@ -416,6 +416,26 @@ def resume(review: Path, now: dt.datetime | None = None, after_deadline: bool = 
     return True, msg
 
 
+def autopilot_off(review: Path) -> bool:
+    """True while Chuen has switched the planner off (`campaign.py autopilot-off`). A runtime
+    switch, kept here and not in config.json, so the shipped defaults (and the tests that
+    check them) don't change when he stops it for a while (22 Dec 2026). Queued tasks still run."""
+    return bool(load_control(review).get("autopilot_off"))
+
+
+def set_autopilot(review: Path, on: bool, now: dt.datetime | None = None) -> str:
+    now = now or utcnow()
+    ctl = load_control(review)
+    if on:
+        ctl.pop("autopilot_off", None)
+    else:
+        ctl["autopilot_off"] = iso(now)
+    _event(ctl, "autopilot-on" if on else "autopilot-off", now)
+    save_control(review, ctl)
+    return ("autopilot on: the planner writes tasks again (config.json autopilot still decides)." if on else
+            "autopilot off: the planner writes no new tasks; queued ones still run. `campaign.py autopilot-on` undoes it.")
+
+
 def disable_schedule(review: Path, now: dt.datetime | None = None) -> str:
     now = now or utcnow()
     ctl = load_control(review)
@@ -628,7 +648,8 @@ def _read_json(path: Path):
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=["status", "pause", "resume", "stop", "emergency-stop", "disable-schedule"])
+    ap.add_argument("command", choices=["status", "pause", "resume", "stop", "emergency-stop", "disable-schedule",
+                                        "autopilot-off", "autopilot-on"])
     ap.add_argument("--after-deadline", action="store_true",
                     help="resume only: dispatch again after the campaign's deadline, on config.json values")
     a = ap.parse_args(argv)
@@ -644,6 +665,8 @@ def main(argv: list[str] | None = None) -> int:
         msg = stop(R.REVIEW, rules=standing_rules(R))
     elif a.command == "disable-schedule":
         msg = disable_schedule(R.REVIEW)
+    elif a.command in ("autopilot-off", "autopilot-on"):
+        msg = set_autopilot(R.REVIEW, a.command == "autopilot-on")
     elif a.command == "resume":
         ok, msg = resume(R.REVIEW, after_deadline=a.after_deadline)
         code = 0 if ok else 2
