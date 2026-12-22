@@ -33,6 +33,10 @@ CREDENTIAL = re.compile(r"\b(?:api[ _-]?key|access[ _-]?token|auth[ _-]?token|"
                         r"refresh[ _-]?token|token|secret|password)\b\s*[:=]", re.I)
 
 
+def _input() -> dict:
+    return conf.layered(("import_chats", "input"), ("import_chats", "input"))
+
+
 def clean(text: str) -> str:
     """Remove whole credential lines BEFORE deriving any summaries or titles."""
     kept, private_key = [], False
@@ -153,11 +157,11 @@ def jsonl_chat(source: str, path: Path) -> Chat:
                 started = p.get("timestamp") or started
             elif e.get("type") == "response_item" and p.get("type") == "message":
                 role = p.get("role")
-                if role in messages and p.get("channel") != "analysis":
+                if isinstance(role, str) and role in messages and p.get("channel") != "analysis":
                     text = content_text(p.get("content"))
                     if text.strip():
                         messages[role].append(text)
-            elif e.get("type") == "event_msg":
+            elif e.get("type") == "event_msg" and isinstance(p.get("type"), str):
                 role = {"user_message": "user", "agent_message": "assistant"}.get(p.get("type"))
                 if role and isinstance(p.get("message"), str) and p["message"].strip():
                     legacy[role].append(p["message"])
@@ -188,10 +192,10 @@ def conversations(source: str, path: Path, settled_before: float | None = None):
                 continue
             yield jsonl_chat(source, file)
         return
-    file = path / "conversations.json" if path.is_dir() else path
+    file = path / _input()["export_file"] if path.is_dir() else path
     data = json.loads(file.read_text(encoding="utf-8-sig"))
     if not isinstance(data, list):
-        raise ValueError("conversations.json must contain a list")
+        raise ValueError("export must contain a list")
     for i, c in enumerate(data):
         if not isinstance(c, dict) or not isinstance(c.get("chat_messages"), list):
             raise ValueError("invalid exported conversation")
@@ -217,18 +221,19 @@ def render(chat: Chat, source: str, stem: str) -> str:
     def quoted(text):
         # Keep quoted references inert for the vault checker's link scan too.
         return json.dumps(text, ensure_ascii=False).replace("[", r"\u005b").replace("]", r"\u005d")
+    limits = _input()
     lines = ["---", f"name: {quoted(stem)}",
-             f"description: {quoted(short(chat.asks[0], 300))}",
+             f"description: {quoted(short(chat.asks[0], limits['ask_chars']))}",
              f"updated: {dt.date.today().isoformat()}", "type: chat",
              f"source: {source}", f"date: {chat.date}",
              f"tags: [chat, {source}]",
              f"protection: {conf.section('import_chats')['chat_protection']}",
              "---", "", f"# {markdown(stem)}", "",
              "## What was asked", ""]
-    lines += [f"- {markdown(short(a, 300))}" for a in chat.asks]
-    outcome = short(chat.answers[-1], 800) if chat.answers else ""
+    lines += [f"- {markdown(short(a, limits['ask_chars']))}" for a in chat.asks]
+    outcome = short(chat.answers[-1], limits["answer_chars"]) if chat.answers else ""
     lines += ["", "## Outcome", "", markdown(outcome) or "(No assistant text available.)",
-              "", "## Original", "", markdown(short(clean(chat.origin), 1000)) or "(Redacted.)", ""]
+              "", "## Original", "", markdown(short(clean(chat.origin), limits["origin_chars"])) or "(Redacted.)", ""]
     return "\n".join(lines)
 
 
@@ -570,11 +575,12 @@ def main(argv=None) -> int:
                         help="source file/directory (defaults to the selected CLI's session directory)")
     parser.add_argument("--vault", type=Path,
                         help="the vault (required to import; --link-existing defaults to Chuen's vault)")
-    parser.add_argument("--apply", action="store_true", help="write notes and import state")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="write notes and import state")
     parser.add_argument("--link-existing", action="store_true",
                         help="backfill Related lines and day-note Chats sections on notes already imported")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="with --link-existing: print counts and a sample, write nothing")
+    mode.add_argument("--dry-run", action="store_true",
+                      help="print planned changes without writing")
     args = parser.parse_args(argv)
     if args.link_existing:
         from .context import VAULT
@@ -590,11 +596,10 @@ def main(argv=None) -> int:
     if args.source is None or args.vault is None:
         parser.error("--source and --vault are required to import")
     if args.path is None:
-        defaults = {"claude-code": Path.home() / ".claude/projects",
-                    "codex": Path.home() / ".codex/sessions"}
+        defaults = _input()["sessions"]
         if args.source not in defaults:
             parser.error("--path is required for claude-export")
-        args.path = defaults[args.source]
+        args.path = Path.home() / defaults[args.source]
     try:
         notes = import_chats(args.source, args.path, args.vault, apply=args.apply)
     except (OSError, ValueError, TypeError, AttributeError):

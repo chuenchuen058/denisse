@@ -1,5 +1,8 @@
 {
  "layered": {
+  "import_chats.input": {"sessions": {"claude-code": ".claude/projects", "codex": ".codex/sessions"}, "export_file": "conversations.json", "ask_chars": 300, "answer_chars": 800, "origin_chars": 1000},
+  "install_live.startup": {"window_style": 7},
+  "live.study.status": {"unfinished": ["not", "incomplete", "unfinished", "unwritten", "unchecked", "pending", "todo", "draft", "partial", "blocked", "unknown", "in progress"], "finished": ["done", "complete", "completed", "finished", "written", "checked", "ready"]},
   "checked_handoff": {
    "agent": "claude",
    "checks_heading": "## Checks (run {time} in `{cwd}`)",
@@ -2320,6 +2323,7 @@
    "windowless_exe": "pythonw.exe"
   },
   "live.server": {
+   "port_attempts": 128,
    "accept_poll_s": 0.5,
    "close_poll_s": 0.05,
    "close_s": 2,

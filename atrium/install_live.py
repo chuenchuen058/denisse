@@ -32,25 +32,29 @@ def browser_target(browser: str | None = None) -> str | None:
 
 def script(repo: Path | None = None, browser: str | None = None) -> str:
     c = conf.section("install_live")
+    startup = conf.layered(("install_live", "startup"), ("install_live", "startup"))
     repo = Path(repo) if repo else digest.repo_root()
     python, task = repo / c["python"], repo / c["script"]
     browser_exe = browser_target(browser) if browser is not None else None
     lines = ["$sh = New-Object -ComObject WScript.Shell"]
     for s in c["shortcuts"]:
-        dest = f"(Join-Path ([Environment]::GetFolderPath({_q(s['folder'])})) {_q(s['name'])})"
+        # WScript URL shortcuts have no Arguments property.
+        name = s["name"]
+        if browser_exe is not None and not s.get("run"):
+            name = str(Path(name).with_suffix(".lnk"))
+        dest = f"(Join-Path ([Environment]::GetFolderPath({_q(s['folder'])})) {_q(name)})"
         if s.get("run"):
             lines += [f"$l = $sh.CreateShortcut({dest})",
                       f"$l.TargetPath = {_q(str(python))}",
                       f"$l.Arguments = {_q(chr(34) + str(task) + chr(34))}",
                       f"$l.WorkingDirectory = {_q(repo)}",
-                      "$l.WindowStyle = 7",
+                      f"$l.WindowStyle = {int(startup['window_style'])}",
                       "$l.Save()"]
         elif browser_exe is not None:
             lines += [f"$l = $sh.CreateShortcut({dest})",
                       f"$l.TargetPath = {browser_exe}",
                       f"$l.Arguments = {_q(live.url())}",
                       f"$l.WorkingDirectory = {_q(repo)}",
-                      "$l.WindowStyle = 7",
                       "$l.Save()"]
         else:
             body = "[InternetShortcut]`r`nURL=" + live.url()
