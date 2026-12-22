@@ -302,5 +302,58 @@ class WorktreeCleanupTest(unittest.TestCase):
         self.assertTrue(wt.is_dir())
 
 
+class NotDoneListTest(unittest.TestCase):
+    """The tracked NOT DONE list: only PARTIAL reports feed it."""
+
+    def report(self, result, not_done):
+        body = f"RESULT: {result}\nGATE: x\nHUMAN: none\nDONE:\n- a\n"
+        if not_done is not None:
+            body += "NOT DONE:\n" + "".join(f"- {i}\n" for i in not_done)
+        return body + "ODD:\n- none\nCOMMITS: none\n"
+
+    def test_items_only_from_partial_and_empty_cases(self):
+        self.assertEqual(leftovers.not_done_items(self.report("PARTIAL", ["one", "two"])), ["one", "two"])
+        self.assertEqual(leftovers.not_done_items(self.report("FAIL", ["one"])), [])
+        self.assertEqual(leftovers.not_done_items(self.report("PASS", ["one"])), [])
+        self.assertEqual(leftovers.not_done_items(self.report("PARTIAL", None)), [])
+        self.assertEqual(leftovers.not_done_items(self.report("PARTIAL", [])), [])
+        self.assertEqual(leftovers.not_done_items(self.report("PARTIAL", ["none"])), [])
+
+    def test_collects_exactly_the_open_items_of_partial_reports(self):
+        # Fixture: 8 open items across 3 PARTIAL reports; the FAIL, PASS and section-less
+        # PARTIAL reports add nothing.
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        files = {
+            "parked/2026-12-12T0036-context.report.md": self.report(
+                "PARTIAL", ["Commit the atrium/context.py diff in the main checkout",
+                            "Commit config.json", "Commit test_context.py"]),
+            "parked/2026-12-12T0238-links.report.md": self.report(
+                "PARTIAL", ["Merge Links.md into Atlas/Links.md", "refused: git merge x"]),
+            "reports/2026-12-12T0340-dispatch.report.md": self.report(
+                "PARTIAL", ["Remove the old branch", "Remove the old worktree", "Re-run the gate"]),
+            "reports/2026-12-13T0000-fail.report.md": self.report("FAIL", ["not tracked"]),
+            "reports/2026-12-13T0100-pass.report.md": self.report("PASS", ["not tracked"]),
+            "reports/2026-12-13T0200-bare.report.md": self.report("PARTIAL", None),
+        }
+        for rel, text in files.items():
+            f = tmp / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+        entries = leftovers.collect_not_done(tmp, SHIPPED["not_done_globs"])
+        self.assertEqual([i for _r, i in entries], [
+            "Commit the atrium/context.py diff in the main checkout", "Commit config.json",
+            "Commit test_context.py", "Merge Links.md into Atlas/Links.md", "refused: git merge x",
+            "Remove the old branch", "Remove the old worktree", "Re-run the gate"])
+        self.assertEqual({r for r, _i in entries}, {
+            "2026-12-12T0036-context", "2026-12-12T0238-links", "2026-12-12T0340-dispatch"})
+        repo = tmp / "repo"
+        self.assertEqual(leftovers.write_not_done(tmp, repo, SHIPPED), entries)
+        text = (repo / SHIPPED["not_done_file"]).read_text(encoding="utf-8")
+        self.assertIn("## 2026-12-12T0238-links\n- Merge Links.md into Atlas/Links.md", text)
+        self.assertIn("8 open item(s)", text)
+        self.assertNotIn("not tracked", text)
+
+
 if __name__ == "__main__":
     unittest.main()
