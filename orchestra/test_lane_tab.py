@@ -117,6 +117,12 @@ class Render(unittest.TestCase):
         self.assertIn("hi", out)
         self.assertIn("● Bash(ls)", out)
 
+    def test_assistant_text_or_tool_input_of_the_wrong_type_is_still_shown(self):
+        msg = {"content": [{"type": "text", "text": 42}, {"type": "tool_use", "name": "Bash", "input": ["ls"]}]}
+        out = plain(LT.render(ev(type="assistant", message=msg), CFG))
+        self.assertIn("42", out)
+        self.assertIn("● Bash", out)
+
     def test_assistant_without_content(self):
         self.assertEqual(LT.render(ev(type="assistant"), CFG), [])
         self.assertEqual(LT.render(ev(type="assistant", message={"content": None}), CFG), [])
@@ -160,6 +166,8 @@ class DoneText(unittest.TestCase):
     def test_missing_or_bad_file(self):
         self.assertEqual(LT.done_text(self.done, {}, 3), "DONE: ?")
         self.done.write_text("not json", encoding="utf-8")
+        self.assertEqual(LT.done_text(self.done, {}, 3), "DONE: ?")
+        self.done.write_text('["PASS"]', encoding="utf-8")  # JSON, but not the runner's object
         self.assertEqual(LT.done_text(self.done, {}, 3), "DONE: ?")
 
     def test_template_fields_and_bad_template_fallback(self):
@@ -226,6 +234,23 @@ class Follow(unittest.TestCase):
         self.assertEqual(text[1], "partial")
         self.assertNotIn("part", text[:1])
         self.assertEqual(steps[:2], [0.1, 0.1])
+
+    def test_a_character_written_in_two_halves_is_shown_whole(self):
+        first, second = "café … done\r\n".encode("utf-8").split(b"\xa9")  # cut inside the e-acute
+        self.log.write_bytes(first)
+        calls = []
+
+        def sleep(s):
+            calls.append(s)
+            if len(calls) == 1:
+                with self.log.open("ab") as f:
+                    f.write(b"\xa9" + second + b"\xff bad byte, no newline")
+            else:
+                self.done.write_text("{}", encoding="utf-8")
+
+        self.run_follow(sleep=sleep)
+        self.assertEqual(self.out[0], "café … done")
+        self.assertEqual(self.out[1], "� bad byte, no newline")  # bytes that are no character at all
 
     def test_log_replaced_by_shorter_file_restarts(self):
         self.log.write_text("aaaaaaaaaa\n", encoding="utf-8")
