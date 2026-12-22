@@ -132,9 +132,9 @@ def validate_overrides(ov) -> list[str]:
     if "lane_slots" in ov:
         ls = ov["lane_slots"]
         if not (isinstance(ls, dict) and ls and all(
-                isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 8
+                isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= CFG["campaign_max_lane_slots"]
                 for k, v in ls.items())):
-            errs.append("overrides.lane_slots must map lane names to whole numbers 1-8")
+            errs.append(f"overrides.lane_slots must map lane names to whole numbers 1-{CFG['campaign_max_lane_slots']}")
     if "daily_spend_cap_usd" in ov:
         cap = ov["daily_spend_cap_usd"]
         if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0 <= cap <= 10000:

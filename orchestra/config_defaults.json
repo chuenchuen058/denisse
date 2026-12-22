@@ -154,6 +154,8 @@
   "_admission_remembered_kinds": "Refusal kinds that block the same evidence later; admission.py keeps them as a dedupe set.",
   "admission_stop_words": ["a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "is", "are", "be", "by", "from", "at", "as", "it", "its", "this", "that", "into", "not", "no", "when", "what", "which", "so", "do", "does", "should", "can", "will", "make", "makes", "made", "fix", "fixes", "add", "adds", "use", "uses", "task", "tasks", "file", "files"],
   "_admission_stop_words": "Stop words stripped from task titles before de-duping and goal overlap checks; a generic title gets rejected as too unhelpful.",
+  "_campaign_max_lane_slots": "The most slots a campaign or standing rule may give one lane (validate_overrides). Was a literal 8; Chuen, 22 Dec 2026: \"Why not open 10 slots\" (31 GB RAM, ~0.5 GB per Claude session; a heavy MMIA run 4-9 GB).",
+  "campaign_max_lane_slots": 10,
   "campaign_paused_status": "paused by Chuen",
   "_campaign_paused_status": "Status text used when a campaign is paused; the runner and display output show this exact wording.",
   "campaign_ended_status": "campaign ended",
