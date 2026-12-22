@@ -57,6 +57,13 @@ class Base(unittest.TestCase):
 # ---------------------------------------------------------------- the sessions source
 
 class SessionsSourceTest(Base):
+    def test_only_frontmatter_can_override_the_filename_date(self):
+        path = Path("2026-12-10 session.md")
+        body = "---\ntype: session\n---\n\ndate: 2020-01-01\n"
+        self.assertEqual(AS.note_date(path, body), dt.date(2026, 12, 10))
+        header = "\ufeff---\nname: " + "a" * 2100 + "\ndate: '2026-12-12'\n---\n"
+        self.assertEqual(AS.note_date(path, header), dt.date(2026, 12, 12))
+
     def ideas(self):
         return AS.from_sessions(self.vault, self.review, self.cfg, AT)
 
