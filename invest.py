@@ -356,9 +356,17 @@ def _save(name, data):
         raise StoreError(_say("store.would_be_invalid", name=name, why=_watchlist_shape(data)))
     os.makedirs(DATA_DIR, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=DATA_DIR)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp, _path(name))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, _path(name))
+    except BaseException:
+        # A save that fails must not leave its temp file in the store.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 _thread_lock = threading.RLock()
@@ -480,7 +488,9 @@ class AlphaVantage:
 
     def quote(self, symbol):
         q = self._call({"function": "GLOBAL_QUOTE", "symbol": symbol}).get("Global Quote") or {}
-        if not q or q.get("01. symbol", "").upper() != symbol.upper():
+        # Provider data: a quote that isn't an object, or has a null symbol,
+        # is "no quote" (a ProviderError brief() reports), not a crash.
+        if not isinstance(q, dict) or str(q.get("01. symbol") or "").upper() != symbol.upper():
             raise ProviderError(_say("provider.no_quote", symbol=symbol))
         return {"price": _num(q.get("05. price")), "previous_close": _num(q.get("08. previous close")),
                 "change_percent": _num(q.get("10. change percent")),
@@ -991,7 +1001,8 @@ def _pending_choice(text, now, last_said=None):
         return None  # something else was said since she asked
     pick = text.strip().rstrip(".").upper()
     options = pending["options"]
-    chosen = (options[int(pick) - 1] if pick.isdigit() and 1 <= int(pick) <= len(options)
+    # isascii: "\u00b2".isdigit() is True but int() refuses it.
+    chosen = (options[int(pick) - 1] if pick.isascii() and pick.isdigit() and 1 <= int(pick) <= len(options)
               else pick if pick in options else None)
     return chosen
 
