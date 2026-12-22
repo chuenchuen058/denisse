@@ -190,6 +190,119 @@ class OutcomeHandling(unittest.TestCase):
         info = runner._read_outcome(task(), state, TMP / "missing.md", "ran", 90, 60, None)
         self.assertEqual((info["result"], state["durations"]), ("NO_REPORT", {}))
 
+    def no_report_exit(self, result, ts, booted=None, limit=None, auth=None, state=None):
+        info = {"result": result, "human": "none", "premise": "not stated", "note": "no report"}
+        with mock.patch.object(runner, "detect_limit", return_value=limit) as detect_limit, \
+                mock.patch.object(runner, "detect_auth", return_value=auth) as detect_auth, \
+                mock.patch.object(runner, "log"):
+            early = runner._no_report_exit(task(), {} if state is None else state, ts, info, 90, 60, "$0",
+                                           {"prompt_sha": "x", "tokens": None}, "run1", booted)
+        return early, detect_limit, detect_auth
+
+    def test_no_report_after_a_restart_is_rerun_without_costing_an_attempt(self):
+        ts = {"attempts": 1, "history": []}
+        booted = runner.now()
+        early, detect_limit, _ = self.no_report_exit("NO_REPORT", ts, booted=booted)
+        status = runner.C["lost_to_restart_status"]
+        self.assertEqual(early, status)
+        self.assertEqual((ts["attempts"], ts["lost_to_restart"], ts["last_result"]), (0, 1, status))
+        entry = ts["history"][-1]
+        self.assertEqual((entry["result"], entry["charged_s"], entry["run"]), (status, 60, "run1"))
+        self.assertIn("lane died with the restart", entry["note"])
+        detect_limit.assert_not_called()  # the restart explains the missing report; the log isn't searched
+
+    def test_restart_losses_past_the_retry_limit_are_judged_as_no_report(self):
+        ts = {"attempts": 2, "history": [], "lost_to_restart": runner.C["lost_to_restart_retries"]}
+        early, detect_limit, _ = self.no_report_exit("NO_REPORT", ts, booted=runner.now())
+        self.assertIsNone(early)
+        self.assertEqual((ts["attempts"], ts["history"]), (2, []))
+        detect_limit.assert_called_once()
+
+    def test_timeout_is_never_lost_to_restart(self):
+        ts = {"attempts": 1, "history": []}
+        early, _, _ = self.no_report_exit("TIMEOUT", ts, booted=runner.now())
+        self.assertIsNone(early)
+        self.assertNotIn("lost_to_restart", ts)
+
+    def test_usage_limit_in_the_lane_log_limits_the_lane_without_costing_an_attempt(self):
+        for result in ("NO_REPORT", "TIMEOUT"):
+            with self.subTest(result=result):
+                ts, state = {"attempts": 1, "history": []}, {}
+                early, _, detect_auth = self.no_report_exit(result, ts, limit="usage limit reached", state=state)
+                self.assertEqual(early, "LIMITED")
+                self.assertEqual((ts["attempts"], ts["last_result"]), (0, "LIMITED"))
+                self.assertIn("limited_until", state["lanes"]["claude"])
+                self.assertEqual(ts["history"][-1]["run"], "run1")
+                detect_auth.assert_not_called()  # a limit hit is the answer; sign-in is only checked without one
+
+    def test_sign_in_problem_in_the_lane_log_limits_the_lane(self):
+        ts, state = {"attempts": 1, "history": []}, {}
+        early, _, _ = self.no_report_exit("NO_REPORT", ts, auth="not logged in", state=state)
+        self.assertEqual(early, "LIMITED")
+        self.assertEqual(ts["attempts"], 0)
+        self.assertEqual(state["lanes"]["claude"]["message"], runner.auth_hit("not logged in", "claude")[:300])
+
+    def test_no_report_with_nothing_in_the_log_is_judged_normally(self):
+        ts = {"attempts": 1, "history": []}
+        early, detect_limit, detect_auth = self.no_report_exit("NO_REPORT", ts)
+        self.assertIsNone(early)
+        self.assertEqual((ts["attempts"], ts["history"]), (1, []))
+        log_path = detect_limit.call_args[0][1]
+        self.assertEqual((log_path.name, detect_auth.call_args[0][1]), ("t.lane.log", log_path))
+
+    def test_a_run_with_a_report_skips_the_limit_and_restart_checks(self):
+        for result in ("PASS", "PARTIAL", "FAIL"):
+            with self.subTest(result=result):
+                ts = {"attempts": 1, "history": []}
+                early, detect_limit, detect_auth = self.no_report_exit(result, ts, booted=runner.now(),
+                                                                       limit="usage limit reached")
+                self.assertIsNone(early)
+                detect_limit.assert_not_called()
+                detect_auth.assert_not_called()
+                self.assertEqual(ts["history"], [])
+
+    def finish_without_report(self, slug, outcome, attempts, **finish_kw):
+        reports = TMP / f"reports_{slug}"
+        reports.mkdir(exist_ok=True)
+        t = task()
+        t.slug = slug
+        ts = {"attempts": attempts, "history": []}
+        with mock.patch.object(runner, "REPORTS", reports), mock.patch.object(runner, "REVIEW", TMP), \
+                mock.patch.object(runner, "log"), \
+                mock.patch.object(runner, "park") as park, mock.patch.object(runner, "_after_pass") as after, \
+                mock.patch.object(runner, "task_state", return_value=ts), \
+                mock.patch.object(runner, "lane_result", return_value={}), \
+                mock.patch.object(runner, "charge", return_value="$0"), \
+                mock.patch.object(runner, "provenance_fields", return_value={"prompt_sha": "x", "tokens": None}), \
+                mock.patch.object(runner, "record_allowance_run"), \
+                mock.patch.object(runner, "commit_leftovers") as commit_leftovers, \
+                mock.patch.object(runner, "main_checkout_status", return_value=set()), \
+                mock.patch.object(runner, "append_ledger_entry"), \
+                mock.patch.object(runner, "_model_outcome", return_value=None):
+            result = runner.finish(t, {"durations": {}}, TMP / f"wt_{slug}", "br", outcome, 30, timeout=600,
+                                   **finish_kw)
+        after.assert_not_called()
+        commit_leftovers.assert_not_called()  # nothing is committed for a lane that left no verdict
+        return result, ts, park
+
+    def test_finish_with_no_report_is_left_for_a_retry(self):
+        result, ts, park = self.finish_without_report("noreport", "ran", attempts=1)
+        self.assertEqual((result, ts["last_result"], ts["history"][-1]["result"]),
+                         ("NO_REPORT", "NO_REPORT", "NO_REPORT"))
+        park.assert_not_called()
+
+    def test_finish_timeout_past_the_retry_limit_parks(self):
+        attempts = runner.C["infra_retries"] + 1
+        result, ts, park = self.finish_without_report("timedout", "TIMEOUT", attempts=attempts)
+        self.assertEqual((result, ts["last_result"]), ("TIMEOUT", "TIMEOUT"))
+        self.assertIn(f"TIMEOUT again after {attempts} attempts", park.call_args[0][1])
+
+    def test_finish_lost_to_a_restart_returns_before_any_history_of_a_verdict(self):
+        result, ts, park = self.finish_without_report("lost", "ran", attempts=1, booted=runner.now())
+        status = runner.C["lost_to_restart_status"]
+        self.assertEqual((result, ts["attempts"], [e["result"] for e in ts["history"]]), (status, 0, [status]))
+        park.assert_not_called()
+
     def test_history_entry_carries_optional_fields_only_when_set(self):
         t = task()
         t.fields = {"lane-from": "codex"}
