@@ -2994,6 +2994,22 @@ def _manual_followups(task: Task, report: Path, info: dict, entry: dict) -> dict
     return blocked
 
 
+def _record_not_done(task: Task, report: Path, info: dict) -> None:
+    """A PARTIAL or TIMEOUT report's NOT DONE items, added to the tracked list (leftovers.record_not_done;
+    config not_done_*) from this report's text, before it is parked or set aside. Only records:
+    park/retry is decided as before. Best-effort: a failure is logged and changes nothing else."""
+    if info["result"] not in (C.get("not_done_results") or ()) or not report.exists():
+        return
+    try:
+        text = report.read_text(encoding="utf-8", errors="replace")
+        added = leftovers.record_not_done(REPO, C, task.slug, text, info["result"])
+    except Exception as e:  # never let the NOT DONE list break finish()
+        log(f"NOT DONE list failed for {task.slug}: {e!r}")
+        return
+    if added:
+        log(f"NOT DONE {task.slug}: {len(added)} item(s) added to {C['not_done_file']}")
+
+
 def _park_or_retry(task: Task, ts: dict, info: dict, esc, report: Path, refused: list[str] = (),
                    blocked: dict | None = None) -> None:
     """A session that did not PASS: park it (needs Chuen, a re-run won't help, too many attempts)
@@ -3048,6 +3064,7 @@ def finish(task: Task, state: dict, wt: Path, branch: str, outcome: str, seconds
         entry["guard_refused"] = refused
         log(f"GUARD REFUSED {task.slug} ({info['result']}): {' | '.join(refused)}")
     blocked = _manual_followups(task, report, info, entry)
+    _record_not_done(task, report, info)
     if info["result"] == "PASS":
         return _guarded_after_pass(task, state, ts, entry, wt, branch, report, stray, hooks_loaded)
     _park_or_retry(task, ts, info, esc, report, refused, blocked)
