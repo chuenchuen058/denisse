@@ -102,11 +102,6 @@ def _prose_only(messages: list) -> list:
     return out
 
 
-# How brain.py's list_skills answer starts (brain.py builds it): her own
-# fixed output format, not his words.
-SKILLS_LIST_PREFIX = "Here's what I can help with"
-
-
 def _deflection():
     """Replies that did nothing for him: runtime settings'
     conversation.deflection_patterns as one regex (None if the list is
@@ -156,9 +151,14 @@ def _drop_failed(groups: list) -> list:
       ("plan my internship applications", 2026-10-29).
     """
     try:
-        from brain import _COMPLAINT, _SKILL_QUESTION
+        import brain
+        _COMPLAINT, _SKILL_QUESTION = brain._COMPLAINT, brain._SKILL_QUESTION
+        # How her list_skills answer starts: the value brain._skills_reply
+        # builds it from (brain.json skills.heading), not a second copy here.
+        heading = brain.CONFIG["skills"]["heading"]
     except Exception:  # never let a broken brain import stop the replay
         _COMPLAINT = _SKILL_QUESTION = None
+        heading = ""
     deflection = _deflection()
     keep = [True] * len(groups)
     for i, g in enumerate(groups):
@@ -175,7 +175,8 @@ def _drop_failed(groups: list) -> list:
         reply = _reply_of(g)
         if deflection is not None and deflection.search(reply):
             keep[i] = False
-        if (_SKILL_QUESTION is not None and reply.startswith(SKILLS_LIST_PREFIX)
+        # An empty heading starts every reply, so it marks none of them.
+        if (_SKILL_QUESTION is not None and heading and reply.startswith(heading)
                 and not _SKILL_QUESTION.search(text)):
             keep[i] = False
     return [g for g, k in zip(groups, keep) if k]
@@ -196,7 +197,8 @@ def replay(turns: int | None = None) -> list:
     # junk (an invented weather briefing, "use the list_skills tool").
     groups = _turns(history)
     good = {id(g) for g in _drop_failed(groups)}
-    recent = [g for g in groups if _is_turn_start(g[0])][-turns:]
+    # [-0:] is the whole list, so no turns asked for has to be said outright.
+    recent = [g for g in groups if _is_turn_start(g[0])][-turns:] if turns > 0 else []
     return _prose_only([m for g in recent if id(g) in good for m in g])
 
 
