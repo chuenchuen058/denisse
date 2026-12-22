@@ -228,6 +228,15 @@ class DueTest(TodayBase):
                                                           (NOW + dt.timedelta(days=3)).strftime(T["due_format"]).split()[0]])
         self.assertIn(TW["due_in"].format(date=(NOW + dt.timedelta(days=3)).strftime(T["due_format"]), days=3), got[1][1])
 
+    def test_a_deadline_already_past_is_said_to_be_overdue_not_due_today(self):
+        self.runs()
+        was = NOW.date() - dt.timedelta(days=3)
+        self.current(self.item("Library books", was))
+        got = rows(self.today())
+        self.assertEqual([s for s, _ in got], ["due"])
+        self.assertIn(TW["due_late"].format(date=was.strftime(T["due_format"]), days=3), got[0][1])
+        self.assertNotIn(TW["due_today"], got[0][1])
+
     def test_no_do_next_card_no_suggestions_on_today(self):
         self.runs()
         self.current(self.item("Library books", NOW.date()))

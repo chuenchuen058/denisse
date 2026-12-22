@@ -697,6 +697,11 @@ class ActivityTest(Base):
 
 
 class WatchTest(Base):
+    def test_a_broken_project_entry_does_not_stop_the_others_being_watched(self):
+        self.commit("First commit")
+        self.projects("not an object", self.demo())
+        self.assertEqual(board.project_files()[:2], [self.road, self.repo / ROADS["git"]["head_file"]])
+
     def test_a_ticked_item_or_a_new_commit_changes_the_fingerprint(self):
         self.commit("First commit")
         self.projects(self.demo())

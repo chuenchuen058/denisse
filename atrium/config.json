@@ -1000,7 +1000,7 @@
                              {"heading": "Waiting on them · {n}", "statuses": ["Waiting on them"], "max": 6}],
                    "next_chars": 90,
                    "words": {"cant_read": "Can't read the sponsor tracker export ({path}).",
-                             "ago": "{n} d ago", "ago_today": "today", "meta": "{owner} · {ago}", "no_owner": "no owner",
+                             "ago": "{n} d ago", "ago_today": "today", "meta": "{owner} · {ago}", "meta_no_ago": "{owner}", "no_owner": "no owner",
                              "join": ", ", "bar_part": "{status}: {n}", "bar_label": "{n} live sponsors and prospects by status",
                              "link": "Open the shared tracker"}},
       "_run": "Click a box on the live page and it runs as a prompt in Claude (Chuen, 17 Nov 2026): a hot.md bullet (Waiting on you, From your reels) asks first, then opens Claude Code in a new window on the laptop with prompts.hot; an Orchestra task's drawer has a Run button that does the same with prompts.task. argv: {claude} = the executable (claude on PATH, else the first claude_fallbacks file that exists), {prompt} = the prompt. cwd: relative to the repo, empty = the repo. fields: what each kind may send; required: the one that must not be empty; field_chars / max_chars: limits on each field and on the prompt; id_pattern: what a task id may look like. The POST also needs the page's per-run token (atrium/run_claude.py). on: false hides it.",

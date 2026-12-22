@@ -114,7 +114,9 @@ def _due_today(x: dict, c: dict) -> list[dict]:
         days = (due - now.date()).days
         if days > c["due_days"]:
             continue
-        what = w["due_today"] if days <= 0 else w["due_in"].format(days=days, date=due.strftime(c["due_format"]))
+        what = (w["due_late"].format(days=-days, date=due.strftime(c["due_format"])) if days < 0
+                else w["due_today"] if days == 0
+                else w["due_in"].format(days=days, date=due.strftime(c["due_format"])))
         rows.append({"status": "due", "source": w["do_next"], "at": B.dt.datetime.combine(due, B.dt.time()), "due": due,
                      "title": it.get("title", ""), "what": what, "cls": c["class"]["due"], "task": "",
                      "href": it.get("link") or "", "key": ("due", it.get("id")), "sg": it.get("id") or ""})

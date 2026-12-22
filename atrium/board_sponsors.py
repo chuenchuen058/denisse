@@ -79,7 +79,8 @@ def _sponsors(x: dict) -> str:
                 items.append(f'<li class="{B.e(cls.get(status, ""))}"><b>{B.e(status)}</b><span class="t">'
                              f'{B.e(text.format(n=len(group), names=w["join"].join(r["org"] for r in group)))}</span></li>')
         for r in mine[: lst["max"]]:
-            meta = w["meta"].format(owner=r.get("owner") or w["no_owner"], ago=ago(r)).strip(" ·")
+            owner, when = r.get("owner") or w["no_owner"], ago(r)
+            meta = w["meta"].format(owner=owner, ago=when) if when else w["meta_no_ago"].format(owner=owner)
             items.append(f'<li class="{B.e(cls.get(r["status"], ""))}"><b title="{B.e(r["status"])}">{B.e(r["org"])}</b>'
                          f'<span class="t">{B.e(B._cut(r.get("next") or r["status"], c["next_chars"]))}</span>'
                          f'<span class="why">{B.e(meta)}</span></li>')

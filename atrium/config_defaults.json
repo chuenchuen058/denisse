@@ -683,7 +683,7 @@
           "cut_other": "cut short ({event})",
           "tries": " · {n} tries",
           "no_item": "(no item)",
-          "due_today": "due today", "due_in": "due {date} · {days} day(s) left",
+          "due_today": "due today", "due_late": "overdue · was due {date}, {days} day(s) ago", "due_in": "due {date} · {days} day(s) left",
           "earlier": " · began {day}",
           "count": {"running": "{n} running", "done": "{n} done", "failed": "{n} not done", "unknown": "{n} unknown",
                     "due": "{n} due"},
