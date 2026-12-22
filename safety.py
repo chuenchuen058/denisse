@@ -34,5 +34,10 @@ def confirm_risky_tool(name: str, args: dict) -> bool:
     if name not in RISKY_TOOLS:
         return True
     summary = ", ".join(f"{k}={v!r}" for k, v in args.items())
-    answer = input(f"\n[Denisse wants to run {name}({summary})] Allow? [y/N] ").strip().lower()
+    try:
+        answer = input(f"\n[Denisse wants to run {name}({summary})] Allow? [y/N] ").strip().lower()
+    except (EOFError, RuntimeError):
+        # Nobody to ask (stdin closed or piped dry, or none at all under
+        # pythonw): that is a "no", as an unanswered prompt would be.
+        return False
     return answer in ("y", "yes")
