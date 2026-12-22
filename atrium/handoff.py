@@ -29,8 +29,14 @@ def remember(agent: str, lines: list[str], vault: Path | None = None, now: dt.da
     p = path(d, vault)
     p.parent.mkdir(parents=True, exist_ok=True)
     if not p.exists():
-        p.write_text(c["new_note"].format(date=d), encoding="utf-8")
-    with p.open("a", encoding="utf-8") as f:
+        p.write_text(c["new_note"].format(date=d), encoding="utf-8", newline="\n")
+    # A note last saved in an editor often has no final newline: the first new line would join
+    # its last line. LF like chatlog's writes, so one note never mixes line endings.
+    with p.open("rb") as f:
+        ends = f.read()[-1:]
+    with p.open("a", encoding="utf-8", newline="\n") as f:
+        if ends not in (b"", b"\n"):
+            f.write("\n")
         for l in lines:
             f.write(c["line"].format(time=now.strftime(c["time_format"]), agent=agent, text=l) + "\n")
     return True

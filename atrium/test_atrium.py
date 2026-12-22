@@ -62,6 +62,32 @@ class AtriumTest(unittest.TestCase):
         importlib.reload(self.ctx); h = importlib.reload(handoff)
         self.assertFalse(h.remember("denisse", ["x"]))
 
+    def test_handoff_append_starts_on_its_own_line_with_lf_endings(self):
+        from atrium import handoff
+        h = importlib.reload(handoff)
+        p = h.path()
+        p.write_bytes(b"## Log\n- 09:00 [codex] no newline after this")  # as an editor may leave it
+        self.assertTrue(h.remember("denisse", ["one", "two"]))
+        raw = p.read_bytes()
+        self.assertRegex(raw.decode("utf-8"), r"after this\n- \d\d:\d\d \[denisse\] one\n- \d\d:\d\d \[denisse\] two\n\Z")
+        self.assertNotIn(b"\r", raw)
+        self.assertTrue(h.remember("denisse", ["three"]))  # already ends in a newline: no blank line added
+        self.assertNotIn(b"\n\n", p.read_bytes())
+        p.unlink()
+        self.assertTrue(h.remember("denisse", ["new note"]))
+        self.assertNotIn(b"\r", p.read_bytes())
+
+    def test_context_strips_frontmatter_behind_a_bom(self):
+        (self.v / "bom.md").write_bytes("\ufeff---\nname: bom\n---\n# Body\n".encode("utf-8"))
+        self.assertEqual(self.ctx._body(self.ctx._read("bom.md")), "# Body")
+
+    def test_credits_reads_past_a_bom_and_a_stray_byte(self):
+        (self.v / "Atlas" / "Decisions-Log.md").write_bytes(
+            "\ufeff- 2026-11-02 untagged behind a BOM\n".encode("utf-8") + b"- 2026-11-03 caf\xe9 untagged, not utf-8\n")
+        bad = self.cr.check()
+        self.assertEqual([(f, n) for f, n, _ in bad if f == "Atlas/Decisions-Log.md"],
+                         [("Atlas/Decisions-Log.md", 1), ("Atlas/Decisions-Log.md", 2)])
+
     def test_capture_waits_for_the_threshold_then_saves_and_logs(self):
         from atrium import capture, handoff
         importlib.reload(handoff); cap = importlib.reload(capture)
