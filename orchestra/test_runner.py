@@ -141,6 +141,17 @@ class RunnerTest(unittest.TestCase):
         t = next(t for t in self.R.load_queue() if t.slug == slug)
         return self.R.why_not_runnable(t, self.R.load_state())
 
+    def test_a_task_asking_for_a_write_outside_the_worktree_is_held_with_the_reason(self):
+        """The guard hook always refuses it, so it waits (no lane spends allowance on a PARTIAL)."""
+        self.add("clean", extra=" Write notes to " + str(self.repo / "a.txt") + ".")
+        self.assertIsNone(self.why("clean"), "inside the repo checkout: maps into the worktree")
+        self.add("out", extra=" Write the list to Z:/elsewhere/out.md.")
+        self.assertIn("needs Chuen: writes outside the worktree: Z:/elsewhere/out.md", self.why("out"))
+        self.add("rm", extra=" Then git worktree remove old-one.")
+        self.assertIn("the runner manages worktrees", self.why("rm"))
+        self.R.C["outside_check"] = False
+        self.assertIsNone(self.why("out"))
+
     def _gate_as(self, slug, gate_body):
         p = self.add(slug)
         text = p.read_text()
