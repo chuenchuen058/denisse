@@ -1,8 +1,8 @@
 """python -m unittest atrium.test_compact -v
 
-The compact phone view (atrium/ROADMAP.md "Add a compact phone view", Codex review 20 Nov 2026):
-the page's breakpoints are config values ("live" -> "board" -> "compact" -> "widths", once fixed
-900px / 560px media queries in style.css); at the compact_at width the needs-you items, project
+The compact phone view (atrium/ROADMAP.md "Add a compact phone view"):
+the page's breakpoints are config values ("live" -> "board" -> "compact" -> "widths", not
+media queries fixed in style.css); at the compact_at width the needs-you items, project
 progress and loop controls come first, and the action logs and finished lists are disclosures
 (board.fold) that stay shut until opened, remembered across redraws and reloads. The browser
 checks open the real page (Playwright with the installed Edge, skipped when there is none) at the

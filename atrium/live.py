@@ -87,12 +87,12 @@ def _read_page(p: Path) -> bytes:
 class Assets:
     """The page files one server run serves, read once when it starts and served from memory.
 
-    Codex review 3 (25 Nov 2026): every GET read the page files from disk, so once new code
-    landed a server still running the old Python handed a fresh tab (or an open one that
-    reloaded) the new app.js against its old /data; and with the stale check spaced by check_s,
-    an open tab saw the new page stamp before the restart notice and reloaded into the mismatch.
-    Now one run serves one generation: stamp is that generation's, so it changes only with
-    another server run, and a tab reloads only into page files that match the Python serving it.
+    Read from disk on every GET, a server still running the old Python would hand a fresh tab
+    (or an open one that reloaded) a newer app.js against its old /data, and with the stale check
+    spaced by check_s an open tab would see the new page stamp before the restart notice and
+    reload into the mismatch. So one run serves one generation: stamp is that generation's, it
+    changes only with another server run, and a tab reloads only into page files that match the
+    Python serving it.
     Files that change while being read are read again (read_tries); when no read gives one
     consistent set, files is None and every page path serves the restart-only line.
     Numbers and words: "live" -> "assets"."""
@@ -272,7 +272,7 @@ def _safe(make, default, *args):
 def _markets() -> tuple[list, dict | None]:
     """The Markets card's tickers and insiders block from markets_file under the hub folder
     (markets/ writes it); nothing when it is absent or not the expected shape. Read from the
-    served .review, not the working directory (it was Path(".review") before 15 Nov 2026)."""
+    served .review, not the working directory, so a hub started elsewhere still finds it."""
     tickers, insiders, _ = _markets_read()
     return tickers, insiders
 
@@ -997,16 +997,15 @@ class LiveServer(ThreadingHTTPServer):
         self.handlers: list[threading.Thread] = []
         self.tracking = threading.Lock()  # conns and handlers (accepting never waits on a write)
         # read here, on the thread that builds the server, never first thing in serve_forever:
-        # socketserver's shutdown() waits for ever for a loop that never started, and on 14 Dec
-        # 2026 a serving thread that met the config half rewritten died before its loop, so the
-        # test's shutdown() hung (master red: atrium/test_hub_bugs.py TIMEOUT). A bad config
-        # now fails make_server() in its caller.
+        # socketserver's shutdown() waits for ever for a loop that never started, so a serving
+        # thread that met a half-rewritten config would die before its loop and hang shutdown()
+        # (atrium/test_hub_bugs.py). A bad config fails make_server() in its caller instead.
         self.accept_poll = float(_server()["accept_poll_s"])
         super().__init__(*a, **k)
 
     def serve_forever(self, poll_interval=None):
-        """shutdown() returns once the accept loop looks up, so within accept_poll_s (it was
-        socketserver's own half second, paid by every stop and by every test that serves)."""
+        """shutdown() returns once the accept loop looks up, so within accept_poll_s, not
+        socketserver's own half second, which every stop and every test that serves would pay."""
         super().serve_forever(self.accept_poll if poll_interval is None else poll_interval)
 
     def process_request(self, request, client_address):

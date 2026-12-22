@@ -64,8 +64,8 @@ def title(text: str, words: int | None = None) -> str:
 def ask_title(asks: list[str]) -> str:
     """The title for a chat from its asks: the first one that is not a machine
     preamble (import_chats "title" -> "skip"), or the Orchestra task a skipped
-    preamble names; trimmed to "words" words. The fix for ~200 Codex notes named
-    after the AGENTS.md block every Codex session starts with."""
+    preamble names; trimmed to "words" words. Every Codex session opens with the AGENTS.md
+    block, so its first ask would give every Codex note the same title."""
     t = conf.section("import_chats")["title"]
     skip = [re.compile(p, re.I) for p in t["skip"]]
     task = None

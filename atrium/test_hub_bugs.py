@@ -5,20 +5,20 @@ blank-space fix 115cc17 (atrium/ROADMAP.md), each pinned at its root:
 
 1. Progress: its value column ran past the card's right edge. The layout's light rule narrowed
    the card to one column for having little text, without checking its rows still fit (they
-   have fixed name and value columns). Now (layout.fit) a narrowed card that overflows widens
-   again. Browser checks at 1280x665, 1920x1080 and 844x390: no text runs past its card.
+   have fixed name and value columns). Checked: a narrowed card that overflows widens again
+   (layout.fit). Browser checks at 1280x665, 1920x1080 and 844x390: no text runs past its card.
 2. What to work on: the branches sat in a grid of equal cells, so a short branch left a hole
-   under it and the last one started a row of its own. Now they flow down balanced columns,
+   under it and the last one started a row of its own. Checked: they flow down balanced columns,
    no more columns than branches: no hole between a branch and the one above it.
 3. Do next: a line due yesterday came back as "you are behind on this" (a past date was read
-   as no deadline), and coursework already handed in was suggested. Now a deadline whose time
+   as no deadline), and coursework already handed in was suggested. Checked: a deadline whose time
    is past puts its line on an "Overdue - still relevant?" line, never among the 3, and a line
    saying something is submitted leaves out every line naming the same numbered thing.
 4. Do next: a different 3 on each reload. A model that was busy on a retry replaced the
-   answer it had given, a restart forgot it, and it was asked again every half hour. Now the
+   answer it had given, a restart forgot it, and it was asked again every half hour. Checked: the
    model's answer stands, saved, until the facts change.
 5. "state.json is 8 d old" on every agent, Merged, Progress, Credits and Today card while
-   Orchestra was paused: now those cards say "as of Orchestra's pause" and the age is said once,
+   Orchestra was paused. Checked: those cards say "as of Orchestra's pause" and the age is said once,
    under the header.
 
 Temp .review and vault, a fixed clock, no network, no model; the browser checks use the installed

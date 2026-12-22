@@ -1,6 +1,6 @@
 """python -m unittest atrium.test_backend -v
 
-Detect outdated backend code (atrium/ROADMAP.md, Codex 23 Nov 2026): the running hub served the
+Detect outdated backend code (atrium/ROADMAP.md): the running hub served the
 new app.js while its old Python left the keyboard block and every source line out of /data.
 Here: the hub knows the code it imported (atrium/backend.py) and says when the disk has newer,
 in /data and in the stream's quiet beat; the page keeps the page files it runs while that is so;
@@ -226,8 +226,8 @@ const out = [];
 
 
 class AssetsTest(Base):
-    """atrium/ROADMAP.md "Keep browser assets compatible with the running backend" (Codex review 3,
-    25 Nov 2026): a stale server read freshly changed page files from disk, so a fresh tab ran the
+    """atrium/ROADMAP.md "Keep browser assets compatible with the running backend":
+    a stale server read freshly changed page files from disk, so a fresh tab ran the
     new app.js against the old Python's /data, and an open tab saw the new page stamp (unthrottled)
     before the restart notice (checked every check_s) and reloaded into the same mismatch. Here the
     page files are a temp copy, changed while a server runs, as an update landing would."""

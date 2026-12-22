@@ -268,7 +268,7 @@ function stamp() {
 
 // -- the hub's own code changed on disk since this server started (atrium/backend.py) ----------
 // A line under the header says so, with a button that restarts it. The server keeps serving the page
-// files it started with (see take): new app.js against the old server's /data is what went wrong.
+// files it started with (see take): a newer app.js against an older server's /data breaks the page.
 let loaded = null, restarting = false, hubSaid = "";  // the page files this tab runs; a Restart pressed
 function outdated() {
   const el = $("backend"), f = D && D.fresh, c = f && f.code, r = D && D.backend;
@@ -464,9 +464,9 @@ function setFocus(on) {
 }
 
 // -- packing: every card as tall as what it holds and as wide as it needs (config "layout") ----------
-// 25 Nov 2026, "too much blank stuff in the hub": a card one line long stretched to the height of
-// the tall card beside it, a card with one task spanned the page, Focus mode's three cards left a
-// column empty. Now the grid is "packed": its columns are the config's for the window's width
+// Chuen, 25 Nov 2026: "too much blank stuff in the hub" (a card one line long stretched to the height
+// of the tall card beside it, a card with one task spanned the page, Focus mode's three cards left a
+// column empty). So the grid is "packed": its columns are the config's for the window's width
 // name (fewer when the cards on show need fewer: fill), each card spans what its class asks, what
 // its items need (count: the suggestions card, one column a task) or, when it holds little text (light), less;
 // and it takes as many rows of row_px as its own height needs, so the next card moves up under it
@@ -572,7 +572,7 @@ function pack() {
       if (inner) put(inner.style, "gridTemplateColumns", `repeat(${Math.max(1, Math.min(k.n, Math.floor(s / k.per)))}, minmax(0, 1fr))`);
     }
     // a card narrowed for having little text whose rows then run past its edge (fixed name and
-    // value columns, 25 Nov 2026) widens again, a column at a time, up to its own span
+    // value columns) widens again, a column at a time, up to its own span
     if (L.fit) for (const [el, own] of narrowed) {
       for (let s = want.get(el); s < Math.min(own, cols) && overflows(el); s++) put(el.style, "gridColumn", `span ${s + 1}`);
     }
@@ -685,7 +685,7 @@ function segments(bar, f, glide) {
   for (const g of treeGroups(card)) g.toggleAttribute("data-off", groups.length > 0 && !groups.includes(g.dataset.group));
 }
 // The tree's groups only: a hot.md bullet carries its group's title in data-group too (for its
-// run button), and taken for a group it lost its text filtering and was hidden by its own segment.
+// run button), and taken for a group it would lose its text filtering and be hidden by its own segment.
 const treeGroups = card => card.querySelectorAll("ul[data-group]");
 // The drawer: one task's run, report and reviewer, read on demand from the page's own server.
 // While it is open it is a dialog: the rest of the page is inert (the veil stays clickable), Tab
@@ -890,9 +890,9 @@ function live(on) {
 // number happens to match; page files other than the ones this tab runs mean it reloads itself.
 // f.page is the generation the server serves, read when it started (atrium/live.py Assets), so it
 // changes only with another run and always matches that run's Python: a stale hub keeps serving
-// this tab's app.js, and the restarted one's is the pair its /data needs (review 3, 25 Nov 2026).
-// Late answers (23 Nov 2026 review: a /data asked before an update but answered after it put the
-// older board back, old task states and buttons with it). Every answer has a number in the order
+// this tab's app.js, and the restarted one's is the pair its /data needs.
+// Late answers: a /data asked before an update but answered after it would put the older board
+// back, old task states and buttons with it. Every answer has a number in the order
 // this tab met it: a /data its ask's (asked before an update arrives = smaller), a stream update
 // its arrival's. Within one server run the version decides: an older one, or the same one from an
 // earlier day, is dropped, and the same one answered for an earlier ask changes nothing. Another
@@ -1211,8 +1211,8 @@ function diveLeft() {
 }
 // Whether what diveShow just drew may take the focus: nothing has it, or the card's own button that
 // was pressed still has it (disabled while busy, then hidden or redrawn; the browser moves focus off
-// it only at its next frame, so under load it was still there and the answer box stayed unfocused:
-// typed text went to the page's keys, and the focus key in an answer hid the card; 18 Dec 2026).
+// it only at its next frame, so under load it is still there; refusing then leaves the answer box
+// unfocused, typed text goes to the page's keys, and the focus key in an answer hides the card).
 function diveMayFocus(stage) {
   const a = document.activeElement, card = stage.closest("[data-dive]");
   return !a || a === document.body || !a.isConnected || !!(card && card.contains(a) && a.matches("button"));

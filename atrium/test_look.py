@@ -94,8 +94,8 @@ class PageFilesTest(unittest.TestCase):
         for prop in ("font-size", "font-weight", "letter-spacing", "border-radius", "gap", "padding", "margin",
                      "min-height", "line-height"):
             for value in re.findall(rf"(?<![\w-]){prop}:([^;}}]+)", self.rules):
-                # a size is a variable; what may stay: 0, auto, inherit, 50% (a dot). Unslop pass 2 (25 Nov
-                # 2026) moved the nudges (2px, 3px, 4px, .42em, .08em) into look.vars too
+                # a size is a variable; what may stay: 0, auto, inherit, 50% (a dot); the nudges (2px,
+                # 3px, 4px, .42em, .08em) are look.vars too
                 for part in re.sub(r"(var|calc|min)\([^()]*(\([^()]*\)[^()]*)*\)", "", value).split():
                     self.assertIn(part, ("0", "auto", "inherit", "50%"), f"{prop}:{value}")
         # nor anywhere else (chevrons, shadows, a tooltip's width, the focus ring): only a 1px hairline
@@ -120,7 +120,7 @@ class PageFilesTest(unittest.TestCase):
                                      "border-color", "box-shadow", "clip-path", "stroke-dasharray"), value)
         self.assertNotIn("transition:all", self.rules)
         self.assertIsNone(re.search(r"style\.(width|height|left|top)\s*=", self.js))  # nor resized from the script
-        # the tooltips and chevrons are ::after boxes, which * alone does not reach (compact view pass, 21 Nov 2026)
+        # the tooltips and chevrons are ::after boxes, which * alone does not reach
         self.assertIn("@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}", self.css)
         grow = self.js.split("function grow(")[1].split("\n}\n")[0]
         self.assertIn("calm.matches", grow)  # the bars' fill is skipped under reduced motion

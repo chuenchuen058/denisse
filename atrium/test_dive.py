@@ -80,7 +80,7 @@ class DiveBase(Setup, Fixture):
 class OffTest(DiveBase):
     def setUp(self):
         super().setUp()
-        self.off()  # his config.json may turn it on (26 Nov 2026 it does): these are about the defaults
+        self.off()  # his config.json may turn it on: these are about the defaults
 
     def test_the_card_ships_off(self):
         self.assertIs(DEFAULTS["on"], False)  # off unless config.json's live.board.dive says on

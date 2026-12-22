@@ -1,10 +1,10 @@
 """python -m unittest atrium.test_loop_observe -v
 
 One look at each loop per board build (atrium/ROADMAP.md "Share loop observations within each
-build", Codex review 23 Nov 2026; loop.Observations): the Needs a look, Projects, Tree, Limits,
-Today and Loop cards each used to call loop.status() themselves, so a loop that died while the page
-was being built could read "building" on one card and "exited" on the next. Now board.build asks
-once per canonical repo and every card reads that one frozen answer; Start / Stop still look again
+build"; loop.Observations): a loop that dies while the page is being built must not read
+"building" on one card and "exited" on the next, so the Needs a look, Projects, Tree, Limits, Today
+and Loop cards do not each call loop.status(): board.build asks once per canonical
+repo and every card reads that one frozen answer; Start / Stop still look again
 for themselves (status(fresh=True)). The loop logs, process lists and launches are the made-up ones
 of atrium/test_loop.py; the roadmap is a temp file."""
 import html
@@ -103,7 +103,7 @@ class OneLookTest(ObserveBase):
         self.after_first = self.dies
         page = self.page()
         self.assertGreaterEqual(len(self.demo_calls()), 4)
-        self.assertIn(WORDS["state"]["exited"], page)  # a card that looked later saw the exit: the old way
+        self.assertIn(WORDS["state"]["exited"], page)  # a card that looked later saw the exit
 
     def test_a_loop_that_cannot_be_read_is_read_once_and_said_on_each_card(self):
         self.everywhere()

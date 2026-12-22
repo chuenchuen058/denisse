@@ -427,8 +427,8 @@ class TxnTest(Base):
                 or p.name.endswith(self.T["tmp_suffix"])]
 
     def test_an_edit_after_the_comparison_is_kept(self):
-        """The window the old code had: the note compared equal, then Obsidian saved, then the
-        struck text was swapped in over his save."""
+        """The race this guards: the note compares equal, then Obsidian saves, then the struck text
+        must not be swapped in over his save."""
         fid = self.by_title(list(self.facts_.values()), "Renew")["id"]
         real, edits = self.s._read_now, []
 

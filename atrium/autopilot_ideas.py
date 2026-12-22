@@ -19,7 +19,7 @@ the classifier's call (atrium/autopilot.py), not a phrase list here (AGENTS.md R
 
 The one home (config autopilot_ideas_home): with `on`, a vault, and "inbox" among the sources read,
 the sources in `collect` (sessions, vault_ideas, not_done, odd, ... whichever are switched on) are
-no longer planned directly: each idea is appended once to the Inbox of autopilot_inbox_note as
+not planned directly: each idea is appended once to the Inbox of autopilot_inbox_note as
 `line` (its text, its source link, the date and `marker`, an Obsidian comment that marks it as
 found rather than written by Chuen). Once = its normalised text + link is in the ledger
 (inbox_ideas), or its normalised text is already anywhere in the note. The planner then reads the

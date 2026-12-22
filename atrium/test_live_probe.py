@@ -2,8 +2,7 @@
 
 atrium/live_probe.py: the two probes and the hidden start shared by scripts/atrium_app.pyw and
 Orchestra's runner. A temp atrium config (ATRIUM_CONFIG) on a loopback port of the test's own;
-nothing is started for real (Popen is a stub). Ported from the parked branch
-review/2026-11-15T1407-atrium-hub-orchestra-restarts-the-live-server-when."""
+nothing is started for real (Popen is a stub)."""
 import copy
 import importlib
 import json
