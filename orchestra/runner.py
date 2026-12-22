@@ -75,6 +75,7 @@ import consult  # noqa: E402  the study tutor's opinion before a lane starts; da
 import gamemode  # noqa: E402  Chuen's game mode: while it is on a tick does nothing (orchestra/gamemode.py)
 import leftovers  # noqa: E402  the runner commits a lane's uncommitted work before its gate (config leftover_*)
 import lane_pick  # noqa: E402  the lane (and reviewer) chosen at dispatch from config + live state (11 Nov 2026)
+import outside  # noqa: E402  a task that asks for a write the guard hook refuses is held, not run (config outside_*)
 import master_health  # noqa: E402  master's own baseline check; while it is red only bug fixes run (audit 10 Nov, H1)
 import repos  # noqa: E402  which repo a task works in (a Repo: header, config repos; 13 Dec 2026)
 import unattended  # noqa: E402  a non-human source's task runs only on a guarded lane with a known gate (audit 10 Nov, O5)
@@ -1192,6 +1193,23 @@ def premise_moved(task: Task) -> str | None:
     return None
 
 
+def outside_problem(task: Task) -> str | None:
+    """Why a task can't run as written: its text asks to write outside the worktree (or the repo
+    checkout and lane_extra_write_roots) or names a command guard.py always denies. Those ended
+    PARTIAL after a lane had spent allowance. None for a clean task, or with outside_check off."""
+    if not C.get("outside_check"):
+        return None
+    try:
+        text = task.path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    where, _unknown = task_target(task)
+    repo = str(where.path) if where is not None else str(REPO)
+    allowed = [repo, repo + "-wt", *lane_write_env()["ORCHESTRA_WRITABLE"].split(os.pathsep)]
+    bad = outside.outside_problems(text, allowed, C)
+    return ("needs Chuen: " + "; ".join(bad) + ". Rewrite it as 'produce a script or list for Chuen to run'.") if bad else None
+
+
 def unattended_problem(task: Task) -> str | None:
     """A queued task from a non-human source (its From:/Source: header, config
     unattended_source_headers) on a lane that isn't guarded, or with a gate command not of a
@@ -1221,6 +1239,9 @@ def why_not_runnable(task: Task, state: dict) -> str | None:
     moved = premise_moved(task)
     if moved:
         return moved
+    stuck = outside_problem(task)
+    if stuck:
+        return stuck
     age = now() - dt.datetime.fromisoformat(task.fields["written"])
     if age.days > C["stale_days"]:
         return f"stale: written {age.days} days ago (limit {C['stale_days']}); re-date it if it still holds"
