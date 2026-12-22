@@ -1,0 +1,809 @@
+{
+  "skip_globs": [
+    "test_*.py",
+    "*/test_*.py",
+    "*_test.py",
+    "conftest.py",
+    "eval/*",
+    "tests/*",
+    "*/tests/*",
+    "*fixtures/*",
+    "*/fixtures/*",
+    "scripts/checks_sandbox/*",
+    "scripts/golden/*"
+  ],
+  "string_patterns": {
+    "local path": "(?i)(?:(?<![\\w])[A-Za-z]:[\\\\/]|[\\\\/]Users[\\\\/]|(?-i:OneDrive))",
+    "email address": "[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+",
+    "LLM model name": "(?i)(?<![\\w])(?:(?:llama|qwen|mistral|gemma|deepseek|phi)[\\d:.-]|gpt-|claude-(?:opus|sonnet|haiku)|gemini-)"
+  },
+  "setting_name_pattern": "(?i)(?:^|_)(?:timeout|wait|limit|threshold|retries|tries|port|budget|cap|size|count|ctx|tokens?)(?:_|$)|_(?:s|ms)$|^(?:max|min)",
+  "allowed_numbers": [
+    0,
+    1,
+    -1,
+    2
+  ],
+  "phrase_list": {
+    "min_items": 4,
+    "max_item_length": 40,
+    "item_pattern": "^[a-z][a-z0-9' _-]*$"
+  },
+  "allowlist": [
+    {
+      "file": "atrium/autopilot.py",
+      "fragment": "needs_vault = src in (\"inbox\", \"plans\", \"waiting\", \"sessions\", \"vault_",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/autopilot_goals.py",
+      "fragment": "idea = {k: _s(i.get(k)) for k in (\"project\", \"text\", \"changes\", \"check",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/board.py",
+      "fragment": "FOCUS_PAGE_KEYS = (\"storage_key\", \"override\", \"cards\", \"rows\", \"keep\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/board.py",
+      "fragment": "LAYOUT_PAGE_KEYS = (\"on\", \"default_width\", \"columns\", \"row_px\", \"fill\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/board.py",
+      "fragment": "compact = {k: cx[k] for k in (\"widths\", \"compact_at\", \"first\", \"storag",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/board.py",
+      "fragment": "return conf.layered((\"live\", \"board\", \"compact\"), (\"live\", \"board\", \"c",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/design/shots.py",
+      "fragment": "with urllib.request.urlopen(base + \"data\", timeout=60) as r:",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "atrium/digest.py",
+      "fragment": "lines: dict[str, list[str]] = {k: [] for k in (\"completed\", \"added\", \"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/dive.py",
+      "fragment": "ACTIONS = (\"start\", \"next\", \"answer\", \"mark\", \"again\")",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/keats_pull.py",
+      "fragment": "lines += f'<div class=\"none{\" cant\" if st[\"state\"] in (\"failed\", \"logi",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/live.py",
+      "fragment": "\"timeline_cfg\": {k: c[\"timeline\"][k] for k in (\"start_hour\", \"end_hour",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/live.py",
+      "fragment": "if any(token in lower for token in (\"done\", \"complete\", \"finished\", \"w",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "atrium/live.py",
+      "fragment": "if any(token in lower for token in (\"not done\", \"pending\", \"todo\", \"dr",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "atrium/live.py",
+      "fragment": "page = {k: c[k] for k in (\"http_path\", \"key\", \"confirm_one\", \"confirm_",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/snapshot.py",
+      "fragment": "TABLES = (\"agents\", \"tasks\", \"waiting\", \"log\", \"learner\", \"spend\", \"ru",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/study.py",
+      "fragment": "f = {k: cur.get(k) for k in (\"file\", \"page\", \"pages\", \"module\", \"who\")",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "atrium/upkeep.py",
+      "fragment": "tick_s = 60.0",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "atrium/usage_ledger.py",
+      "fragment": "for k in (\"logs\", \"orchestra\", \"files\", \"seen\", \"sessions\", \"unread\", ",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "bench/jobs.py",
+      "fragment": "**{k: x[k] for k in (\"kind\", \"front\", \"back\", \"topic\")}} for n, x in e",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "bench/jobs.py",
+      "fragment": "k: (res.get(\"score\") or {}).get(k) for k in (\"fixture_accuracy_pct\", \"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "brain.py",
+      "fragment": "MAX_TOOL_ROUNDS = 6",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "brain.py",
+      "fragment": "NUM_CTX = 8192",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "(\"look_not_thats_great\", \"look_not_this_is_fine\", \"look_not_do_that_ag",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "(\"look_rewrite_this\", \"look_translate_selected\", \"look_summarise_copie",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "(\"multi_signals_revision\", \"multi_lecture_pdfs\", \"multi_weather_umbrel",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "(\"study_start\", \"study_timer_cycles\", \"study_stop_clean\", \"study_off_n",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "(\"vault_week_topic\", \"vault_tutorial_pdf\", \"vault_which_week\", \"vault_",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "VOICE_KEYS = (\"whisper_model\", \"whisper_device\", \"kokoro_load_s\", \"whi",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/evidence.py",
+      "fragment": "rows.append({k: r[k] for k in (\"text\", \"audio_s\", \"tts_s\", \"whisper_s\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/report.py",
+      "fragment": "\"# voice models elsewhere:          --models-dir C:\\\\path\\\\to\\\\models\"",
+      "reason": "path shown as usage/example text or a test-scenario placeholder, not a real location the code uses"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "MODEL_PARTS = {\"suite\", \"dialogue\", \"actions\", \"learning\"}",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "PARTS = (\"suite\", \"dialogue\", \"actions\", \"learning\", \"voice\", \"voice_s",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "[(n, ctypes.c_ulonglong) for n in (\"tot\", \"avail\", \"tpf\", \"apf\", \"tv\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "def _ollama(path, body=None, timeout=5):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "def _run(cmd, timeout=30, **kw):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "def gpu_lease(wait_s=300):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "if lease.acquire(wait_s=wait_s, poll_s=5):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "lease = GpuLease.for_repo(ROOT, \"demo/run_demo.py\", ttl_s=4 * 3600)",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "demo/run_demo.py",
+      "fragment": "timeout=120, cwd=ROOT)",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "instincts.py",
+      "fragment": "for k in (\"when\", \"use\", \"avoid\", \"evidence_ids\", \"negative_ids\")):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "invest.py",
+      "fragment": "DEMO_KEYS = (\"search\", \"symbol\", \"name\", \"type\", \"region\", \"currency\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "invest.py",
+      "fragment": "cache[inst[\"symbol\"]] = {k: v for k, v in quote.items() if k not in (\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "learner/core.py",
+      "fragment": "AREAS = (\"study\", \"format\", \"schedule\", \"attention\", \"struggles\", \"goa",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "local_llm.py",
+      "fragment": "keyed = {k: kwargs.get(k) for k in (\"model\", \"messages\", \"options\", \"t",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "markets/funds.py",
+      "fragment": "_SHARED = (\"min_request_interval_s\", \"max_requests_per_run\", \"timeout_",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "markets/funds.py",
+      "fragment": "found = [dict(zip((\"form\", \"accession\", \"filed\", \"period\", \"primary\"),",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "meeting_mode.py",
+      "fragment": "IDLE, ASKING, CONSENTED, RECORDING, SAVED = \"idle\", \"asking\", \"consent",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "memory_store.py",
+      "fragment": "MAX_STORED_MESSAGES = 200  # keep the file bounded",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "news.py",
+      "fragment": "def fetch_headlines(topic: str = \"\", count: int = 5) -> list:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "news.py",
+      "fragment": "for h in fetch_headlines(count=8):",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "obsidian_sync.py",
+      "fragment": "MAX_CLAUDE_CONTEXT_CHARS = 600",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/admission.py",
+      "fragment": "\"required\": [\"title\", \"objective\", \"scope_paths\", \"acceptance\", \"gate\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/admission.py",
+      "fragment": "(\"producer_queue_cap\", \"producer_admit_per_hour\", \"auto_admit_areas\", ",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/admission.py",
+      "fragment": "def __init__(self, path: Path, wait: float = 30, stale: float = 120):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/aftercare.py",
+      "fragment": "def _asked(task_text: str, limit: int = 300) -> str:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/aftercare.py",
+      "fragment": "def _gh(repo: Path, gh: str, *args: str, timeout: int = 180) -> subpro",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/aftercare.py",
+      "fragment": "def _git(repo: Path, *args: str, timeout: int = 120) -> subprocess.Com",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/allowance.py",
+      "fragment": "_DAYS = (\"mon\", \"tue\", \"wed\", \"thu\", \"fri\", \"sat\", \"sun\")",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/allowance.py",
+      "fragment": "def __init__(self, path: Path, wait: float = 10, stale: float = 60, al",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/campaign.py",
+      "fragment": "FIELDS = {\"schema\", \"id\", \"purpose\", \"enabled\", \"started_at\", \"stop_at",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/campaign.py",
+      "fragment": "LOCK_FIELDS = (\"pid\", \"created\", \"lane_pid\", \"lane_created\", \"lane_job",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/campaign.py",
+      "fragment": "STANDING_FIELDS = {\"name\", \"days\", \"from\", \"until\", \"timezone\", \"overr",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/campaign.py",
+      "fragment": "ap.add_argument(\"command\", choices=[\"status\", \"pause\", \"resume\", \"stop",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/campaign.py",
+      "fragment": "for k in (\"paused\", \"paused_at\", \"stopped\", \"schedule_disabled\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/consult.py",
+      "fragment": "RULE_KEYS = (\"consult_applies\", \"consult_narrow_to\", \"consult_timeout_",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/credits.py",
+      "fragment": "def top_expensive(entries: list[dict], limit: int = 10) -> list[dict]:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/credits.py",
+      "fragment": "for name in (\"in\", \"out\", \"cache_read\", \"cache_write\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/exams/agents.py",
+      "fragment": "entry = _npm_entry(\"@google/gemini-cli\", \"gemini\")",
+      "reason": "package name of a CLI tool, not a model choice"
+    },
+    {
+      "file": "orchestra/gamemode.py",
+      "fragment": "out = {\"on\": False, \"last\": {k: st.get(k) for k in (\"since\", \"paused\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/gateslots.py",
+      "fragment": "KEYS = (\"gate_slots\", \"gate_slot_name\", \"gate_slot_wait_s\", \"gate_slot",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/leftovers.py",
+      "fragment": "OK, DIRTY, UNMERGED, CURRENT, MAIN, MISSING = \"ok\", \"dirty\", \"unmerged",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/leftovers.py",
+      "fragment": "def commit(wt: Path, slug: str, cfg: dict, extra_skip=(), timeout: flo",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/leftovers.py",
+      "fragment": "def list_worktrees(repo: Path, timeout: float = 60) -> list[dict]:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/leftovers.py",
+      "fragment": "timeout: float = 60) -> list[tuple[str, str, str]]:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/leftovers.py",
+      "fragment": "timeout: float = 60) -> str:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/local_team/__main__.py",
+      "fragment": "ap.add_argument(\"role\", choices=[\"scout\", \"planner\", \"librarian\", \"pro",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/local_team/baseline.py",
+      "fragment": "\"candidates\": [{k: c[k] for k in (\"problem\", \"evidence\", \"area_hint\", ",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/local_team/baseline.py",
+      "fragment": "dup_reached += kind in (\"duplicate\", \"admitted\", \"queue-full\", \"rate\")",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/master_health.py",
+      "fragment": "with R._FileLock(path.with_suffix(path.suffix + \".write.lock\"), wait=3",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/reliability_stats.py",
+      "fragment": "capture_output=True, text=True, timeout=60)",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/reliability_stats.py",
+      "fragment": "encoding=\"utf-8\", timeout=120, check=True)",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/reliability_stats.py",
+      "fragment": "rows.append([cfg[\"total_label\"]] + [sum(r[k] for r in lanes.values()) ",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/respec.py",
+      "fragment": "m = _template_regex(tpl, (\"text\", \"source\", \"origin\", \"context\", \"why\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "\"tokens\": {k: (tokens or {}).get(k) for k in C.get(\"credits_usage_keys",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "POWER_LOG_EVERY_S = 1800  # \"ON BATTERY\" at most once per 30 min, not ",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "QUEUE, REPORTS, ARCHIVE, PARKED = (REVIEW / d for d in (\"queue\", \"repo",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "_MONTHS = {m: i for i, m in enumerate((\"jan\", \"feb\", \"mar\", \"apr\", \"ma",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "def __init__(self, path: Path, wait: float = 300, stale: float = 900):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "def _io_retry(fn, tries: int = 40, pause: float = 0.05):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "def unlink_retry(path: Path, tries: int = 20, pause: float = 0.05) -> ",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "for k in (\"tasks\", \"days\", \"done\", \"lanes\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "for k in (\"work_s\", \"maint_s\", \"cost_usd\", \"known_cost_s\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "return _FileLock(REVIEW / \"dispatch.lock\", wait=60, stale=120)",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "with _FileLock(REVIEW / \"merge.lock\", wait=600, stale=900):",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "with _FileLock(REVIEW / \"reconcile.lock\", wait=30, stale=120):",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "with _FileLock(REVIEW / \"state.lock\", wait=60, stale=120):",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/runner.py",
+      "fragment": "with _FileLock(REVIEW / f\"{C['uptime_file']}.lock\", wait=10, stale=60)",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "orchestra/soak/fake_lane.py",
+      "fragment": "GIT_ID = [\"-c\", \"user.name=soak\", \"-c\", \"user.email=soak@example.inval",
+      "reason": "throwaway git identity on the invalid example domain used by the soak harness's fake repos"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "\"GIT_COMMITTER_NAME\": \"soak\", \"GIT_COMMITTER_EMAIL\": \"soak@example.inv",
+      "reason": "throwaway git identity on the invalid example domain used by the soak harness's fake repos"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "GIT_ID = {\"GIT_AUTHOR_NAME\": \"soak\", \"GIT_AUTHOR_EMAIL\": \"soak@example",
+      "reason": "throwaway git identity on the invalid example domain used by the soak harness's fake repos"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "INVARIANTS = (\"no_concurrent_runs\", \"none_lost\", \"state_sums\", \"collec",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "def __init__(self, minutes: float = 5, seed: int = 1, tasks: int = 40,",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "encoding=\"utf-8\", errors=\"replace\", env={**os.environ, **GIT_ID}, time",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "fields = {k: v for k, v in plan.items() if k not in (\"lane\", \"weight\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "for k in (\"work_s\", \"maint_s\", \"known_cost_s\", \"estimated_runs\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "hist = [{k: h.get(k) for k in (\"result\", \"run\", \"recovered\", \"runner_g",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "p.update(limit=True, limit_s=20, title=\"rate limit once\")",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/soak/harness.py",
+      "fragment": "shown = {k: ts.get(k) for k in (\"attempts\", \"last_result\", \"last_end\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/status.py",
+      "fragment": "keep = (\"slug\", \"end\", \"result\", \"lane\", \"seconds\", \"spent\", \"prompt_s",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/unattended.py",
+      "fragment": "KEYS = (\"unattended_source_keys\", \"unattended_sources\", \"unattended_so",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/vaultlock.py",
+      "fragment": "KEYS = (\"vault_lock_name\", \"vault_lock_wait_s\", \"vault_lock_stale_s\", ",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "orchestra/vaultlock.py",
+      "fragment": "def _retry(fn, tries: int = 40, pause: float = 0.05):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "reply_preferences.py",
+      "fragment": "MAX_CHARS = 200  # one instruction, not an essay -- the prompt pays fo",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "reply_preferences.py",
+      "fragment": "MAX_ITEMS = 12",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "reply_preferences.py",
+      "fragment": "if a in (\"remove\", \"forget\", \"delete\", \"drop\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "reply_preferences.py",
+      "fragment": "want = _words(text) - {\"that\", \"this\", \"the\", \"one\", \"forget\", \"prefer",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_dialogue_reliability.py",
+      "fragment": "document_path='C:\\\\Test\\\\'+document",
+      "reason": "path shown as usage/example text or a test-scenario placeholder, not a real location the code uses"
+    },
+    {
+      "file": "scripts/eval_dialogue_reliability.py",
+      "fragment": "{'id':'feedback','before':['open my invoice file'],'prompt':'your done",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_dialogue_reliability.py",
+      "fragment": "{'id':'greeting','prompt':'hey','no_tools':True,'deny':['no response n",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_dialogue_reliability.py",
+      "fragment": "{'id':'vault_access','prompt':'could you access my vault','need':{'sea",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_local_learning.py",
+      "fragment": "if not lease.acquire(wait_s=_B[\"wait_gpu_s\"], poll_s=5):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_local_voice.py",
+      "fragment": "def _user_stream(raw16, rng, lead_s=0.6, tail_s=2.5, noise_rms=40.0):",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_local_voice.py",
+      "fragment": "ep = vp.Endpointer(chunk_s=CHUNK_S, end_silence_s=end_s, timeout=8, ph",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/eval_standing_instructions.py",
+      "fragment": "print(json.dumps({key: record[key] for key in (\"id\", \"trial\", \"passed\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/graphify_trial.py",
+      "fragment": "GRAPH_ADDRESSABLE = (\"read_code_explore\", \"reread\", \"search\", \"shell_r",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/healthcheck.py",
+      "fragment": "IMPORT_MODULES = [\"brain\", \"tools\", \"safety\", \"memory_store\", \"auto_or",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "scripts/healthcheck.py",
+      "fragment": "[\"git\", *args], cwd=ROOT, capture_output=True, text=True, timeout=30",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "scripts/healthcheck.py",
+      "fragment": "capture_output=True, text=True, timeout=30,",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "scripts/model_bakeoff.py",
+      "fragment": "\"7–8B-class models with tool calling that should fit the 8 GB GPU at \"",
+      "reason": "false positive or usage text, not a model choice in code"
+    },
+    {
+      "file": "scripts/model_bakeoff.py",
+      "fragment": "VRAM_BUDGET_GB = 8.0",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "scripts/model_bakeoff.py",
+      "fragment": "def _run(cmd: list, timeout: float = 30) -> str:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/nightly_chat_import.py",
+      "fragment": "CAP = 200",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/normalize_vault.py",
+      "fragment": "KEEP_ORDER = [\"name\", \"description\", \"tags\", \"aliases\", \"updated\"]",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/run_checks.py",
+      "fragment": "FORBIDDEN = [HOME / \"OneDrive - King's College London\" / \"Denisse\",",
+      "reason": "the guard's list of forbidden real-vault folders; it must name them to refuse them"
+    },
+    {
+      "file": "scripts/smoke_pet_chat.py",
+      "fragment": "MIN_CHECKS = 80",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "scripts/vault_git.py",
+      "fragment": "text=True, encoding=\"utf-8\", errors=\"replace\", timeout=45)",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "settings.py",
+      "fragment": "text=True, timeout=5, cwd=repo())",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "speech_control.py",
+      "fragment": "@functools.lru_cache(maxsize=4)",
+      "reason": "moving in 2026-12-19T1401"
+    },
+    {
+      "file": "standing_instructions.py",
+      "fragment": "if (not isinstance(data, dict) or set(data) != {\"version\", \"enabled\", ",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "standing_instructions.py",
+      "fragment": "if (not isinstance(job, dict) or set(job) != {\"id\", \"enabled\", \"every_",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tool_policy.py",
+      "fragment": "for key in (\"core\", \"groups\", \"cues\", \"study_commands\", \"tools\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/__main__.py",
+      "fragment": "CHAT_COMMANDS = (\"explain\", \"quiz\", \"weak\", \"exam\", \"mark\")",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/__main__.py",
+      "fragment": "for name in (\"ingest\", \"topics\", \"cards\", \"anki-sync\", \"progress\", \"co",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/cards.py",
+      "fragment": "done.append((i, {**card, **{k: old[k] for k in (\"front\", \"written_fron",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/consult.py",
+      "fragment": "(\"date\", \"question\", \"module\", \"code\", \"answer\", \"confidence\",",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/dive.py",
+      "fragment": "MARKED, WRONG, EXPIRED, REFUSED, UNMARKED = \"marked\", \"wrong\", \"expire",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/dive.py",
+      "fragment": "keys = (\"module\", \"module_title\", \"code\", \"topic\", \"weeks\", \"weak\", \"r",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/extract.py",
+      "fragment": "for name in (\"pdf\", \"pptx\", \"docx\", \"text\"):",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/progress.py",
+      "fragment": "rec.update({k: s.get(k) for k in (\"cards\", \"reviewed\", \"lapses\", \"ease",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/study.py",
+      "fragment": "c = don.ctx(module, **{k: _N[k] for k in (\"about_lines\", \"methods\", \"s",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "tutor/study.py",
+      "fragment": "keep = (\"module\", \"file\", \"path\", \"page\", \"pages\", \"who\", \"engine\", \"a",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "ui_theme.py",
+      "fragment": "MOTION_KINDS = (\"shake\", \"bounce\", \"orbit\", \"lift\", \"bob\", \"still\")",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "voice_config.py",
+      "fragment": "def _short(value, limit: int = 60) -> str:",
+      "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "voice_pipeline.py",
+      "fragment": "STAGES = (\"speech_last_voice\", \"speech_end\", \"stt_done\", \"first_token\"",
+      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
+    },
+    {
+      "file": "voice_pipeline.py",
+      "fragment": "producer.join(timeout=5)",
+      "reason": "moving in 2026-12-19T1401"
+    }
+  ]
+}
