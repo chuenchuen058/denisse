@@ -62,7 +62,50 @@ def untested(root, package=PACKAGE, test_dirs=TEST_DIRS):
     return [m for m in modules(root / package) if m not in seen]
 
 
+# Subpackages whose modules each need a test that imports them.
+SUBPACKAGES = ("exams", "local_team")
+
+
+def imported_submodules(path, package):
+    """Names a file imports from `orchestra.<package>`: `from orchestra.<package> import m`,
+    `from orchestra.<package>.m import x`, `import orchestra.<package>.m`, or a relative
+    `from . import m` / `from .m import x`."""
+    prefix = f"{PACKAGE}.{package}"
+    names = set()
+    for node in ast.walk(ast.parse(Path(path).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith(prefix + "."):
+                    names.add(alias.name[len(prefix) + 1:].split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if mod == prefix or (node.level and not mod):
+                names.update(alias.name for alias in node.names)
+            elif mod.startswith(prefix + "."):
+                names.add(mod[len(prefix) + 1:].split(".")[0])
+            elif node.level and mod:
+                names.add(mod.split(".")[0])
+    return names
+
+
+def untested_in_subpackage(root, package, test_dirs=TEST_DIRS):
+    """Modules of root/orchestra/<package> that no test file imports."""
+    root = Path(root)
+    seen = set()
+    for d in test_dirs:
+        for test in (root / d).rglob("test_*.py"):
+            seen |= imported_submodules(test, package)
+    return [m for m in modules(root / PACKAGE / package) if m not in seen]
+
+
 class ModuleCoverageTest(unittest.TestCase):
+    def test_every_subpackage_module_is_imported_by_a_test(self):
+        for package in SUBPACKAGES:
+            with self.subTest(package=package):
+                missing = untested_in_subpackage(REPO, package)
+                self.assertEqual(missing, [], f"no test file imports orchestra.{package}.{missing}. "
+                                              "Add a test for the new module.")
+
     def test_every_module_is_imported_by_a_test(self):
         missing = sorted(set(untested(REPO)) - set(UNTESTED))
         self.assertEqual(missing, [], f"no test file imports: {missing}. Add a test, "
@@ -106,6 +149,18 @@ class ScannerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.make_tree(tmp, "import alpha\n# beta\nX = 'beta'\n")
             self.assertEqual(untested(root), ["beta"])
+
+    def test_subpackage_scan_flags_an_untested_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sub = Path(tmp) / PACKAGE / "sub"
+            sub.mkdir(parents=True)
+            for name in ("one", "two", "three", "four"):
+                (sub / f"{name}.py").write_text("", encoding="utf-8")
+            (sub / "test_x.py").write_text(
+                "from orchestra.sub import one\n"
+                "from orchestra.sub.two import y\n"
+                "import orchestra.sub.three\n", encoding="utf-8")
+            self.assertEqual(untested_in_subpackage(tmp, "sub", ("orchestra",)), ["four"])
 
 
 if __name__ == "__main__":
