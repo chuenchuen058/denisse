@@ -642,7 +642,9 @@ def _merge_into(fresh: dict, state: dict, base: dict) -> dict:
     for k, v in state["done"].items():
         if base["done"].get(k) != v:
             fresh["done"][k] = v
-    for key in ("lanes", "claude_models"):  # claude_models: a model tier out of allowance (claude_model.py)
+    # claude_models: a model tier out of allowance (claude_model.py); maintenance: the day each autopilot
+    # maintenance job was last offered (atrium/autopilot.py), lost to a parallel save it would be offered twice.
+    for key in ("lanes", "claude_models", "maintenance"):
         for k, v in state.get(key, {}).items():
             if base.get(key, {}).get(k) != v:
                 fresh.setdefault(key, {})[k] = v
@@ -3928,6 +3930,7 @@ def _autopilot_step(state: dict, classify=None, power_status=None) -> list:
         classify=classify, at=now(), prefer=spend_down_lanes(state), must=must)
     if made:  # the next refill waits for autopilot_empty_ticks idle ticks again
         autopilot.idle_ticks(REVIEW, True, reset=True)
+        save_state(state)  # the maintenance source's day marks must survive a tick that dispatches nothing
     if made and vault and aftercare_on():  # a new draft is listed in hot.md "Waiting on Chuen"
         import aftercare
         lines = aftercare.waiting_lines(queue_dir=QUEUE, parked_dir=PARKED, state=load_state(), now=now(),
