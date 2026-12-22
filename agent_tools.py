@@ -59,7 +59,9 @@ def project_snapshot(project):
             **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         if response.returncode not in ok:
             raise RuntimeError((response.stderr or _text("git_failed")).strip()[:CONFIG["git_error_chars"]])
-        return response.stdout.strip()
+        # Trailing only: a porcelain status line starts with its two-column
+        # code, and " M file" (unstaged) is not "M file" (staged).
+        return response.stdout.rstrip()
 
     return {"project": root.name,
             "branch": git("branch", "--show-current"),

@@ -314,6 +314,19 @@ class ToolTests(unittest.TestCase):
             self.assertIn("sample.txt", result["changes"])
             self.assertEqual(before, (root / "sample.txt").read_bytes())
 
+    def test_project_snapshot_keeps_the_status_column_of_the_first_change(self):
+        # " M file" is an unstaged edit and "M  file" a staged one: stripping
+        # the output's leading space turned the first into "M file".
+        with tempfile.TemporaryDirectory() as folder:
+            root = testing_git.init_repo(Path(folder))
+            (root / "sample.txt").write_text("one")
+            subprocess.run(["git", "add", "sample.txt"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "first"], cwd=root, check=True)
+            (root / "sample.txt").write_text("two")
+            result = agent_tools.project_snapshot(root)
+        self.assertEqual(result["changes"], " M sample.txt")
+        self.assertTrue(result["latest_commit"].endswith(" first"))
+
     def test_project_snapshot_rejects_non_repository(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(ValueError):
@@ -349,6 +362,27 @@ class ToolTests(unittest.TestCase):
                  patch.object(auto_organize, "LOG_FILE", str(root / "moves.json")):
                 self.assertEqual(auto_organize.organize_folder(folder), [])
             self.assertTrue((root / "sample.txt").exists())
+
+    @unittest.skipUnless(os.name == "nt", "drive letters are a Windows matter")
+    def test_downloads_skips_destination_that_resolves_to_another_drive(self):
+        # os.path.commonpath raises ValueError across drives; that used to end
+        # the whole pass (and the watcher) instead of skipping the one file.
+        import auto_organize
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ("sample.txt", "photo.png"):
+                (root / name).write_text("new")
+                os.utime(root / name, (time.time() - 120, time.time() - 120))
+            realpath = os.path.realpath
+            other_drive = "Z:" if realpath(folder)[:2].upper() != "Z:" else "Y:"
+            def resolve(path):
+                return other_drive + "/elsewhere" if Path(path).name == "Documents" else realpath(path)
+            with patch.object(auto_organize.os.path, "realpath", side_effect=resolve), \
+                 patch.object(auto_organize, "LOG_FILE", str(root / "moves.json")):
+                moved = auto_organize.organize_folder(folder)
+            self.assertEqual([m["file"] for m in moved], ["photo.png"])
+            self.assertTrue((root / "sample.txt").exists())
+            self.assertTrue((root / "Images" / "photo.png").exists())
 
 
 if __name__ == "__main__":
