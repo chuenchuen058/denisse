@@ -1,9 +1,10 @@
 {
   "_about": "The shipped defaults for hotkeys.json: the documented fallback for any bad or missing value there. Keep the two equal (scripts/test_hotkey.py checks).",
   "summon": {
-    "_about": "Opens the chat from any app. combo: modifiers and one key joined by +, or one of off_words.",
+    "_about": "Opens the chat from any app. combo: modifiers and one key joined by +, or one of off_words. register_timeout_s: how long start() waits for Windows to accept the combo; stop_timeout_s: how long stop() waits for the hotkey thread to unregister and end.",
     "combo": "ctrl+alt+d",
-    "register_timeout_s": 2.0
+    "register_timeout_s": 2.0,
+    "stop_timeout_s": 2.0
   },
   "explain": {
     "_about": "Sends the front app's selection to the chat. prefix starts the message; release_wait_s: how long to wait for Alt/Shift/Win to come up before Ctrl+C; send_wait_s: how long a fresh chat may take to connect before the text is left in the box; send_retry_ms: how often to retry meanwhile.",

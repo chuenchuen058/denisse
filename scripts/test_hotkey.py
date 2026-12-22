@@ -51,6 +51,13 @@ class ParseHotkeyTests(unittest.TestCase):
         self.assertEqual(hotkey.describe("off"), "")
         self.assertEqual(hotkey.describe("ctrl+nope"), "")
 
+    def test_describe_a_blank_setting_names_the_default_it_registers(self):
+        # DENISSE_HOTKEY=" " registers the default combo (parse_hotkey), so
+        # the menu must name it, not show the hotkey as switched off.
+        self.assertEqual(parse_hotkey("  "), parse_hotkey(None))
+        self.assertEqual(hotkey.describe("  "), hotkey.describe(hotkey.DEFAULT_HOTKEY))
+        self.assertEqual(hotkey.describe("  "), "Ctrl+Alt+D")
+
 
 class FakeUser32:
     """Stands in for ctypes.windll.user32: a scripted message queue."""
@@ -140,6 +147,15 @@ class GlobalHotkeyTests(unittest.TestCase):
         self.assertEqual(self.user32.unregistered[0][2], reg_thread)
         self.assertFalse(hk.registered)
         self.assertEqual(self.logs, [])
+
+    def test_stop_waits_as_long_as_the_data_says(self):
+        hk = self.make()
+        self.assertTrue(hk.start())
+        waited = []
+        real_join = hk._thread.join
+        hk._thread.join = lambda timeout=None: (waited.append(timeout), real_join(timeout))[1]
+        hk.stop()
+        self.assertEqual(waited, [hotkey.CONFIG["summon"]["stop_timeout_s"]])
 
     def test_registration_failure_logs_once_and_returns(self):
         hk = self.make(register_ok=False)

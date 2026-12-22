@@ -126,9 +126,12 @@ def parse_hotkey(spec: Optional[str]) -> Optional[Tuple[int, int]]:
     a bare system-wide key would swallow that key in every other app.
     Raises ValueError for anything it can't parse.
     """
-    if spec is None or not spec.strip():
-        spec = DEFAULT_HOTKEY
-    return _parse(spec, _MODIFIERS, _OFF_WORDS)
+    return _parse(_spec_text(spec), _MODIFIERS, _OFF_WORDS)
+
+
+def _spec_text(spec: Optional[str]) -> str:
+    """The combo parse_hotkey reads for ``spec``: blank or None is the default."""
+    return spec.strip() if spec and spec.strip() else DEFAULT_HOTKEY.strip()
 
 
 def _parse(spec: str, modifiers: dict, off_words) -> Optional[Tuple[int, int]]:
@@ -238,7 +241,7 @@ class GlobalHotkey:
             user32, kernel32 = self._libs()
             self._thread_id = kernel32.GetCurrentThreadId()
             if not user32.RegisterHotKey(None, self.HOTKEY_ID, mods | MOD_NOREPEAT, vk):
-                self._log(f"could not register {self.spec or DEFAULT_HOTKEY!r} "
+                self._log(f"could not register {_spec_text(self.spec)!r} "
                           f"(another app probably owns it); global hotkey disabled")
                 return
             self.registered = True
@@ -279,11 +282,14 @@ class GlobalHotkey:
         except Exception as e:
             self._log(f"hotkey callback could not be scheduled: {e}")
 
-    def stop(self, timeout: float = 2.0) -> None:
-        """Quit the message loop; the thread unregisters on its way out."""
+    def stop(self, timeout: Optional[float] = None) -> None:
+        """Quit the message loop; the thread unregisters on its way out.
+        ``timeout`` defaults to hotkeys.json's summon.stop_timeout_s."""
         thread = self._thread
         if thread is None or not thread.is_alive():
             return
+        if timeout is None:
+            timeout = CONFIG["summon"]["stop_timeout_s"]
         if self._thread_id is not None:
             try:
                 self._libs()[0].PostThreadMessageW(self._thread_id, WM_QUIT, 0, 0)
@@ -325,6 +331,6 @@ def describe(spec: Optional[str] = None) -> str:
             return ""
     except ValueError:
         return ""
-    text = (spec or DEFAULT_HOTKEY).strip()
+    text = _spec_text(spec)
     return "+".join(p.strip().capitalize() if len(p.strip()) > 1 else p.strip().upper()
                     for p in text.split("+"))
