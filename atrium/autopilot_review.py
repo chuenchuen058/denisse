@@ -314,7 +314,8 @@ def weak_reports(review: Path, name: str, cfg: dict, at: dt.datetime) -> list[st
             continue
         slug = p.name[: -len(".report.md")]
         repo = ""
-        for line in AP._read(p.with_name(f"{slug}.md")).splitlines()[:25]:
+        head = AP._read(p.with_name(f"{slug}.md")).splitlines()
+        for line in head[:int(cfg["autopilot_key_header_lines"])]:
             if line.startswith(f"{cfg.get('repo_header') or 'Repo'}:"):
                 repo = line.split(":", 1)[1].strip()
         if repo == name:
@@ -404,9 +405,8 @@ def review_candidates(*, cfg: dict, review: Path, home: Path, vault, ledger: dic
         turns = ledger.setdefault("review_turns", {})
         turns[name] = turns.get(name, 0) + 1
         out = _as_candidates(tasks, label, name, how, cfg, gate_of, known)
-        if not out and how == "claude":  # Claude's ideas all taken: the facts still have some
-            out = _as_candidates(from_templates(facts, cfg), label, name, "templates", cfg, gate_of, known)
-        if not out and how == "templates":
+        if not out:  # no Claude answer, or its ideas all taken: the facts still have some
+            how = "templates"
             out = _as_candidates(from_templates(facts, cfg), label, name, how, cfg, gate_of, known)
         if out:
             reasons.append(f"review {label}: {len(out)} idea(s) ({how})")

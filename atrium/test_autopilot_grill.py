@@ -57,6 +57,13 @@ class Base(unittest.TestCase):
 # ---------------------------------------------------------------- the sessions source
 
 class SessionsSourceTest(Base):
+    def test_only_frontmatter_can_override_the_filename_date(self):
+        path = Path("2026-12-10 session.md")
+        body = "---\ntype: session\n---\n\ndate: 2020-01-01\n"
+        self.assertEqual(AS.note_date(path, body), dt.date(2026, 12, 10))
+        header = "\ufeff---\nname: " + "a" * 2100 + "\ndate: '2026-12-12'\n---\n"
+        self.assertEqual(AS.note_date(path, header), dt.date(2026, 12, 12))
+
     def ideas(self):
         return AS.from_sessions(self.vault, self.review, self.cfg, AT)
 
@@ -213,6 +220,21 @@ class SpecTest(Base):
         spec = self.grill(self.answer(self.BACKED, question="Should it be per-device?", done=""))
         self.assertTrue(spec["waiting"])  # no done-when check: not buildable
         self.assertEqual(SP.waiting_title(spec, self.cfg), "Question for Chuen: Should it be per-device?")
+
+    def test_a_note_cited_as_a_wikilink_with_its_heading_backs(self):
+        # the vault_ideas context shows a note as [[note#heading]]; the planner cites it the same way
+        quote = "should follow the Windows theme setting"
+        spec = self.grill(self.answer(("Follow?", "yes", "[[hot#Active right now]]", quote),
+                                      ("Follow 2?", "yes", "[[hot#Active right now|the hot note]]", quote),
+                                      ("Follow 3?", "yes", "[[hot]]", quote)))
+        self.assertEqual([d["backed"] for d in spec["decisions"]], [True, True, True])
+        self.assertEqual(SP.resolve("[[../elsewhere#x]]", self.vault, self.repo), None)
+
+    def test_a_classifier_file_that_is_not_text_does_not_stop_the_spec(self):
+        self.cls = {"title": "Dark mode toggle", "files": ["atrium/live_page/app.js", None, 3]}
+        spec = self.grill(self.answer(self.BACKED))
+        self.assertIn("atrium/live_page/app.js", self.prompts[0])
+        self.assertFalse(spec["waiting"])
 
     def test_a_cited_file_outside_the_vault_and_repo_backs_nothing(self):
         outside = w(self.tmp, "elsewhere.md", "should follow the Windows theme setting")

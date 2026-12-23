@@ -394,6 +394,14 @@ class RestartTest(Base):
         self.assertTrue(t.is_alive())
         popen.assert_not_called()
 
+    def test_a_token_with_other_letters_is_forbidden_too(self):
+        # secrets.compare_digest raises TypeError on a non-ASCII str: that was a 400, not the 403
+        srv, popen, t, _ = self.running()
+        code, _ = self.post(srv, BACK["restart"]["http_path"], {"token": "n\u00f6pe"})
+        self.assertEqual(code, 403)
+        self.assertTrue(t.is_alive())
+        popen.assert_not_called()
+
     def test_restart_stops_this_server_starts_it_again_and_leaves_loops_running(self):
         # a stand-in for a coding loop the hub started: its own process, as loop._start launches it
         loop_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
