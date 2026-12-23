@@ -55,6 +55,19 @@ def cache_path() -> str:
     return os.path.normpath(p if os.path.isabs(p) else os.path.join(BASE_DIR, p))
 
 
+# The names these values had as module constants, still readable as
+# spotify_control.SCOPE etc. by anything that imports them; each is the
+# configured value at the moment it is read.
+_CONFIG_NAMES = {"REDIRECT_URI": lambda: _cfg()["redirect_uri"], "SCOPE": lambda: _cfg()["scope"],
+                 "CACHE_PATH": cache_path}
+
+
+def __getattr__(name):
+    if name in _CONFIG_NAMES:
+        return _CONFIG_NAMES[name]()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def _get_client() -> "spotipy.Spotify | None":
     global _client
     if _client is not None:

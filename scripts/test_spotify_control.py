@@ -116,7 +116,11 @@ class Login(unittest.TestCase):
         runtime_config.reload()
 
     def test_shipped_login_values(self):
-        spotify_control._get_client()
+        # The shipped cache file is under the repo's own memory/: the folder
+        # is not made here, only asked for.
+        with patch.object(spotify_control.os, "makedirs") as makedirs:
+            spotify_control._get_client()
+        makedirs.assert_called_once_with(str(ROOT / "memory"), exist_ok=True)
         kw = self.oauth.call_args.kwargs
         self.assertEqual(kw["redirect_uri"], "http://127.0.0.1:8888/callback")
         self.assertEqual(kw["scope"], "user-modify-playback-state user-read-playback-state")
@@ -136,6 +140,11 @@ class Login(unittest.TestCase):
         self.assertIs(spotify_control._get_client(), client)  # built once
         self.oauth.assert_called_once()
         self.assertEqual(spotify_control.pause_music(), "Stopped for now.")
+        # The constants' old names read the same configured values.
+        self.assertEqual((spotify_control.REDIRECT_URI, spotify_control.SCOPE, spotify_control.CACHE_PATH),
+                         ("http://127.0.0.1:9999/back", "user-read-playback-state", str(cache)))
+        with self.assertRaises(AttributeError):
+            spotify_control.NO_SUCH_NAME
 
 
 class OddResults(Base):
