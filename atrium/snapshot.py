@@ -513,7 +513,30 @@ def _config() -> dict:
 
 
 def _slots() -> dict:
-    """Lane slots in force now: an enabled, unexpired campaign's override, else config.json."""
+    """Lane slots in force now, as the runner sees them: orchestra/campaign.apply puts a campaign's or
+    a standing rule's overrides (nightly, daytime) on top of config.json. Before 23 Dec 2026 this read
+    campaign.json alone, so once a campaign ended the hub showed 1 Claude slot while the standing
+    rule ran 4-6, and the "n of m" badge and the Slot tags vanished. Falls back to the old reading
+    if orchestra can't be imported."""
+    real = Path(REVIEW).resolve() == (Path(__file__).resolve().parent.parent / ".review").resolve()
+    if not real:  # a test's temp .review: its own campaign.json or config, never tonight's window
+        return _slots_fallback()
+    try:
+        import importlib
+        import sys
+        orch = str(REPO / "orchestra")
+        if orch not in sys.path:
+            sys.path.insert(0, orch)
+        campaign = importlib.import_module("campaign")
+        eff = campaign.apply(_config(), REVIEW, campaign.utcnow(), lambda *_: None)
+        if isinstance(eff, dict) and eff.get("lane_slots"):
+            return dict(eff["lane_slots"])
+    except Exception:
+        pass
+    return _slots_fallback()
+
+def _slots_fallback() -> dict:
+    """An enabled, unexpired campaign's override, else config.json."""
     slots = _config().get("lane_slots") or dict(_c()["default_slots"])
     try:
         c = json.loads((REVIEW / "campaign.json").read_text(encoding="utf-8"))

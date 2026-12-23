@@ -731,6 +731,8 @@
           {"pattern": "^REQUEUED (?P<task>[^:]+):", "text": "Requeued: {title}"}
         ]
       },
+      "_fx": "Live effects (Chuen, 23 Dec 2026, from the vendeo.io reel of four UI libraries, rebuilt natively: no npm, no third-party installs). an orb in each agent card that spins while it works (HorizonX-style), a pulsing status chip on each running task (Libraries.dev-style, chip.states are its words), a halo on working cards (affectUI-style), new rows sliding in (Transitions.dev-style). Sizes and speeds are look.vars fx-* (orb, spin, glow-blur, glow-pct, reveal, cycle) in config_defaults.json. prefers-reduced-motion turns every animation off. enabled false = none of it.",
+      "fx": {"enabled": true, "chip": {"states": ["Thinking", "Reading", "Solving", "Writing", "Checking"]}},
       "lane_card": {"max_tasks": 2, "show_all_slots": true, "bar_full_pct": 100},
       "up_next": {"max": 4, "priority_order": ["urgent", "high", "normal", "low"]},
       "_tree": "What to work on: one branch per group. source hot = the bullets of a hot.md section (struck ~~lines~~ are done; the block between skip_block markers is Orchestra's own copy of the queue and is left out); source queue = Orchestra's task files by status. classes: u urgent, s open, l later, d done (legend, in that order). A group's key is what the filter's segments name it by (interactive.filter.segments[].groups).",

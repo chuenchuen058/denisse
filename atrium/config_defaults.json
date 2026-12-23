@@ -477,7 +477,8 @@
           "t-pulse": "1800ms", "pulse-r": "6px", "rise": "6px", "press": ".98",
           "hair": "1px", "nudge": "2px", "focus-w": "2px", "chev": "6px", "chev-stroke": "1.5px", "chev-drop": "3px",
           "dot-drop": ".42em", "small-drop": ".08em", "tip-w": "280px", "head-min": "360px", "today-title-max": "50%",
-          "lift": "0 1px 2px", "lift-float": "0 8px 24px", "lift-drawer": "-16px 0 48px", "alert-fill": "4%", "alert-edge": "48%"
+          "lift": "0 1px 2px", "lift-float": "0 8px 24px", "lift-drawer": "-16px 0 48px", "alert-fill": "4%", "alert-edge": "48%",
+          "fx-orb": "34px", "fx-spin": "6s", "fx-glow-blur": "22px", "fx-glow-pct": "35%", "fx-reveal": "420ms", "fx-cycle": "2400ms", "fx-ring": "35%", "fx-chip-edge": "45%", "fx-idle": ".45"
         },
         "bars": ".bar i",
         "legend": [{"class": "", "text": "ok or running"}, {"class": "warn", "text": "waiting"},

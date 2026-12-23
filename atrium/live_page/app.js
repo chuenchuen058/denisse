@@ -184,8 +184,80 @@ function cards() {
   // only touch the document order when it changed: moving a card would restart its pointers
   if (order.some((el, i) => grid.children[i] !== el)) grid.append(...order);
   for (const el of fresh) guard(grow, el, []);  // a card new to the page: its bars fill once, from empty
+  guard(fx);
 }
 
+// -- live effects (config live.board.fx) ----------------------------------------------------
+// Rebuilt natively from four UI libraries Chuen sent (23 Dec 2026): an orb in each agent card
+// that spins while the agent works, a pulsing status chip on each running task, a halo on
+// working cards, and rows that slide in only when they are new. Every number and word comes
+// from D.board.fx; colours come from the page (the card's --c, the theme's --text and --bg);
+// the chip words move on with the page's own clock tick (fxTick), so nothing runs a timer of
+// its own; prefers-reduced-motion stops every animation (the CSS's global rule).
+const fxSeen = new Set();
+function fxOrb(canvas, card) {
+  const cs = getComputedStyle(card), rs = getComputedStyle(document.documentElement), dpr = window.devicePixelRatio || 1;
+  const px = parseFloat(rs.getPropertyValue("--fx-orb")) || 0;  // look.vars fx-orb
+  const lane = cs.getPropertyValue("--c").trim(), hi = rs.getPropertyValue("--text").trim(), lo = rs.getPropertyValue("--bg").trim();
+  if (!px || !lane || !canvas.getContext) return;
+  canvas.width = canvas.height = Math.round(px * dpr);
+ const x = canvas.getContext("2d"), r = px * dpr / 2;
+  x.clearRect(0, 0, 2 * r, 2 * r);
+  x.beginPath(); x.arc(r, r, r, 0, 2 * Math.PI); x.fillStyle = lane; x.fill();
+  const shade = x.createRadialGradient(r, r, r * 0.2, r, r, r);  // depth: darker towards the rim
+  shade.addColorStop(0, "transparent"); shade.addColorStop(1, lo || "transparent");
+  x.globalAlpha = 0.55; x.fillStyle = shade; x.fill();
+  const swirl = x.createRadialGradient(r * 0.6, r * 0.55, 0, r * 0.6, r * 0.55, r * 0.9);  // the swirl the spin shows
+  swirl.addColorStop(0, hi || lane); swirl.addColorStop(1, "transparent");
+  x.globalAlpha = 0.6; x.fillStyle = swirl; x.fill();
+  x.globalAlpha = 0.35; x.lineWidth = r * 0.12; x.strokeStyle = hi || lane;
+  x.beginPath(); x.arc(r, r, r * 0.62, -0.4, 1.1); x.stroke();
+  x.beginPath(); x.arc(r, r, r * 0.38, 2.2, 3.5); x.stroke();
+  x.globalAlpha = 1;
+}
+function fx() {
+  const F = D.board.fx || {};
+  const root = document.documentElement;
+  root.classList.toggle("fx-on", !!F.enabled);
+  if (!F.enabled) return;
+  const ch = F.chip || {};
+  const states = ch.states || [], now = new Set();
+  for (const card of document.querySelectorAll("#grid > .w.agent")) {
+    const live = !card.classList.contains("idle") && !!card.querySelector(".task:not(.sub)");
+    card.classList.toggle("fx-live", live);
+    const h = card.querySelector("h3");
+    if (h && !h.querySelector(".fx-orb")) {
+      const c = document.createElement("canvas");
+      c.className = "fx-orb"; c.setAttribute("aria-hidden", "true");
+      h.prepend(c); fxOrb(c, card);
+    }
+    if (!live) continue;
+    card.querySelectorAll(".task:not(.sub)").forEach((t, i) => {
+      if (!t.dataset.fxKey) t.dataset.fxKey = `${card.dataset.key}|${t.textContent}`;  // before the chip adds its words
+      const key = t.dataset.fxKey;
+      now.add(key);
+      if (!fxSeen.has(key)) t.classList.add("fx-new");
+      if (states.length && !t.querySelector(".fx-chip")) {
+        const c = document.createElement("span");
+        c.className = "fx-chip"; c.setAttribute("aria-hidden", "true"); c.dataset.i = String(i);
+        const tag = t.querySelector(".badge");  // up front, beside the slot tag: a long title's end is clipped
+        if (tag) tag.after(c); else t.prepend(c);
+      }
+    });
+  }
+  fxSeen.clear(); now.forEach(k => fxSeen.add(k));
+  fxTick();
+}
+function fxTick() {  // called from tick(): each chip shows the state for its row and the current cycle
+  const F = D && D.board.fx, ch = (F && F.chip) || {}, states = ch.states || [];
+  const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--fx-cycle"));  // look.vars fx-cycle
+  if (!F || !F.enabled || !states.length || !ms) return;
+  const step = Math.floor(Date.now() / ms);
+  document.querySelectorAll(".fx-chip").forEach(c => {
+    const word = states[(step + Number(c.dataset.i || 0)) % states.length];
+    if (c.textContent !== word) c.textContent = word;
+  });
+}
 // -- focus that outlives a redraw ----------------------------------------------------------
 // A live update replaces a card's (or the header's) HTML, and the focused element with it. Before
 // the redraw: which of the config's scopes holds it, the config's ids it carries, and its place
@@ -993,7 +1065,7 @@ addEventListener("online", () => { if (!es) { drop(); wait = 0; connect(); } });
 addEventListener("resize", () => { if (D) { guard(fit); guard(focus, true); still = true; place(); still = false; sift(false); } });
 // The clock and the lane timers tick; only while the tab is visible.
 function tick() {
-  if (!document.hidden) for (const step of [clock, timers, stamp, watch]) guard(step);
+  if (!document.hidden) for (const step of [clock, timers, stamp, watch, fxTick]) guard(step);
   guard(focus, false);  // a slot starting or ending, a choice running out (only a change redraws it)
   setTimeout(tick, D.board.clock.tick_ms);
 }

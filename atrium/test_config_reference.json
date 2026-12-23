@@ -1,8 +1,5 @@
 {
  "layered": {
-  "import_chats.input": {"sessions": {"claude-code": ".claude/projects", "codex": ".codex/sessions"}, "export_file": "conversations.json", "ask_chars": 300, "answer_chars": 800, "origin_chars": 1000},
-  "install_live.startup": {"window_style": 7},
-  "live.study.status": {"unfinished": ["not", "incomplete", "unfinished", "unwritten", "unchecked", "pending", "todo", "draft", "partial", "blocked", "unknown", "in progress"], "finished": ["done", "complete", "completed", "finished", "written", "checked", "ready"]},
   "checked_handoff": {
    "agent": "claude",
    "checks_heading": "## Checks (run {time} in `{cwd}`)",
@@ -84,6 +81,19 @@
     "cache_read_input_tokens",
     "cache_creation_input_tokens"
    ]
+  },
+  "import_chats.input": {
+   "answer_chars": 800,
+   "ask_chars": 300,
+   "export_file": "conversations.json",
+   "origin_chars": 1000,
+   "sessions": {
+    "claude-code": ".claude/projects",
+    "codex": ".codex/sessions"
+   }
+  },
+  "install_live.startup": {
+   "window_style": 7
   },
   "live.assets": {
    "read_tries": 3,
@@ -1385,6 +1395,15 @@
     "fw": "400",
     "fw-bold": "600",
     "fw-mid": "500",
+    "fx-chip-edge": "45%",
+    "fx-cycle": "2400ms",
+    "fx-glow-blur": "22px",
+    "fx-glow-pct": "35%",
+    "fx-idle": ".45",
+    "fx-orb": "34px",
+    "fx-reveal": "420ms",
+    "fx-ring": "35%",
+    "fx-spin": "6s",
     "hair": "1px",
     "head-min": "360px",
     "icon": "16px",
@@ -2335,7 +2354,6 @@
    "windowless_exe": "pythonw.exe"
   },
   "live.server": {
-   "port_attempts": 128,
    "accept_poll_s": 0.5,
    "close_poll_s": 0.05,
    "close_s": 2,
@@ -2344,6 +2362,7 @@
    "idle_poll_s": 0.2,
    "idle_s": 30,
    "max_body_bytes": 4096,
+   "port_attempts": 128,
    "too_big_status": 413,
    "words": {
     "bad_length": "The request's Content-Length is not a number.",
@@ -2351,6 +2370,31 @@
     "too_big": "That request is too large ({n} bytes; at most {cap})."
    },
    "write_s": 30
+  },
+  "live.study.status": {
+   "finished": [
+    "done",
+    "complete",
+    "completed",
+    "finished",
+    "written",
+    "checked",
+    "ready"
+   ],
+   "unfinished": [
+    "not",
+    "incomplete",
+    "unfinished",
+    "unwritten",
+    "unchecked",
+    "pending",
+    "todo",
+    "draft",
+    "partial",
+    "blocked",
+    "unknown",
+    "in progress"
+   ]
   },
   "live.upkeep": {
    "log": {
@@ -3666,6 +3710,18 @@
      "small_print": "13F filings come up to 45 days after the quarter they cover: old news by design. Information only.",
      "watch_heading": "On your watchlist",
      "watch_row": "{fund} · {text} · {quarter}, filed {filed}"
+    },
+    "fx": {
+     "chip": {
+      "states": [
+       "Thinking",
+       "Reading",
+       "Solving",
+       "Writing",
+       "Checking"
+      ]
+     },
+     "enabled": true
     },
     "headings": {
      "activity": "Live activity",

@@ -914,7 +914,7 @@ def _page(x, b, verdict, header, runs, guard, cards, look, compact, focus, layou
                             dot=theme[b["favicon"]["scheme"]][verdict["level"]], dot_r=b["favicon"]["dot"]),
             "cursor_cfg": x["where"]["cursor_cfg"], "bar_full_pct": b["lane_card"]["bar_full_pct"],
             "words": {k: b["words"][k] for k in ("timer", "timer_limit")},
-            "ix": interact.page_cfg(), "tabs": guard(tabs_cfg)}
+            "ix": interact.page_cfg(), "tabs": guard(tabs_cfg), "fx": b.get("fx") or {}}
 
 
 def card_html(card: dict) -> str:

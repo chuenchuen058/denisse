@@ -461,3 +461,19 @@ kbd{font:var(--fs-xs) var(--mono);color:var(--sub);min-width:var(--sp-5);padding
 .w details.src.ok:not([open]):not(:hover):not(:focus-within){opacity:.45}
 /* buttons keep their label on one line however narrow the card */
 .do-next button,.lbtn button,button[data-suggest]{white-space:nowrap;flex:none}
+
+/* -- live effects (config live.board.fx; app.js fx()) ------------------------------------------
+   Rebuilt natively from four UI libraries (23 Dec 2026): an orb drawn on a canvas in the lane's
+   colour (HorizonX-style), a pulsing status chip (Libraries.dev-style), a halo on working cards
+   (affectUI-style), new rows sliding in (Transitions.dev-style). Sizes, speeds and strengths are
+   look.vars fx-*; colours are the card's --c and the theme's own. */
+.fx-on .w.agent h3{display:flex;align-items:center;gap:var(--sp-2)}
+.fx-on .fx-orb{flex:none;width:var(--fx-orb);height:var(--fx-orb);border-radius:50%;opacity:var(--fx-idle);transition:opacity var(--fx-reveal) var(--ease),box-shadow var(--fx-reveal) var(--ease)}
+.fx-on .fx-live .fx-orb{opacity:1;box-shadow:0 0 var(--fx-glow-blur) color-mix(in srgb,var(--c) var(--fx-glow-pct),transparent);animation:fx-spin var(--fx-spin) linear infinite}
+.fx-on .w.agent.fx-live{box-shadow:0 0 var(--fx-glow-blur) color-mix(in srgb,var(--c) var(--fx-glow-pct),transparent),inset 0 0 0 var(--hair) color-mix(in srgb,var(--c) var(--fx-ring),transparent);transition:box-shadow var(--fx-reveal) var(--ease)}
+.fx-on .fx-chip{display:inline-block;margin-right:var(--sp-2);padding:0 var(--sp-2);border-radius:var(--fx-orb);font-size:var(--fs-sm);white-space:nowrap;color:var(--c);border:var(--hair) solid color-mix(in srgb,var(--c) var(--fx-chip-edge),transparent);animation:fx-pulse var(--fx-cycle) var(--ease) infinite}
+.fx-on .fx-chip::after{content:"…"}
+.fx-on .fx-new,.fx-on details[open]>:not(summary){animation:fx-in var(--fx-reveal) var(--ease) both}
+@keyframes fx-spin{to{transform:rotate(1turn)}}
+@keyframes fx-pulse{50%{opacity:var(--fx-idle)}}
+@keyframes fx-in{from{opacity:0;transform:translateY(var(--rise))}to{opacity:1;transform:none}}

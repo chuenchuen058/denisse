@@ -276,6 +276,18 @@
    "title_slot": "In your study slot until {to}. Press to leave focus until then"
   }
  },
+ "fx": {
+  "chip": {
+   "states": [
+    "Thinking",
+    "Reading",
+    "Solving",
+    "Writing",
+    "Checking"
+   ]
+  },
+  "enabled": true
+ },
  "header": "<div><div class=\"date\"><span id=\"clock\"></span><span class=\"sep\"> · </span><span id=\"verdict\" class=\"ok\">1 of 4 agents available · limited: Copilot, Codex</span><span id=\"stamp\"></span></div><h1 data-section=\"title\">Atrium hub</h1></div><div class=\"right\"><div class=\"pill\" data-section=\"pill\"><span class=\"dot ok\" id=\"dot\"></span><span>1 working · 0 stuck · on battery 64%</span><span id=\"state\"></span></div><button class=\"theme\" id=\"refresh\" type=\"button\" title=\"Pull fresh data now (key: r)\"><span class=\"spin\" aria-hidden=\"true\"></span><span class=\"lbl\">Refresh</span></button><button class=\"theme\" id=\"focus\" type=\"button\" aria-pressed=\"false\" title=\"Study focus: only the study task, its deadline and what failed. Comes on by itself in your study slots ({slots})\" aria-keyshortcuts=\"f\">Focus</button><button class=\"theme\" id=\"theme\" type=\"button\">Theme</button><button class=\"theme\" id=\"keyhelp\" type=\"button\" title=\"Keyboard shortcuts\" aria-keyshortcuts=\"?\">Keys</button></div>",
  "ix": {
   "count": {
@@ -520,6 +532,15 @@
    "fw": "400",
    "fw-bold": "600",
    "fw-mid": "500",
+   "fx-chip-edge": "45%",
+   "fx-cycle": "2400ms",
+   "fx-glow-blur": "22px",
+   "fx-glow-pct": "35%",
+   "fx-idle": ".45",
+   "fx-orb": "34px",
+   "fx-reveal": "420ms",
+   "fx-ring": "35%",
+   "fx-spin": "6s",
    "hair": "1px",
    "head-min": "360px",
    "icon": "16px",
