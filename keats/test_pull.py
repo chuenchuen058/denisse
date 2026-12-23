@@ -232,6 +232,53 @@ class PullTests(unittest.TestCase):
             self.run_pull()
         self.assertFalse((self.root / "outside").exists())
 
+    def test_guard_names_are_compared_as_windows_opens_them(self):
+        # Windows opens ".GIT" and ".git." as .git: the never_write guard must refuse them too.
+        for path in [".GIT/config", ".Obsidian/workspace.json", ".git./config"]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                conf.inside(self.vault, path, self.config)
+
+    def test_a_second_pull_is_told_one_is_running(self):
+        profile = conf.profile(self.config)
+        with pull.exclusive(profile, self.config):
+            with self.assertRaises(OSError) as refused, pull.exclusive(profile, self.config):
+                self.fail("Lock should refuse concurrent pull")
+        self.assertEqual(str(refused.exception), self.config["output"]["busy"])
+
+    def test_a_failed_atomic_write_leaves_no_temporary_file(self):
+        before = self.manifest.read_bytes()
+        for write, value in [(pull.atomic_json, {"x": object()}), (pull.atomic_text, 5)]:
+            with self.subTest(write=write.__name__), self.assertRaises(TypeError):
+                write(self.manifest, value)
+        self.assertEqual([p.name for p in self.manifest.parent.iterdir()], [self.manifest.name])
+        self.assertEqual(self.manifest.read_bytes(), before)
+
+    def test_a_manifest_that_is_not_an_object_is_a_plain_error(self):
+        self.manifest.write_text("[]", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Manifest needs"):
+            self.run_pull()
+
+    def test_links_added_to_a_crlf_note_keep_its_line_endings(self):
+        note = self.root / "note.md"
+        note.write_bytes(b"# W\r\n\r\n## Files\r\n\r\n- [[a.pdf|a]]\r\n\r\nMine.\r\n")
+        self.assertEqual(pull.add_links(note, [("b.pdf", "- [[b.pdf|b]]")], self.config), 1)
+        self.assertEqual(note.read_bytes(),
+                         b"# W\r\n\r\n## Files\r\n\r\n- [[a.pdf|a]]\r\n- [[b.pdf|b]]\r\n\r\nMine.\r\n")
+
+    def test_a_cached_resource_from_another_origin_is_resolved_again(self):
+        # Before: one such entry in resolved.json failed every pull until it aged out.
+        self.run_pull()
+        cache = conf.profile(self.config) / self.config["paths"]["resolved"]
+        data = json.loads(cache.read_text(encoding="utf-8"))
+        page = self.browser.base + "/mod/resource/view.php?id=1"
+        data[page]["files"][0][0] = "https://elsewhere.invalid/pluginfile.php/1/mod_resource/content/1/x.pdf"
+        cache.write_text(json.dumps(data), encoding="utf-8")
+        self.browser.fetched.clear()
+        self.assertEqual(self.run_pull()["count"], 0)
+        self.assertIn(page, self.browser.fetched)
+        again = json.loads(cache.read_text(encoding="utf-8"))
+        self.assertTrue(again[page]["files"][0][0].startswith(self.browser.base))
+
     def test_multiple_instances_lock_releases(self):
         profile = conf.profile(self.config)
         with pull.exclusive(profile, self.config):
@@ -735,6 +782,22 @@ class NextWeekLinkTests(unittest.TestCase):
         self.assertIn(f"[[{self.module} Week 10|Next week]]", nav)
         pull.link_back(self.dir, self.module, 10, self.config)  # a second pass adds nothing
         self.assertEqual(nine.read_text(encoding="utf-8").count("Next week"), 1)
+
+    def test_a_crlf_previous_note_keeps_its_line_endings(self):
+        nine = self.note(9)
+        nine.write_bytes(nine.read_bytes().replace(b"\n", b"\r\n"))
+        lines = nine.read_bytes().count(b"\r\n")
+        self.note(10)
+        raw = nine.read_bytes()
+        self.assertIn(f"[[{self.module} Week 10|Next week]]\r\n".encode(), raw)
+        self.assertEqual((raw.count(b"\r\n"), raw.count(b"\n")), (lines, lines))
+
+    def test_the_nav_line_is_found_by_the_configured_marker(self):
+        nine = self.note(9)
+        self.config["note"]["nav_marker"] = "|Module hub]]"
+        nine.write_text("[[M notes|Module hub]]\n", encoding="utf-8")
+        pull.link_back(self.dir, self.module, 10, self.config)
+        self.assertIn("|Module hub]] · [[", nine.read_text(encoding="utf-8"))
 
     def test_a_week_written_after_its_successor_links_forward(self):
         self.note(11)
