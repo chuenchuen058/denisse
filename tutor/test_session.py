@@ -12,6 +12,7 @@ import os
 import random
 import sys
 import unittest
+import unittest.mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
@@ -184,6 +185,14 @@ class TeachBackTests(SessionFixture):
         i = next(i for i, o in enumerate(self.out) if o.startswith("\nTeach-back"))
         parts = [o for o in self.out[i:] if o.startswith("  - ")]
         self.assertEqual(len(parts), 2)
+
+    def test_a_second_teachback_is_told_not_to_repeat_the_first(self):
+        with unittest.mock.patch.dict(S["teachback"], {"count": 2}):
+            self.go(*["x"] * 30)
+        asked = [u for u in self.model.log if "teach-back prompt" in u]
+        self.assertEqual(len(asked), 2)
+        self.assertNotIn("Explain why a time shift only changes the phase.", asked[0])
+        self.assertIn("Explain why a time shift only changes the phase.", asked[1])
 
 
 class ErrorLogTests(SessionFixture):
