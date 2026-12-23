@@ -169,6 +169,8 @@ def collect(paths: Paths, module: Module) -> list:
         if other.folder == module.folder:
             continue
         for path in _walk(other.folder, [paths.don_dir]):
+            if _skip_file(path, other):
+                continue
             fm, body = frontmatter(_read(path))
             if _names_module(fm, module) and not _names_module(fm, other):
                 add(path, fm, body)
