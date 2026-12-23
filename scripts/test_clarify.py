@@ -229,6 +229,19 @@ try:
 finally:
     planner.pending, planner.accept = real_pending, real_accept
 
+# A label is said aloud, so it has to hold a word: quoted spaces or a bare
+# "__:" used to become an empty label and question() raised IndexError.
+for odd in ("'   ' is what the note says", "__: nothing named here"):
+    label = clarify._label("", odd, [], ())
+    try:
+        asked = clarify.question([{"label": label, "text": odd}])
+    except IndexError as e:
+        asked = f"IndexError: {e}"
+    check(f"evidence with no usable name still gets a label: {odd!r}",
+          bool(label.strip()) and asked.endswith("?"), (label, asked))
+check("a real quoted name is still the label",
+      clarify._label("", "note 'Sponsor meeting' is on 3 November", [], ()) == "Sponsor meeting")
+
 clarify.offer("a", "Do you mean the first?", [{"label": "first", "text": "first"}], [], "x")
 clarify.offer("b", "Do you mean the second?", [{"label": "second", "text": "second"}], [], "x")
 check("a new question replaces the old one", clarify.take("Do you mean the first?") is None)

@@ -120,10 +120,10 @@ def _segments(result):
 def _label(title, text, titles, subject=()):
     """A short name for an item, copied from the evidence -- never its date."""
     m = _QUOTED_LABEL.match(text)
-    if m:
+    if m and m.group(1).strip():  # quoted spaces name nothing (_speak needs a word)
         return m.group(1)
     m = _COLON_LABEL.match(text)
-    if m and not re.search(r"\d", m.group(1)):
+    if m and not re.search(r"\d", m.group(1)) and m.group(1).replace("_", " ").strip():
         return m.group(1).replace("_", " ").strip()
     words = []
     for w in text.rstrip(".!?").split()[:_R["label_max_words"]]:

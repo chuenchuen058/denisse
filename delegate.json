@@ -107,6 +107,7 @@
     "fallback_chars": 120,
     "fallback": " ({failed} didn't manage it -- {why} -- so {who} did.)",
     "failed_chars": 300,
+    "save_failed": "{who} finished it but I couldn't save the note in {drafts} ({error})",
     "failed": "I couldn't get that done: {text}. Nothing was saved. Ask me again in a bit, or ask Claude directly."
   }
 }

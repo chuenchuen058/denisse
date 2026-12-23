@@ -282,6 +282,51 @@ done.wait(5)
 check("background job reports back", bool(got) and "Drafts" in got[0], got[:1])
 check("she says it straight away, not after", "minute or two" in said)
 
+# The note can't be written (vault locked or offline): he is still told. The
+# worker thread used to die on the OSError and on_done was never called.
+real_save = delegate.save
+
+
+def failing_save(*a, **kw):
+    raise PermissionError(13, "Permission denied")
+
+
+delegate.save = failing_save
+done = threading.Event()
+got = []
+delegate.on_done = lambda m: (got.append(m), done.set())
+delegate.start("write me a cover letter", [])
+done.wait(5)
+delegate.save = real_save
+check("a draft that can't be saved is reported, not dropped",
+      bool(got) and "couldn't save" in got[0] and "Permission denied" in got[0], got[:1])
+check("...and it is not called done", bool(got) and "It's in your vault" not in got[0], got[:1])
+
+# The engine named as having failed is the one that was tried: an engine
+# listed first but not installed is skipped by run() and failed nothing.
+real_engines = delegate.CONFIG["engines"]
+delegate.CONFIG["engines"] = {"ghost": {"label": "Ghost", "exe": "ghost-not-installed", "args": ["{prompt}"]},
+                              **real_engines}
+fail_claude[0] = True
+done = threading.Event()
+got = []
+delegate.on_done = lambda m: (got.append(m), done.set())
+delegate.start("write me a cover letter", [])
+done.wait(5)
+fail_claude[0] = False
+delegate.CONFIG["engines"] = real_engines
+check("the fallback note names the engine that failed, not the first one listed",
+      bool(got) and "Claude didn't manage it" in got[0] and "Ghost" not in got[0], got[:1])
+
+# Codex's answer file is read and then removed: the deliverable is in the
+# note, and a copy is not left behind in the temp folder.
+fail_claude[0] = True
+ok, text, engine, failures = delegate.run("write me a cover letter", [])
+fail_claude[0] = False
+left = [c[c.index("-o") + 1] for c in calls[-1:] if "-o" in c]
+check("the engine's answer file is not left in the temp folder",
+      ok and engine == "codex" and left and not os.path.exists(left[0]), left)
+
 delegate.shutil.which = lambda name: None
 said = delegate.start("write me a cover letter", [])
 check("no Claude or Codex -> she says so, doesn't pretend", "neither is installed" in said, said)

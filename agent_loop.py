@@ -106,7 +106,6 @@ def run(goal, tools, required, decide, *, active=lambda: True, max_steps=None):
 class LocalModel:
     """Same local model/context as chat; finite HTTP timeout and output budget."""
     def __call__(self, messages, names):
-        import ollama
         from brain import MODEL, NUM_CTX, _chat_extra
         observed_ids = set()
         prefix = CONFIG["observation_prefix"]

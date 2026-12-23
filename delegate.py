@@ -231,7 +231,12 @@ def run(task: str, context: list | None = None, engines=None) -> tuple:
             continue
         out = _decode(p.stdout).strip()
         if CONFIG["engines"][engine].get("reads_outfile") and os.path.exists(outfile):
-            out = _decode(open(outfile, "rb").read()).strip()
+            with open(outfile, "rb") as f:
+                out = _decode(f.read()).strip()
+            try:
+                os.remove(outfile)  # the deliverable is in `out`; no copy stays in the temp folder
+            except OSError:
+                pass
         err = _decode(p.stderr).strip()
         if p.returncode == 0 and out and not _is_non_answer(out):
             _log(log["ok"].format(engine=engine, chars=len(out), task=short))
@@ -306,11 +311,20 @@ def start(task: str, context: list | None = None) -> str:
         ok, text, engine, failures = run(task, context)
         path = None
         if ok:
-            path = save(task, text, engine)
+            try:
+                path = save(task, text, engine)
+            except OSError as e:
+                # The engine delivered but the note could not be written (vault
+                # locked or offline): he is still told, not left waiting.
+                ok, text = False, say["save_failed"].format(who=_label(engine), drafts=drafts, error=e)
+        if ok:
             msg = say["done"].format(who=_label(engine), task=task[:say["done_task_chars"]],
                                      drafts=drafts, file=os.path.basename(path))
             if failures:
-                msg += say["fallback"].format(failed=_label(next(iter(CONFIG["engines"]))),
+                # run() skips engines that aren't installed, so the first
+                # failure belongs to the first installed one.
+                tried = next((e for e, spec in CONFIG["engines"].items() if shutil.which(spec["exe"])), engine)
+                msg += say["fallback"].format(failed=_label(tried),
                                               why=failures[0][:say["fallback_chars"]],
                                               who=_label(engine))
         else:

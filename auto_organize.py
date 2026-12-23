@@ -132,7 +132,14 @@ def _organize_folder(folder: str) -> list:
         dest_dir = os.path.join(folder, category)
         # Existing junction/category links must not send moves outside the
         # watched folder. Leave these files alone rather than following them.
-        if os.path.commonpath([os.path.realpath(folder), os.path.realpath(dest_dir)]) != os.path.realpath(folder):
+        real_folder = os.path.realpath(folder)
+        try:
+            inside = os.path.commonpath([real_folder, os.path.realpath(dest_dir)]) == real_folder
+        except ValueError:
+            # commonpath raises for paths on different drives: a category
+            # folder that is a junction to another drive is outside too.
+            inside = False
+        if not inside:
             continue
         dest_path = _unique_destination(dest_dir, name)
 
