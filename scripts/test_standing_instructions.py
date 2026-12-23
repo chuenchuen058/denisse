@@ -207,6 +207,30 @@ class InstructionTests(unittest.TestCase):
         self.assertEqual(state["downloads"]["status"], "failed")
         self.assertTrue((self.reports / "downloads-latest.json").exists())
 
+    def test_state_lost_during_a_run_is_recorded_not_raised(self):
+        # serve() has no handler round run_job: an exception out of it ends
+        # the worker thread for the rest of the tray's life.
+        engine = self.engine()
+
+        def loses_state(outcome):
+            def tool():
+                self.state.unlink()
+                if isinstance(outcome, Exception):
+                    raise outcome
+                return outcome
+            return tool
+
+        for now, outcome, status in ((1000, {"moved": 1, "moves": []}, "completed"),
+                                     (900000, OSError("Folder unavailable"), "failed")):
+            with self.subTest(status=status):
+                with patch.object(agent_tools, "organize_downloads", side_effect=loses_state(outcome)):
+                    result = engine.run_job("downloads", now=now)
+                self.assertEqual(result["status"], status)
+                state = json.loads(self.state.read_text())
+                self.assertEqual(state["downloads"]["status"], status)
+                self.assertEqual(state["downloads"]["last_started"], now)
+                self.assertIsNone(engine.run_job("downloads", now=now + 1))  # the cooldown still holds
+
     def test_instruction_edit_during_planning_prevents_the_next_action(self):
         engine = self.engine()
         def model(*args):

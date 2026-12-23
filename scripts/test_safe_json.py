@@ -82,6 +82,18 @@ class Reading(Base):
             safe_json.read_json(self.path, [])
         self.assertEqual(len(safe_json.corrupt_copies(self.path)), 1)
 
+    def test_same_damage_kept_once_in_a_folder_with_glob_characters(self):
+        folder = os.path.join(self.dir, "Notes [1]")
+        os.makedirs(folder)
+        path = os.path.join(folder, "data.json")
+        with open(path, "w") as f:
+            f.write("{nope")
+        for _ in range(3):
+            self.assertEqual(safe_json.read_json(path, []), [])
+        self.assertEqual(len(safe_json.corrupt_copies(path)), 1)
+        self.assertEqual(sorted(os.listdir(folder)),
+                         sorted(["data.json", os.path.basename(safe_json.corrupt_copies(path)[0])]))
+
     def test_save_after_damage_keeps_the_copy(self):
         with open(self.path, "w") as f:
             f.write('{"half": ')

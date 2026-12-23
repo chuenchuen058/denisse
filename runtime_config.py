@@ -1,5 +1,6 @@
 """Intervals, limits, wording and word lists for standing_instructions.py,
-conversation.py and runtime_status.py (AGENTS.md Rule 0, 2026-11-03).
+conversation.py, runtime_status.py, reply_preferences.py and
+spotify_control.py (AGENTS.md Rule 0, 2026-11-03).
 
 The documented defaults are in runtime.defaults.json beside this file. To
 change one, put the same key, same nesting, in config.json under
@@ -165,7 +166,8 @@ def load() -> dict:
 
 
 def get(section: str) -> dict:
-    """One section ("standing_instructions", "conversation", "runtime_status")."""
+    """One section ("standing_instructions", "conversation", "runtime_status",
+    "reply_preferences", "spotify")."""
     global _cache
     with _lock:
         if _cache is None:

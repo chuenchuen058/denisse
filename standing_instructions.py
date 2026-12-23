@@ -184,6 +184,13 @@ class Engine:
                 if self.stop.is_set() or not config["enabled"] or not job or not job["enabled"]:
                     return None
                 started = time.time() if now is None else now
+
+                def record_in(state):
+                    # The state file can be gone or reset since claim() (he
+                    # deletes it to force a run); the run is still recorded,
+                    # with its start time so the cooldown holds.
+                    return state.setdefault(job_id, {"last_started": started})
+
                 def claim(state):
                     prior = state.get(job_id, {})
                     last = prior.get("last_started")
@@ -219,7 +226,7 @@ class Engine:
                 result["changed"] = (digest != prior.get("digest")) if job_id != "downloads" else bool(result["evidence"]["organize_downloads"]["moved"])
                 result["brief"] = agent_tools.render_brief(job_id, result)
                 def finish(state):
-                    record = state[job_id]
+                    record = record_in(state)
                     record.update(status=result["status"], error=result["error"], brief=result["brief"])
                     if result["status"] == "completed":
                         record["digest"] = digest
@@ -236,7 +243,7 @@ class Engine:
                           "changed": False, "brief": _say("failed_brief", job_id=job_id, error=self.error)}
                 if claimed:
                     def fail(state):
-                        state[job_id].update(status="failed", error=self.error, brief=result["brief"])
+                        record_in(state).update(status="failed", error=self.error, brief=result["brief"])
                         return True
                     try:
                         self._state_update(fail)

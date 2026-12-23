@@ -586,26 +586,6 @@
       "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
     },
     {
-      "file": "reply_preferences.py",
-      "fragment": "MAX_CHARS = 200  # one instruction, not an essay -- the prompt pays fo",
-      "reason": "moving in 2026-12-19T1401"
-    },
-    {
-      "file": "reply_preferences.py",
-      "fragment": "MAX_ITEMS = 12",
-      "reason": "moving in 2026-12-19T1401"
-    },
-    {
-      "file": "reply_preferences.py",
-      "fragment": "if a in (\"remove\", \"forget\", \"delete\", \"drop\"):",
-      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
-    },
-    {
-      "file": "reply_preferences.py",
-      "fragment": "want = _words(text) - {\"that\", \"this\", \"the\", \"one\", \"forget\", \"prefer",
-      "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
-    },
-    {
       "file": "scripts/eval_dialogue_reliability.py",
       "fragment": "document_path='C:\\\\Test\\\\'+document",
       "reason": "path shown as usage/example text or a test-scenario placeholder, not a real location the code uses"

@@ -72,6 +72,24 @@ class Settings(unittest.TestCase):
             self.assertEqual(settings.repo(), str(ROOT))
             self.assertEqual(settings.home(), str(Path.home()))
 
+    def test_config_that_is_not_an_object_has_no_settings(self):
+        for body in ("[]", '"text"', '{"settings": []}', '{"settings": "x"}', '{"settings": null}'):
+            with self.subTest(body=body):
+                self.cfg.write_text(body, encoding="utf-8")
+                with self.env(DENISSE_USER_NAME="Env Name"):
+                    self.assertIsNone(settings.get("vault"))
+                    self.assertEqual(settings.get("vault", "fallback"), "fallback")
+                    self.assertEqual(settings.user_name(), "Env Name")
+
+    def test_expand_keeps_home_when_the_rest_starts_with_a_separator(self):
+        home = self.tmp / "h"
+        self.write_cfg(home=str(home))
+        with self.env():
+            for given in ("~//Docs", "~\\Docs", "~/Docs"):
+                with self.subTest(given=given):
+                    self.assertEqual(settings.expand(given), os.path.normpath(str(home / "Docs")))
+            self.assertEqual(settings.expand("~"), os.path.normpath(str(home)))
+
     def test_nothing_found_says_what_to_set(self):
         self.write_cfg()
         with self.env(), mock.patch.object(settings, "_git_user", return_value=None):

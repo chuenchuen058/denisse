@@ -78,7 +78,10 @@ def corrupt_copies(path) -> list:
     folder, name = os.path.split(os.path.abspath(path))
     stem, ext = os.path.splitext(name)
     pattern = _cfg("corrupt_name").format(stem=glob.escape(stem), ext=glob.escape(ext), stamp="*")
-    return sorted(glob.glob(os.path.join(folder, pattern)))
+    # The folder is escaped too: in one whose name has a "[" (a OneDrive
+    # "Folder [1]") an unescaped pattern matches nothing, so every read of
+    # a still-damaged file kept another copy.
+    return sorted(glob.glob(os.path.join(glob.escape(folder), pattern)))
 
 
 def _set_aside(path, raw: bytes, why) -> None:
