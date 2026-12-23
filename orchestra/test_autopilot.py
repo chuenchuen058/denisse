@@ -62,7 +62,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_shipped_switches(self):
         cfg = shipped()
-        self.assertIs(cfg["lane_tabs"], True)
+        self.assertIs(cfg["lane_tabs"], False)  # Chuen, 23 Dec 2026: runs stay in the background, no terminal tabs
         self.assertIs(cfg["autopilot"], True)
         self.assertEqual(cfg["bugfix_lane"], "claude")
         self.assertIn("claude", cfg["lane_tab_lanes"])
@@ -165,7 +165,9 @@ class LaneTabTest(unittest.TestCase):
         guard = mock.patch.multiple(visible, SPAWN=no_real, WHICH=no_real)
         guard.start()
         self.addCleanup(guard.stop)
-        self.cfg, self.logs, self.spawned = shipped(), [], []
+        # The feature under test is switched on here: the shipped default is off since 23 Dec 2026
+        # (Chuen: runs stay in the background), and test_shipped_switches checks that default.
+        self.cfg, self.logs, self.spawned = {**shipped(), "lane_tabs": True}, [], []
         self.log_path, self.done = self.tmp / "s.lane.log", self.tmp / "s.lane.done"
 
     def spawn(self, argv, env):
@@ -1369,6 +1371,7 @@ class RunnerPartsTest(unittest.TestCase):
     def test_the_lane_gets_its_tab_and_the_runner_keeps_everything_else(self):
         spawned = []
         self.R.C["lane_tab_lanes"] = ["fake"]
+        self.R.C["lane_tabs"] = True  # the feature under test; shipped default is off since 23 Dec 2026
         with mock.patch.object(self.R, "tabs_enabled", lambda: True), \
                 mock.patch.multiple(visible, SPAWN=lambda argv, env: spawned.append(argv) or 99,
                                     WHICH=lambda exe: "C:/wt.exe"):

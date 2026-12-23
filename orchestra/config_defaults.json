@@ -290,7 +290,7 @@
   "consult_busy_poll_s": 10,
   "consult_gpu_busy_pct": 60,
   "consult_notes_fallback": true,
-  "live_window": true,
+  "live_window": false,
   "live_window_with_lane_tab": false,
   "live_window_title": "Orchestra live",
   "live_window_argv": ["{python}", "{watch}", "--title", "{title}"],
@@ -318,7 +318,7 @@
   ],
   "unattended_draft_note": "To run it anyway, give it a guarded lane and a gate of a known shape, or take out its From:/Source: line to make it your own task.",
 
-  "lane_tabs": true,
+  "lane_tabs": false,
   "lane_tab_lanes": ["claude", "codex", "copilot", "gemini"],
   "lane_tab_title": "{Lane}: {title}",
   "lane_tab_title_max": 60,

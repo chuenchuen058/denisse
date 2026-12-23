@@ -77,7 +77,7 @@ class VisibleTest(unittest.TestCase):
                     "toast_finished", "toast_argv", "toast_timeout_s"):
             self.assertIn(key, defaults)
             self.assertEqual(shipped()[key], defaults[key], key)
-        self.assertIs(defaults["live_window"], True)
+        self.assertIs(defaults["live_window"], False)  # Chuen, 23 Dec 2026: no console windows in his way
         self.assertIs(defaults["toasts"], True)
         self.assertEqual(defaults["live_window_title"], "Orchestra live")
         self.assertTrue((HERE / "toast.ps1").exists())

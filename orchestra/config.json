@@ -400,7 +400,7 @@
   "consult_busy_poll_s": 10,
   "consult_gpu_busy_pct": 60,
   "consult_notes_fallback": true,
-  "live_window": true,
+  "live_window": false,
   "live_window_with_lane_tab": false,
   "_live_window_with_lane_tab": "false = a lane that gets its own tab (lane_tabs, lane_tab_lanes) does not also open the live window: one window per run, not two. A lane without a tab still opens it (live_window), and `python orchestra/watch.py` opens it by hand any time. Why (task 2026-11-12T0104 'Orchestra back to Thomas's base rules', docs/orchestra_vs_thomas.md): 11-12 Nov 2026 runner.log has a LIVE window opened line beside nearly every LANE tab opened line (19 and 19), so each task put two windows on the desktop for Chuen to close; the tab already shows the lane working (his 9 Nov ask). true = both, as before.",
   "live_window_title": "Orchestra live",
@@ -434,7 +434,7 @@
   "_hub_queue_default_gate": "The agent hub's queue_task (orchestra/agent_hub/server.mjs) hands work to Orchestra through orchestra/new_task.py with Queue: auto and From: hub_queue_source; a task given no gate gets hub_queue_default_gate.",
 
   "_lane_tabs": "Each lane run in its own Windows Terminal tab titled lane_tab_title (\"Claude: <task title>\"), in the wt window named lane_tab_window, for the lanes in lane_tab_lanes (Chuen, 9 Nov 2026: he wants to watch Claude Code work). The lane itself stays headless claude -p stream-json, so the report file, timeout, kill-on-close job, cost capture, worktree, guard hook and Don consult are unchanged: the tab (orchestra/lane_tab.py) only renders <slug>.lane.log the way Claude Code does (text, each tool call with its file or command, Edit/Write diffs, the result). When the lane exits the runner writes <slug>.lane.done; the tab prints lane_tab_done_text and closes after lane_tab_linger_s; with no DONE it stops after the timeout + lane_tab_extra_s. No wt.exe: the same renderer in a plain console if lane_tab_fallback_console. false = no tabs (the one live window and the toasts still follow live_window / toasts).",
-  "lane_tabs": true,
+  "lane_tabs": false,
   "lane_tab_lanes": ["claude", "codex", "copilot", "gemini"],
   "lane_tab_title": "{Lane}: {title}",
   "lane_tab_title_max": 60,
