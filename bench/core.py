@@ -15,6 +15,7 @@ import contextlib
 import datetime as dt
 import json
 import os
+import urllib.parse
 from pathlib import Path
 
 from . import jobs, meter, score
@@ -45,6 +46,14 @@ def out_dir(cfg: dict, root: Path = ROOT) -> Path:
     return root / cfg["out_dir"]
 
 
+def is_date(text: str) -> bool:
+    """YYYY-MM-DD: the only names a results file has, so the newest sorts last and --date stays in out_dir."""
+    try:
+        return dt.date.fromisoformat(text).isoformat() == text
+    except (TypeError, ValueError):
+        return False
+
+
 def results_path(cfg: dict, date: str, root: Path = ROOT) -> Path:
     return out_dir(cfg, root) / f"{date}.json"
 
@@ -72,6 +81,11 @@ def _fmt(v, suffix=""):
     return "-" if v is None else f"{v}{suffix}"
 
 
+def _table_text(text) -> str:
+    """One table cell: a `why` is often a traceback tail, and a newline or a bare | in it ends the row."""
+    return " ".join(str(text).split()).replace("|", "\\|")
+
+
 def markdown(data: dict) -> str:
     models, names, cells = data.get("models", []), data.get("jobs", []), data.get("cells", {})
     lines = [f"# Local model bench {data.get('date', '')}", "",
@@ -83,7 +97,7 @@ def markdown(data: dict) -> str:
         for m in models:
             c = cells.get(cell_key(m, job)) or {}
             if c.get("status") != "done":
-                row.append(c.get("status", "not run") + (f": {c['why']}" if c.get("why") else ""))
+                row.append(c.get("status", "not run") + (f": {_table_text(c['why'])}" if c.get("why") else ""))
                 continue
             s, mt = c["summary"], c.get("metrics") or {}
             row.append(f"**{_fmt(s['score'])}** ({s['ok']}/{s['cases']} ok) · {_fmt(s['median_s'], ' s')} · "
@@ -122,7 +136,9 @@ def real_power() -> dict:
 
 
 def _tags_url(cfg: dict) -> str:
-    return cfg["ollama"]["ps_url"].rsplit("/", 1)[0] + "/" + cfg["ollama"]["tags_path"]
+    # tags_path is from the server root, like chat_path. A wrong URL here is a 404, which reads as
+    # "Ollama unreachable" and switches the installed check off without a word.
+    return urllib.parse.urljoin(cfg["ollama"]["ps_url"], "/" + cfg["ollama"]["tags_path"].lstrip("/"))
 
 
 @contextlib.contextmanager
@@ -147,6 +163,10 @@ def run(models: list, names: list, *, cfg: dict | None = None, date: str | None 
     cfg = cfg or load_config()
     date = date or dt.date.today().isoformat()
     routing_env = model_routing.override_env()
+    if not routing_env:
+        # Without it no job would see the model under test: every cell would score today's model.
+        log(f"{model_routing.path()} names no override_env: the bench cannot set the model per cell")
+        return EXIT["usage"]
     env_factory = env_factory or (lambda m: real_env(m, cfg, routing_env))
     lease = lease if lease is not None else real_lease(cfg, root)
     power = power or real_power
@@ -160,12 +180,16 @@ def run(models: list, names: list, *, cfg: dict | None = None, date: str | None 
     data.setdefault("cells", {})
     data.pop("stopped", None)
     have = installed()
+    if have is None:
+        log("Ollama did not list its models: not checking that these are installed")
     code = EXIT["done"]
     try:
         for m in models:
             if have is not None and m not in have:
                 for j in names:
-                    data["cells"][cell_key(m, j)] = {"status": "skipped", "why": "model not installed (not pulling it)"}
+                    if (data["cells"].get(cell_key(m, j)) or {}).get("status") != "done":  # a score already taken stays
+                        data["cells"][cell_key(m, j)] = {"status": "skipped",
+                                                         "why": "model not installed (not pulling it)"}
                 save(path, data)
                 log(f"{m}: not installed; skipped (the bench never pulls)")
                 code = EXIT["incomplete"]
@@ -213,6 +237,9 @@ def run_cell(model: str, job: str, spec: dict, cfg: dict, env_factory, routing_e
         return {"status": "skipped", "why": str(exc), "started": started}
     except Exception as exc:  # noqa: BLE001 -- one broken job must not cost the others
         return {"status": "error", "why": f"{type(exc).__name__}: {exc}"[:cfg["score"]["error_chars"]], "started": started}
+    if not got["cases"]:
+        # "done" is never retried, and a job that scored nothing (every fixture skipped inside it) has no result.
+        return {"status": "error", "why": "the job scored no cases", "started": started}
     metrics = got.get("metrics") or meter.figures(prof)
     metrics.update(vram(model))
     out = {"status": "done", "started": started, "finished": dt.datetime.now().isoformat(timespec="seconds"),
@@ -225,7 +252,7 @@ def run_cell(model: str, job: str, spec: dict, cfg: dict, env_factory, routing_e
 # ---------------------------------------------------------------- pick
 
 def latest(cfg: dict, root: Path = ROOT) -> Path | None:
-    files = sorted(p for p in out_dir(cfg, root).glob("*.json") if not p.name.endswith(".tmp"))
+    files = sorted(p for p in out_dir(cfg, root).glob("*.json") if is_date(p.stem))
     return files[-1] if files else None
 
 
@@ -253,7 +280,7 @@ def pick(data: dict, cfg: dict, root: Path = ROOT) -> list:
             continue
         scored = []
         for m in data.get("models", []):
-            c = data["cells"].get(cell_key(m, job)) or {}
+            c = (data.get("cells") or {}).get(cell_key(m, job)) or {}
             s = c.get("summary") or {}
             if c.get("status") == "done" and s.get("cases", 0) >= p["min_cases"] and s.get("score") is not None \
                     and not s.get("errors"):

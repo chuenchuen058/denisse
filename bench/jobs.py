@@ -128,6 +128,8 @@ def don_card_check(spec, cases, env, policy):
             mod, src = _module(c, folder), _source(c, folder)
             # Only cards this engine checks today: another engine's would go to it (Claude).
             mine = [x for x in c["cards"] if cards.check_engine(x["kind"]) == spec["engine"]]
+            if not mine:  # the model is never asked: scoring it "not answered" would blame it for the routing
+                continue
             written = [{"id": f"{c['id']}-{n}", "source": src.rel, "week": src.week,
                         **{k: x[k] for k in ("kind", "front", "back", "topic")}} for n, x in enumerate(mine, 1)]
             res, err, secs = _timed(lambda: cards.check(mod, src, written, {}, checks={spec["engine"]: env.tutor_call}), policy)
@@ -221,7 +223,7 @@ def run_eval_subprocess(model: str, spec: dict, wait_s: int, env_name: str, erro
         p = subprocess.run(eval_command(model, spec, jp, Path(tmp), wait_s), cwd=ROOT, env=env,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=spec["timeout_s"])
-        if p.returncode == 3:
+        if p.returncode == spec["deferred_exit"]:
             raise Skipped("eval/run_eval.py: GPU lease busy")
         if not jp.exists():
             raise RuntimeError(f"eval/run_eval.py exit {p.returncode}: {(p.stdout + p.stderr)[-error_chars:]}")
