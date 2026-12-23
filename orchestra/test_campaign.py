@@ -34,6 +34,10 @@ SHIPPED = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
 BASE_CAP = float(SHIPPED["daily_spend_cap_usd"])
 NIGHT_CAP = float(SHIPPED["standing_campaigns"][0]["overrides"]["daily_spend_cap_usd"])
 NIGHT_CLAUDE = SHIPPED["standing_campaigns"][0]["overrides"]["lane_slots"]["claude"]
+# The daytime rule (Chuen, 23 Dec 2026: "i want it auto work"): with nightly it covers the whole day, so no
+# weekly campaign has to be renewed by hand for Orchestra to keep dispatching.
+DAYTIME = next(r for r in SHIPPED["standing_campaigns"] if r["name"] == "daytime")
+DAY_CAP = float(DAYTIME["overrides"]["daily_spend_cap_usd"])
 UTC = dt.timezone.utc
 START = dt.datetime(2026, 11, 2, 20, 0, tzinfo=UTC)
 STOP = dt.datetime(2026, 11, 4, 18, 0, tzinfo=UTC)  # 18:00 Europe/London: GMT in November
@@ -498,9 +502,12 @@ class StandingRuleTest(unittest.TestCase):
     def test_shipped_default_is_the_nightly_allowance(self):
         for name in ("config.json", "config_defaults.json"):
             rules = json.loads((HERE / name).read_text(encoding="utf-8"))["standing_campaigns"]
-            self.assertEqual([{**r, "overrides": None} for r in rules], [{**NIGHTLY, "overrides": None}], name)  # window shape; amounts are Chuen's to change
-            self.assertEqual(campaign.validate_standing(rules[0]), [])
-            self.assertLessEqual(set(rules[0]["overrides"]), campaign.OVERRIDE_KEYS)
+            self.assertEqual({**rules[0], "overrides": None}, {**NIGHTLY, "overrides": None}, name)  # window shape; amounts are Chuen's to change
+            self.assertEqual([r["name"] for r in rules], ["nightly", "daytime"], name)
+            self.assertEqual((rules[1]["from"], rules[1]["until"]), (NIGHTLY["until"], NIGHTLY["from"]), name)  # together: all day
+            for r in rules:
+                self.assertEqual(campaign.validate_standing(r), [])
+                self.assertLessEqual(set(r["overrides"]), campaign.OVERRIDE_KEYS)
 
     def test_inside_the_window_the_overrides_are_in_force(self):
         self.assertEqual(self.eff(NIGHT), IN_FORCE)
@@ -606,14 +613,14 @@ class StandingRunnerTest(unittest.TestCase):
         from unittest import mock
         with mock.patch.object(self.R, "aftercare_on", return_value=True):
             self.assertEqual(self.R.load_config(now_utc=NIGHT)["daily_spend_cap_usd"], NIGHT_CAP)
-            self.assertEqual(self.R.load_config(now_utc=NOON)["daily_spend_cap_usd"], BASE_CAP)
+            self.assertEqual(self.R.load_config(now_utc=NOON)["daily_spend_cap_usd"], DAY_CAP)
             text = campaign.status_text(self.R, NIGHT)
             self.assertIn("In force: standing rule -- standing rule nightly: inside its window", text)
             self.assertIn("Standing rule nightly:", text)
             self.assertIn("(in force until Mon 16 Nov 09:00 GMT", text)
             self.assertIn(f"Spend cap today: ${NIGHT_CAP:.2f}", text)
             self.assertIn(f"claude {NIGHT_CLAUDE}: free", text)
-            self.assertIn("In force: config.json values", campaign.status_text(self.R, NOON))
+            self.assertIn("In force: standing rule -- standing rule daytime: inside its window", campaign.status_text(self.R, NOON))
             (self.R.REVIEW / "campaign.json").write_text(json.dumps(sprint(
                 started_at="2026-11-15T18:00:00Z", stop_at="2026-11-16T06:00:00Z")))
             text = campaign.status_text(self.R, NIGHT)
