@@ -41,7 +41,13 @@ def _config() -> dict:
             data = json.load(f)
     except FileNotFoundError:
         return {}
-    return {k: v for k, v in (data.get("settings") or {}).items() if not k.startswith("_")}
+    # A config.json that parses but isn't an object, or whose "settings" isn't
+    # one, has no settings: callers fall through to env and discovery rather
+    # than meet an AttributeError none of them catches.
+    section = data.get("settings") if isinstance(data, dict) else None
+    if not isinstance(section, dict):
+        return {}
+    return {k: v for k, v in section.items() if not k.startswith("_")}
 
 
 def get(key: str, default=None):
@@ -59,7 +65,9 @@ def expand(path: str) -> str:
     if "{vault}" in path:
         path = path.replace("{vault}", vault())
     if path == "~" or path.startswith(("~/", "~\\")):
-        path = os.path.join(home(), path[2:]) if len(path) > 1 else home()
+        # The rest is stripped of leading separators: os.path.join drops
+        # home() for a part that starts with one ("~//x" became "C:\x").
+        path = os.path.join(home(), path[2:].lstrip("/\\")) if len(path) > 1 else home()
     return os.path.normpath(path)
 
 
