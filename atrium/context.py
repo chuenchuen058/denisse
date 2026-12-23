@@ -68,7 +68,8 @@ def _read_status(rel: str) -> tuple[str, str, float]:
         hit = _reads.get(str(p))
         if hit and hit[0] == (s.st_mtime_ns, s.st_size):
             return hit[1], "ok", s.st_mtime
-        text = p.read_text(encoding="utf-8", errors="replace")
+        # utf-8-sig: a BOM (Windows editors write one) kept _body from seeing the frontmatter
+        text = p.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return "", "unreadable", s.st_mtime
     _reads[str(p)] = ((s.st_mtime_ns, s.st_size), text)
@@ -244,14 +245,13 @@ def _fit(sec: Section, room: int, c: dict) -> list[str]:
     note_for = lambda k: c["notes"]["cut"].format(shown=k, total=total, source=sec.source)
     tail = sec.spec.get("keep") == "tail"
     order = list(reversed(lines)) if tail else list(lines)
-    taken, used, k = [], 0, 0
+    taken, used = [], 0
     room_for_lines = room - len(note_for(total)) - 1
     for l in order:
         if used + len(l) + 1 > room_for_lines:
             break
         taken.append(l)
         used += len(l) + 1
-        k += 1 if l.strip() else 0
     if tail:
         taken.reverse()
     while taken and not taken[0 if tail else -1].strip():
@@ -285,9 +285,6 @@ def build(lane: str | None = None) -> Pack:
     secs = [_prepare(p, c, today, now) for p in c["parts"]]
     # a note that exists but has nothing open is not a section; a missing/unreadable one is, so it is seen
     cands = [s for s in secs if s.status != "empty" or s.spec.get("mandatory")]
-    for s in secs:
-        if s not in cands:
-            s.included = False
 
     def need(s):
         return len(_head(s, c)) + 1 + sum(len(l) + 1 for l in s.lines)

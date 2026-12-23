@@ -628,7 +628,8 @@ def _in_note(vault: Path, days: list[str], marker: str, seen: dict) -> str | Non
     for d in days:
         if d not in seen:
             try:
-                seen[d] = chatlog.note_path(vault, d).read_text(encoding="utf-8")
+                # errors="replace": a stray byte in a day's note must not stop every digest that day
+                seen[d] = chatlog.note_path(vault, d).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 seen[d] = ""
         if marker in seen[d]:
@@ -737,8 +738,7 @@ def morning_lines(entries: list, review: Path, m: dict) -> list[str]:
             result = r["running"]
         line = m["line"].format(title=title, source=e.get("source", "?"), where=e.get("origin", "?"),
                                 why=e.get("why", "?"), result=result)
-        n = int(m["line_chars"])
-        out.append(line if len(line) <= n else line[: n - 1] + "…")
+        out.append(_cut(line, int(m["line_chars"])))
     return out[: int(m["max_lines"])]
 
 
