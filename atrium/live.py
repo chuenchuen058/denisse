@@ -5,14 +5,13 @@ twice), shapes them into the page's rows (agents + needs you, where each agent i
 who is about to collide (atrium/cursors.py), today's timeline, progress, and the v3 mission
 board built and rendered by atrium/board.py) and pushes a new copy down a server-sent event stream whenever a watched file
 changes. Binds loopback only. One more GET gives a single task's details for the page's
-drawer (atrium/interact.py). Read-only but for one POST, the Do next card's Done / Snooze
-(atrium/suggest.py); building the page writes nothing, and nothing runs while no tab holds
-the stream open. Every port, interval, path, label and
-colour: atrium/config.json "live".
+drawer (atrium/interact.py). Page actions use guarded POST routes. Upkeep and
+configured background jobs can run even when no tab is open. See atrium/config.json "live".
 """
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -146,7 +145,8 @@ def _titles() -> dict:
     """task id -> title, from the task files (queue, parked, archive)."""
     r = _review()
     out = {}
-    for p in [*r.glob("queue/*.md"), *r.glob("parked/*.md"), *r.glob("archive/*/*.md")]:
+    patterns = _c()["board"]["interactive"]["drawer"]["files"]["task"]
+    for p in (p for item in patterns for p in r.glob(item["glob"].format(id="*"))):
         if snapshot.is_task_file(p):
             try:
                 out[p.stem] = snapshot._title(p, p.stem)
@@ -163,11 +163,19 @@ def _timeline(state: dict, running: list[dict], now: dt.datetime, titles: dict |
     titles = _titles() if titles is None else titles
     rows = []
     for slug, ts in state.get("tasks", {}).items():
-        for h in ts.get("history", []):
+        history = ts.get("history") if isinstance(ts, dict) else None
+        if not isinstance(history, list):
+            continue
+        for h in history:
+            if not isinstance(h, dict) or not isinstance(h.get("result", ""), (str, type(None))):
+                continue
             end = _iso(h.get("end", ""))
             if not end or end < midnight:
                 continue
-            start = end - dt.timedelta(seconds=h.get("seconds", 0) or 0)
+            try:
+                start = end - dt.timedelta(seconds=float(h.get("seconds") or 0))
+            except (TypeError, ValueError, OverflowError):
+                continue
             rows.append({"lane": h.get("lane", "?"), "start": round(_hours(start, midnight), 3),
                          "end": round(_hours(end, midnight), 3), "result": h.get("result") or "",
                          "cls": c["classes"].get(h.get("result"), c["default_class"]),
@@ -191,32 +199,12 @@ def _note_status(note: Path) -> bool | None:
     except OSError:
         return None
 
-    def parse(value: str | None) -> bool | None:
-        if value is None:
-            return None
-        value = value.strip().strip("\"'")
-        if not value:
-            return None
-        lower = re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
-        if any(token in lower for token in ("done", "complete", "finished", "written", "checked", "ready")):
-            return True
-        if any(token in lower for token in ("not done", "pending", "todo", "draft", "partial", "blocked", "unknown", "in progress")):
-            return False
-        return None
-
-    m = re.match(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", text, flags=re.DOTALL)
-    if m:
-        for status_re in (r"(?m)^\s*status\s*:\s*(.+?)\s*$", r"(?m)^\s*Status\s*:\s*(.+?)\s*$"):
-            sm = re.search(status_re, m.group(1))
-            if sm:
-                outcome = parse(sm.group(1))
-                if outcome is not None:
-                    return outcome
-    match = re.search(r"(?im)^\s*(?:status|Status)\s*[:=]\s*(.+?)\s*$", text)
-    if match:
-        outcome = parse(match.group(1))
-        if outcome is not None:
-            return outcome
+    terms = conf.layered(("live", "study", "status"), ("live", "study", "status"))
+    for match in re.finditer(r"(?im)^[ \t]*status[ \t]*[:=][ \t]*(.*)$", text):
+        value = " " + re.sub(r"[\W_]+", " ", match[1].casefold()).strip() + " "
+        for key, written in (("unfinished", False), ("finished", True)):
+            if any(f" {term.casefold()} " in value for term in terms[key]):
+                return written
     return None
 
 
@@ -1092,7 +1080,9 @@ def _port_busy(host: str, port: int) -> bool:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind((host, port))
-        except OSError:
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
             return True
         return False
 
@@ -1107,14 +1097,14 @@ def make_server(host: str | None = None, port: int | None = None, hub: "Hub | No
     chosen = c["port"] if port is None else port
     if chosen is not None and chosen != 0 and _port_busy(host, chosen):
         if port is None:
-            for candidate in range(chosen + 1, chosen + 128):
+            for candidate in range(chosen + 1, min(chosen + int(_server()["port_attempts"]), 1 << 16)):
                 if not _port_busy(host, candidate):
                     chosen = candidate
                     break
             else:
-                raise OSError(f"address in use on loopback: {host}:{chosen}")
+                raise OSError(errno.EADDRINUSE, f"address in use on loopback: {host}:{chosen}")
         else:
-            raise OSError(f"address in use on loopback: {host}:{chosen}")
+            raise OSError(errno.EADDRINUSE, f"address in use on loopback: {host}:{chosen}")
     handler = type("LiveHandler", (Handler,), {"hub": hub or Hub()})
     return LiveServer((host, chosen), handler)
 

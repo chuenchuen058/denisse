@@ -328,7 +328,7 @@
     if (said) { said = ""; $("said").textContent = ""; }
   });
   stage.addEventListener("keydown", e => {
-    if (e.key !== K.submit_key || e.repeat || !e.target.matches("input.ans")) return;
+    if (e.isComposing || e.key !== K.submit_key || e.repeat || !e.target.matches("input.ans")) return;
     e.preventDefault();
     answer();
   });

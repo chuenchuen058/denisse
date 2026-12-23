@@ -1,6 +1,6 @@
 """What makes the live Atrium page interactive, on the server side (Chuen, 15 Nov 2026).
 
-atrium/board.py calls in here for the three bits of HTML the interactions need, so its own
+atrium/board.py calls in here for the HTML the interactions need, so its own
 changes stay a few lines:
 
   lane_detail()  the block a lane card opens to show (files touched, the runner's last lines
@@ -167,7 +167,7 @@ def _run_values(h: dict, labels: dict, now, c: dict) -> dict:
     end = board._dt(h.get("end"))
     try:
         took = w["took"].format(m=max(1, round(float(h.get("seconds") or 0) / 60))) if h.get("seconds") else ""
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         took = ""
     return {"result": h.get("result") or "", "agent": labels.get(h.get("lane"), h.get("lane") or ""),
             "model": h.get("model") or "", "took": took, "spent": h.get("spent") or "",

@@ -106,8 +106,8 @@ def status(c: dict | None = None) -> dict:
            "log_path": f["log"]}
     try:
         st = json.loads(f["state"].read_text(encoding="utf-8"))
-        if not isinstance(st, dict):
-            raise ValueError("not an object")
+        if not isinstance(st, dict) or not isinstance(st.get("state"), str):
+            raise ValueError("invalid pull state")
     except FileNotFoundError:
         st = None
     except (OSError, ValueError) as exc:

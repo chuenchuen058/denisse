@@ -68,7 +68,7 @@ def answering(timeout: float | None = None) -> bool:
         live, c = conf.section("live"), cfg()
     t = c["timeout_s"] if timeout is None else timeout
     try:
-        with urllib.request.urlopen(url(live) + c["path"], timeout=float(t)) as r:
+        with urllib.request.urlopen(url(live) + c["path"].lstrip("/"), timeout=float(t)) as r:
             return r.status == 200
     except Exception:  # noqa: BLE001 -- refused, timed out, reset, an error page: all "not answering"
         return False
