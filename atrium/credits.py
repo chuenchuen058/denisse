@@ -29,12 +29,21 @@ def check(days: int | None = None) -> list[tuple[str, int, str]]:
     files = [VAULT / n for n in c["notes"]]
     cutoff = time.time() - days * 86400
     recent = VAULT / c["recent_glob_dir"]
-    files += [p for p in recent.glob(c["recent_glob"]) if p.stat().st_mtime >= cutoff] if recent.is_dir() else []
+    for p in sorted(recent.glob(c["recent_glob"])) if recent.is_dir() else []:
+        try:
+            if p.stat().st_mtime >= cutoff:
+                files.append(p)
+        except OSError:  # gone since the glob listed it
+            continue
     bad = []
     for p in files:
-        if not p.exists():
+        try:
+            # utf-8-sig: a BOM (Windows editors write one) would hide a decision on line 1;
+            # a stray byte costs that character, not the whole check
+            text = p.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:  # not there, or not readable now: nothing to check in it
             continue
-        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+        for i, line in enumerate(text.splitlines(), 1):
             if DECISION.match(line) and not credit.search(line):
                 bad.append((p.relative_to(VAULT).as_posix(), i, line.strip()[:c["line_chars"]]))
     return bad

@@ -37,7 +37,7 @@ from . import conf, live_probe
 HERE = Path(__file__).resolve().parent
 _LOCK = threading.Lock()  # one switch at a time
 _PENDING: dict = {}  # this hub's last launch: {"proc", "t" (monotonic)}
-_SEEN: dict = {}  # the last look at the process list: {"t", "view"}
+_SEEN: dict = {}  # the last look at the process list: {"last": (t, view)}, swapped whole
 
 
 def cfg() -> dict:
@@ -99,15 +99,15 @@ def view(c: dict | None = None, fresh: bool = False, ps=None) -> dict:
     reused for status_s (every /data asks). None: it could not be read (why says so)."""
     c = c or cfg()
     now = time.monotonic()
-    if not fresh and _SEEN and now - _SEEN["t"] < float(c["status_s"]):
-        return dict(_SEEN["view"])
+    seen = _SEEN.get("last")  # one read: act() clears _SEEN from another request's thread
+    if not fresh and seen and now - seen[0] < float(c["status_s"]):
+        return dict(seen[1])
     try:
         pids = sorted(p.pid for p in running(c, ps))
         v = {"on": bool(pids) or _pending(c), "pids": pids, "why": ""}
     except Exception as exc:  # noqa: BLE001 -- unknown: the button says so, the page goes on
         v = {"on": None, "pids": [], "why": type(exc).__name__}
-    _SEEN.clear()
-    _SEEN.update(t=now, view=v)
+    _SEEN["last"] = (now, v)
     return dict(v)
 
 
@@ -194,8 +194,8 @@ def stop(c: dict, ps=None, now: dt.datetime | None = None) -> dict:
         for p in alive:
             try:
                 p.kill()
-            except ps.NoSuchProcess:  # ended meanwhile, or the pid now belongs to another process
-                pass
+            except ps.Error:  # ended meanwhile, the pid now belongs to another process, or it is
+                pass          # not ours to kill: what is left is said below (still_running)
         if alive:
             _, alive = ps.wait_procs(alive, timeout=float(c["kill_wait_s"]))
     finally:

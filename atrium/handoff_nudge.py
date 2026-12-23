@@ -29,15 +29,23 @@ def cfg() -> dict:
     return conf.layered(("handoff_nudge",), ("handoff_nudge",))
 
 
-def context_tokens(transcript: Path, fields: list[str]) -> int | None:
-    """Context size at the last assistant turn, from its usage block."""
-    last = None
+def _messages(transcript: Path):
+    """Each line's "message" object. A line that is not JSON, not an object, or whose message is
+    not one (a bare string) is passed over: one odd line must not cost the session its nudge."""
     for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        msg = e.get("message") or {}
+        msg = e.get("message") if isinstance(e, dict) else None
+        if isinstance(msg, dict):
+            yield msg
+
+
+def context_tokens(transcript: Path, fields: list[str]) -> int | None:
+    """Context size at the last assistant turn, from its usage block."""
+    last = None
+    for msg in _messages(transcript):
         if msg.get("role") == "assistant" and isinstance(msg.get("usage"), dict):
             last = msg["usage"]
     if last is None:
@@ -47,13 +55,9 @@ def context_tokens(transcript: Path, fields: list[str]) -> int | None:
 
 def model_of(transcript: Path) -> str:
     model = ""
-    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            m = (json.loads(line).get("message") or {}).get("model")
-        except ValueError:
-            continue
-        if m:
-            model = m
+    for msg in _messages(transcript):
+        if isinstance(msg.get("model"), str) and msg["model"]:
+            model = msg["model"]
     return model
 
 
@@ -87,7 +91,11 @@ def decide(event: dict, c: dict | None = None, vault: Path | None = None) -> dic
         state = json.loads(sp.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         state = {}
-    s = state.get(sid, {"armed": True})
+    if not isinstance(state, dict):  # a damaged file reads as no state, not as an error every Stop
+        state = {}
+    s = state.get(sid)
+    if not isinstance(s, dict):
+        s = {"armed": True}
     answer = None
     if used < level * c["rearm_ratio"]:
         s["armed"] = True
@@ -99,7 +107,15 @@ def decide(event: dict, c: dict | None = None, vault: Path | None = None) -> dic
     state[sid] = s
     if vault.is_dir():
         sp.parent.mkdir(parents=True, exist_ok=True)
-        sp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        # Written whole, then swapped in: parallel sessions share this file, and one that read it
+        # half-written took it for empty and re-armed every session's nudge.
+        tmp = sp.with_name(f"{sp.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        try:
+            os.replace(tmp, sp)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            raise
     return answer
 
 

@@ -377,6 +377,22 @@ class MorningTest(unittest.TestCase):
         self.assertIn("already", self.morning(dt.datetime(2026, 12, 16, 11, 0)))
         self.assertEqual(self.note().read_text(encoding="utf-8").count("## Autopilot overnight"), 1)
 
+    def test_a_long_line_is_cut_with_the_configs_ellipsis(self):
+        self.cfg["digest"]["ellipsis"] = " [cut]"
+        self.cfg["digest"]["morning"]["line_chars"] = 40
+        self.cfg_path.write_text(json.dumps(self.cfg), encoding="utf-8")
+        m = self.cfg["digest"]["morning"]
+        entries = [{"slug": "2026-12-15T2300-fix-the-tray", "source": "sessions", "origin": "o", "why": "y" * 80}]
+        line = self.d.morning_lines(entries, self.r / ".review", m)[0]
+        self.assertEqual(len(line), 40)
+        self.assertTrue(line.endswith(" [cut]"), line)
+
+    def test_a_stray_byte_in_the_days_note_does_not_stop_the_summary(self):
+        marker = self.cfg["digest"]["morning"]["marker"].format(date="2026-12-16")
+        self.note().parent.mkdir(parents=True)
+        self.note().write_bytes(b"caf\xe9 \x97 not utf-8\n" + marker.encode("utf-8") + b"\n")
+        self.assertIn("already", self.morning(dt.datetime(2026, 12, 16, 8, 0)))
+
     def test_a_quiet_night_writes_nothing(self):
         self.assertIn("no idle refills", self.morning(dt.datetime(2026, 12, 18, 8, 0)))
         self.assertFalse(self.note("2026-12-18").exists())
