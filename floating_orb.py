@@ -322,10 +322,11 @@ class FloatingOrb:
             self._painter = None
             self.win.attributes("-transparentcolor", key)
             self._frames = [ImageTk.PhotoImage(_flatten(o)) for o in orbs]
-            self._ring_frames = [ImageTk.PhotoImage(_flatten(r)) for r in rings]
+            # Not _ring_frames: that is the frame COUNT _pet_frame wraps on.
+            self._ring_photos = [ImageTk.PhotoImage(_flatten(r)) for r in rings]
             c = self.total_px / 2
             self._orb_img_id = self.canvas.create_image(c, c, image=self._frames[0])
-            self._ring_img_id = self.canvas.create_image(c, c, image=self._ring_frames[0])
+            self._ring_img_id = self.canvas.create_image(c, c, image=self._ring_photos[0])
 
     def _build_bubble(self, th):
         # Speech bubble -- a separate small Toplevel (a widget can't be
@@ -371,9 +372,15 @@ class FloatingOrb:
 
     def _load_position(self):
         try:
-            with open(_position_file()) as f:
+            with open(_position_file(), encoding="utf-8") as f:
                 data = json.load(f)
-            return data["x"], data["y"]
+            # Whole numbers only: _place_initial clamps them and puts them in
+            # a Tk geometry string, and a hand-edited "x": "left" or 12.5
+            # would otherwise stop the orb (and so the tray) from starting.
+            x, y = data["x"], data["y"]
+            if any(isinstance(v, bool) or not isinstance(v, int) for v in (x, y)):
+                return None
+            return x, y
         except Exception:
             return None
 
@@ -382,7 +389,7 @@ class FloatingOrb:
             target = _position_file()
             os.makedirs(os.path.dirname(target), exist_ok=True)
             data = {"x": self.win.winfo_x(), "y": self.win.winfo_y()}
-            with open(target, "w") as f:
+            with open(target, "w", encoding="utf-8") as f:
                 json.dump(data, f)
         except Exception:
             pass  # position memory is a nicety, never worth crashing over

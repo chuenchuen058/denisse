@@ -104,6 +104,66 @@ class MeetingTests(unittest.TestCase):
         with self.assertRaises(meeting_mode.ConsentError):
             m.stop()  # not twice
 
+    def test_the_limit_timer_and_a_manual_stop_save_once(self):
+        """Both can call stop(). The check and the state change used to be
+        apart, with the timer cancelled in between: a second stop arriving
+        there recorded, transcribed and wrote the note again."""
+        m = self.meeting()
+        m.request("Race")
+        m.confirm(True)
+        m.start()
+        m._timer.cancel()
+        second = []
+
+        class OtherStopArrives:
+            def cancel(_self):
+                try:
+                    m.stop()
+                except meeting_mode.ConsentError as e:
+                    second.append(e)
+
+        m._timer = OtherStopArrives()
+        m.stop()
+        self.assertEqual(self.rec.events, ["start", "stop"])
+        self.assertEqual(len(second), 1)
+        self.assertEqual(len(list(Path(self.tmp.name, "Calendar", "Meetings").glob("*.md"))), 1)
+
+    def test_auto_stop_after_a_manual_stop_is_quiet(self):
+        m = self.meeting()
+        m.request("Done")
+        m.confirm(True)
+        m.start()
+        m.stop()
+        m._auto_stop()  # the timer firing late: nothing raised into its thread
+        self.assertEqual(self.rec.events, ["start", "stop"])
+
+    def test_failed_transcription_keeps_the_audio(self):
+        def broken(path):
+            raise RuntimeError("whisper is not loaded")
+        m = self.meeting(transcriber=broken)
+        m.request("Lost")
+        m.confirm(True)
+        m.start()
+        with self.assertRaises(RuntimeError):
+            m.stop()
+        self.assertTrue(os.path.exists(self.audio))  # the only copy of the meeting
+
+    def test_failed_summary_still_saves_the_transcript(self):
+        def broken(transcript, title):
+            raise TimeoutError("the model did not answer")
+        m = self.meeting(summariser=broken)
+        m.request("Kept")
+        m.confirm(True)
+        m.start()
+        with self.assertLogs("denisse.meeting_mode", level="ERROR"):
+            path = m.stop()
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("Nothing was said that could be summarised.", text)
+        self.assertIn("[[2026-12-16 Kept transcript]]", text)
+        tpath = Path(self.tmp.name, "Calendar", "Meetings", "Transcripts", "2026-12-16 Kept transcript.md")
+        self.assertIn("We agreed Friday.", tpath.read_text(encoding="utf-8"))
+        self.assertFalse(os.path.exists(self.audio))  # transcribed, so no longer needed
+
     def test_consent_does_not_carry_to_a_second_recording(self):
         m = self.meeting()
         m.request("a")

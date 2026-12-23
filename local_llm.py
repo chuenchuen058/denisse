@@ -48,6 +48,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from http.client import HTTPException  # not "import http": http() below is this module's own
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -243,7 +244,9 @@ def read_ps(base: str | None = None, opener=None, cfg: dict | None = None) -> tu
     try:
         with opener((base or base_url(cfg)) + "/api/ps", timeout=cfg["wedge"]["ps_timeout_s"]) as r:
             return json.loads(_text(r.read())), None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, HTTPException) as e:
+        # HTTPException (a reply cut short) is not an OSError; uncaught, the
+        # watchdog's own read would fail the model call it was guarding.
         return None, e
 
 
@@ -375,11 +378,14 @@ def cache_key(kwargs: dict, schema) -> str:
 
 
 def _cache_get(path: Path, ttl_s: float) -> str | None:
+    # A cache file in the wrong shape (a list, a "t" that is no number) is a
+    # miss, never an error: the cache must not be able to fail a model call.
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        age = time.time() - float(data.get("t", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
-    if time.time() - float(data.get("t", 0)) > ttl_s:
+    if age > ttl_s:
         with contextlib.suppress(OSError):
             path.unlink()
         return None

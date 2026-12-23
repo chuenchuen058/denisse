@@ -36,6 +36,8 @@
     }
   },
   "conversation": {
+    "_max_stored_messages": "How many messages memory/conversation.json keeps (memory_store.save_history drops the oldest). It bounds the file; replay() sends the model far fewer.",
+    "max_stored_messages": 200,
     "_deflection_patterns": "Regexes (case-insensitive) for replies that did nothing for him. Matching turns stay on disk but are left out of replay(). Patterns that don't compile are dropped with a log line.",
     "deflection_patterns": [
       "didn'?t\\s+(?:quite\\s+)?catch",

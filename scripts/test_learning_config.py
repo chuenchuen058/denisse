@@ -47,6 +47,32 @@ class Shipped(unittest.TestCase):
                 self.assertEqual(_strip(json.load(a)), _strip(json.load(b)), mod.__name__)
 
 
+class LearningEdges(unittest.TestCase):
+    def tearDown(self):
+        learning.configure(learning.CONFIG_FILE)
+
+    def test_an_absolute_learned_file_is_used_as_it_is(self):
+        # Splitting on "/" and re-joining turned C:/x/y.json into the
+        # drive-relative C:x\y.json: a different file.
+        folder = tempfile.mkdtemp()
+        self.addCleanup(os.rmdir, folder)
+        want = os.path.join(folder, "learned.json")
+
+        def edit(d):
+            d["learned_file"] = want.replace("\\", "/")
+        learning.configure(_write_config(self, learning.DEFAULTS_FILE, edit))
+        self.assertEqual(os.path.normcase(learning.LEARNED_FILE), os.path.normcase(os.path.normpath(want)))
+
+    def test_the_shipped_learned_file_is_inside_the_checkout(self):
+        learning.configure(learning.CONFIG_FILE)
+        self.assertEqual(learning.LEARNED_FILE, os.path.join(ROOT, "memory", "learned.json"))
+
+    def test_history_entries_that_are_not_messages_are_skipped(self):
+        history = ["junk", None, {"role": "user", "content": "hi"}, 7,
+                   {"role": "assistant", "content": "hello"}]
+        self.assertEqual([(t["user"], t["reply"]) for t in learning.split_turns(history)], [("hi", "hello")])
+
+
 class LearningData(unittest.TestCase):
     def tearDown(self):
         learning.configure(learning.CONFIG_FILE)
