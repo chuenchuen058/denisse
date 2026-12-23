@@ -410,6 +410,18 @@ class CliTests(RulesFixture):
             with rules.batch_lock(self.paths, "quiz", wait_s=0) as none:
                 self.assertIsNone(none)
 
+    def test_a_lock_still_being_written_is_held_not_stale(self):
+        # O_EXCL creates the file before its JSON is written: a second job reading it in that gap
+        # must not take it for a dead holder's and delete it.
+        path = rules.lock_path(self.paths)
+        open(path, "w", encoding="utf-8").close()
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        self.assertIsNotNone(rules._holder(path))
+        self.assertTrue(os.path.exists(path))
+        with self.assertRaises(rules.Busy):
+            with rules.batch_lock(self.paths, "cards", say=self.out, wait_s=0):
+                pass
+
     def test_the_lock_waits_then_gives_up(self):
         naps = []
         with rules.batch_lock(self.paths, "ingest"):
