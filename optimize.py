@@ -79,10 +79,10 @@ def _log(log_file: str, entry: dict) -> None:
 
 
 def clean_temp_files() -> list:
-    """Delete files in the user's Temp folder untouched for 24h+ (never
-    anything newer, so nothing mid-use gets grabbed), and remove now-empty
-    subfolders left behind. Every deletion is appended to
-    memory/cleanup_log.json. Returns the list of files removed."""
+    """Delete files in the Temp folder untouched for temp_quiet_s or longer
+    (never anything newer, so nothing mid-use gets grabbed), and remove
+    now-empty subfolders left behind. Each run that removed something is
+    appended to cleanup_log_file. Returns the list of files removed."""
     if not os.path.isdir(TEMP_DIR):
         return []
     now = time.time()
@@ -184,8 +184,9 @@ def list_startup_programs() -> str:
         except OSError:
             continue
     if os.path.isdir(STARTUP_FOLDER):
+        skip = {n.lower() for n in CONFIG["skip_startup_names"]}
         for name in os.listdir(STARTUP_FOLDER):
-            if name.lower() in {n.lower() for n in CONFIG["skip_startup_names"]}:
+            if name.lower() in skip:
                 continue  # e.g. desktop.ini -- a folder-view settings file, not a program
             entries.append(_text("startup_folder", name=name))
     return "\n".join(entries) if entries else _text("no_startup")
@@ -203,9 +204,12 @@ def _save_registry_backup(backup: dict) -> None:
 
 def disable_startup_program(name: str) -> str:
     """Disable a startup program by name -- a Startup-folder shortcut gets
-    moved (not deleted) to memory/disabled_startup/; a registry Run-key
-    entry gets backed up to memory/disabled_startup_registry.json and then
+    moved (not deleted) to disabled_startup_dir; a registry Run-key entry
+    gets backed up (value and type) to disabled_registry_file and then
     removed. Always reversible with restore_startup_program."""
+    name = (name or "").strip()
+    if not name:  # "" is a Run key's unnamed default value, never a program
+        return _text("disable_not_found", name=name)
     if os.path.isdir(STARTUP_FOLDER):
         for fname in os.listdir(STARTUP_FOLDER):
             if name.lower() in (fname.lower(), os.path.splitext(fname)[0].lower()):
@@ -217,27 +221,39 @@ def disable_startup_program(name: str) -> str:
                     return _text("disable_error", name=fname, error=e)
 
     for hive, subkey in STARTUP_RUN_KEYS:
+        # Looked up read-only first: the machine-wide key can be read but not
+        # written without admin rights, and an entry that is there but can't
+        # be removed is an error to report, not "no such program".
         try:
-            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_ALL_ACCESS) as key:
-                try:
-                    value, _ = winreg.QueryValueEx(key, name)
-                except OSError:
-                    continue
-                with safe_json.locked(DISABLED_REGISTRY_FILE):
-                    backup = _load_registry_backup()
-                    backup[name] = {"hive": "HKCU" if hive == winreg.HKEY_CURRENT_USER else "HKLM", "value": value}
-                    _save_registry_backup(backup)
-                winreg.DeleteValue(key, name)
-                return _text("disabled_registry", name=name)
+            with winreg.OpenKey(hive, subkey) as key:
+                value, kind = winreg.QueryValueEx(key, name)
         except OSError:
             continue
+        try:
+            with winreg.OpenKey(hive, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                with safe_json.locked(DISABLED_REGISTRY_FILE):
+                    backup = _load_registry_backup()
+                    # The type is kept too: a Run entry is often REG_EXPAND_SZ
+                    # ("%LOCALAPPDATA%\..."), which put back as REG_SZ no longer starts.
+                    backup[name] = {"hive": "HKCU" if hive == winreg.HKEY_CURRENT_USER else "HKLM",
+                                    "value": value, "type": kind}
+                    _save_registry_backup(backup)
+                winreg.DeleteValue(key, name)
+        except (OSError, TypeError, ValueError) as e:  # TypeError/ValueError: a value JSON can't hold
+            return _text("disable_error", name=name, error=e)
+        return _text("disabled_registry", name=name)
 
     return _text("disable_not_found", name=name)
 
 
 def restore_startup_program(name: str) -> str:
     """Undo a previous disable_startup_program call by name."""
-    disabled_path = os.path.join(DISABLED_STARTUP_DIR, name) if os.path.isdir(DISABLED_STARTUP_DIR) else None
+    name = (name or "").strip()
+    # A bare file name only. "" joined to the folder is the folder itself,
+    # which would be moved into Startup whole; a path could move any file there.
+    is_file_name = bool(name) and os.path.basename(name) == name and name not in (os.curdir, os.pardir)
+    disabled_path = (os.path.join(DISABLED_STARTUP_DIR, name)
+                     if is_file_name and os.path.isdir(DISABLED_STARTUP_DIR) else None)
     if disabled_path and not os.path.exists(disabled_path):
         # allow restoring by base name without the original extension
         matches = [f for f in os.listdir(DISABLED_STARTUP_DIR) if os.path.splitext(f)[0].lower() == name.lower()]
@@ -258,8 +274,9 @@ def restore_startup_program(name: str) -> str:
                 if h != hive:
                     continue
                 try:
-                    with winreg.OpenKey(h, subkey, 0, winreg.KEY_ALL_ACCESS) as key:
-                        winreg.SetValueEx(key, name, 0, winreg.REG_SZ, entry["value"])
+                    with winreg.OpenKey(h, subkey, 0, winreg.KEY_SET_VALUE) as key:
+                        # No "type": a backup written before the type was kept.
+                        winreg.SetValueEx(key, name, 0, entry.get("type", winreg.REG_SZ), entry["value"])
                     _save_registry_backup(backup)
                     return _text("restored_registry", name=name)
                 except OSError as e:
