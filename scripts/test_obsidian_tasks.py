@@ -75,6 +75,39 @@ if months:
     arch = months[0].read_text(encoding="utf-8")
     check("archive names the completed task", "UKEC msoc contract" in arch)
 
+# A tick must survive the note being rewritten before anything reads it:
+# every task change rewrites Tasks.md, and the tray only reads ticks now and then.
+c = tasks.add_task("book the dentist", "")
+text = note.read_text(encoding="utf-8")
+note.write_text(text.replace(f"- [ ] {tasks.describe(c)} ^{c['id']}",
+                             f"- [x] {tasks.describe(c)} ^{c['id']}"), encoding="utf-8")
+d = tasks.add_task("first line\nsecond line", "")   # rewrites the note
+text = note.read_text(encoding="utf-8")
+check("a tick not yet read survives a rewrite of the note",
+      f"- [x] {tasks.describe(c)} ^{c['id']}" in text)
+check("a task with a line break is still one tickable line",
+      f"- [ ] first line second line ^{d['id']}" in text)
+closed = tasks.pull_vault_ticks()
+check("and it closes that task on the next read", [t["id"] for t in closed] == [c["id"]])
+check("the unticked tasks stay open",
+      sorted(t["id"] for t in tasks.list_tasks()) == sorted([b["id"], d["id"]]))
+tasks.complete_task(d["id"])
+
+# The Done section's length is data (reminders.json tasks.vault_note_recent_days).
+import reminders_config
+reminders_config.load()["tasks"]["vault_note_recent_days"] = 3
+obsidian_tasks.sync(tasks)
+text = note.read_text(encoding="utf-8")
+check("the Done heading follows the configured days", "## Done in the last 3 days (3)" in text)
+check("ticks are still only read from the Open section", obsidian_tasks.pull_ticked() == [])
+reminders_config.reload()
+
+# An id of another length (tasks.id_length is config) still reads back.
+note.write_text("## Open (1)\n\n- [x] something ^abc123def456\n\n## Done in the last 3 days (0)\n\n- [x] old ^ffff0000\n",
+                encoding="utf-8")
+check("a ticked id of any length is read", obsidian_tasks.pull_ticked() == ["abc123def456"])
+obsidian_tasks.sync(tasks)
+
 # A vault that isn't there must not break saving.
 obsidian_sync.DENISSE_DIR = "Z:\\nope\\missing"
 obsidian_tasks.TASKS_NOTE = "Z:\\nope\\missing\\Tasks.md"

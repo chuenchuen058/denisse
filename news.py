@@ -23,7 +23,7 @@ import json_config
 import safe_json
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-BRIEFING_STATE_FILE = os.path.join(BASE_DIR, "memory", "daily_news_briefing.json")
+BRIEFING_STATE_FILE = ""  # set by configure(): news.json briefing_state_file
 CONFIG_FILE = os.path.join(BASE_DIR, "news.json")
 DEFAULTS_FILE = os.path.join(BASE_DIR, "news.defaults.json")
 CONFIG_ENV_VAR = "DENISSE_NEWS_CONFIG"
@@ -31,9 +31,11 @@ CONFIG: dict = {}
 
 
 def configure(path=None) -> dict:
-    """The feed, its timeout and the briefing's earliest hour (news.json; Rule 0)."""
-    global CONFIG
+    """The feed, its timeout, the briefing's earliest hour and where its state
+    is kept (news.json; Rule 0)."""
+    global CONFIG, BRIEFING_STATE_FILE
     CONFIG = json_config.load("news", path or os.environ.get(CONFIG_ENV_VAR) or CONFIG_FILE, DEFAULTS_FILE)
+    BRIEFING_STATE_FILE = os.path.normpath(os.path.join(BASE_DIR, CONFIG["briefing_state_file"]))
     return CONFIG
 
 
@@ -58,14 +60,15 @@ def fetch_headlines(topic: str = "", count: int = 5) -> list:
             continue
         if topic and topic.lower() not in title.lower() and topic.lower() not in category.lower():
             continue
-        headlines.append(f"{title} [{category}]" if category else title)
-        if len(headlines) >= count:
+        if len(headlines) >= count:  # checked before adding: count 0 means none, not one
             break
+        headlines.append(f"{title} [{category}]" if category else title)
     return headlines
 
 
 def _load_briefing_state() -> dict:
-    return safe_json.read_json(BRIEFING_STATE_FILE, {})
+    state = safe_json.read_json(BRIEFING_STATE_FILE, {})
+    return state if isinstance(state, dict) else {}
 
 
 def is_daily_briefing_due() -> bool:

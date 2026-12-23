@@ -111,9 +111,10 @@ def _is_action(words: list) -> bool:
     """Structure, not wording: a known verb (or a misspelling of one), or
     an imperative's shape -- a first word that isn't a pronoun, question
     word or auxiliary, followed by its object ('grab my', 'ping me')."""
-    if len(words) < _R["min_action_words"] or words[0] in _NOT_VERB:
+    if not words or len(words) < _R["min_action_words"] or words[0] in _NOT_VERB:
         return False
-    return bool(_verb(words[0])) or (words[1] in _OBJECT and words[0] not in _OBJECT)
+    # len > 1: min_action_words is data, and at 1 a one-word part has no words[1].
+    return bool(_verb(words[0])) or (len(words) > 1 and words[1] in _OBJECT and words[0] not in _OBJECT)
 
 _PLAN_SCHEMA = copy.deepcopy(_R["plan_schema"])
 _PLAN_SCHEMA["properties"]["steps"]["maxItems"] = MAX_STEPS

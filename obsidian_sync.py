@@ -4,8 +4,7 @@ the Denisse section of Chuen's Obsidian vault, and reads back whatever
 Claude has written there so Denisse could fold it into context.
 
 Denisse writes into one section of the vault (`Denisse/Brain`). The
-read-back half is disabled
-in brain.py -- see read_claude_memory() below.
+read-back half is disabled in brain.py -- see read_claude_memory() below.
 
 Best-effort only: if the vault (e.g. an unsynced OneDrive path) isn't
 there, every function here is a silent no-op -- this must never be why a
@@ -40,7 +39,9 @@ CLAUDE_MEMORY_DIR = os.path.join(VAULT_DIR, "Dev", "Memory")
 # feature (see README.md in the vault) -- just capped hard and with
 # the noisiest part (frontmatter) stripped, so a little context still
 # comes through without dominating/confusing her.
-_FRONTMATTER_RE = re.compile(r"^---\n.*?\n---\n", re.DOTALL)
+# \r?: notes saved on Windows can have CRLF line ends, and their frontmatter
+# is the part that must not get through.
+_FRONTMATTER_RE = re.compile(r"^---\r?\n.*?\r?\n---\r?\n", re.DOTALL)
 MAX_CLAUDE_CONTEXT_CHARS = 600
 
 
@@ -60,6 +61,8 @@ def sync_conversation(messages: list) -> None:
 
         lines = ["# Denisse Conversation", ""]
         for m in messages:
+            if not isinstance(m, dict):
+                continue
             role = m.get("role", "?")
             content = m.get("content", "")
             if not content:
@@ -68,7 +71,9 @@ def sync_conversation(messages: list) -> None:
             lines.append("")
         with open(os.path.join(BRAIN_DIR, "conversation.md"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
-    except OSError:
+    except (OSError, TypeError, ValueError):
+        # TypeError/ValueError: json.dump met something it can't write. The
+        # history is already saved in memory/; the mirror must not fail the turn.
         pass
 
 
@@ -86,7 +91,7 @@ def sync_facts(facts: dict) -> None:
             lines.append(f"- **{k}:** {v}")
         with open(os.path.join(BRAIN_DIR, "facts.md"), "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
-    except OSError:
+    except (OSError, TypeError, ValueError):  # as in sync_conversation
         pass
 
 
@@ -104,7 +109,9 @@ def read_claude_memory() -> str:
             if not name.endswith(".md"):
                 continue
             try:
-                with open(os.path.join(CLAUDE_MEMORY_DIR, name), "r", encoding="utf-8") as f:
+                # utf-8-sig: a BOM would hide the frontmatter from the pattern.
+                with open(os.path.join(CLAUDE_MEMORY_DIR, name), "r", encoding="utf-8-sig",
+                          errors="replace") as f:
                     content = _FRONTMATTER_RE.sub("", f.read()).strip()
             except OSError:
                 continue

@@ -276,15 +276,18 @@ class OrbControls:
             self._hide()
 
     def close(self):
+        """Stop following and release both windows. Safe to call twice."""
         self._closed = True
-        if self._job is not None:
-            self.root.after_cancel(self._job)
-            self._job = None
-        if self._painter is not None:
-            self._painter.close()
-            self._painter = None
-        try:
-            self.tip.destroy()
-            self.win.destroy()
-        except tk.TclError:
-            pass
+        job, self._job = self._job, None
+        painter, self._painter = self._painter, None
+        # Each step on its own: _follow calls this when the orb's window (or
+        # the whole app) is already gone, and a Tcl error from one step must
+        # not leave the painter's window handle or the other window behind.
+        steps = [lambda: job is not None and self.root.after_cancel(job),
+                 lambda: painter is not None and painter.close(),
+                 self.tip.destroy, self.win.destroy]
+        for step in steps:
+            try:
+                step()
+            except tk.TclError:
+                pass
