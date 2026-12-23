@@ -8,6 +8,7 @@ already does that sum for eval/run_eval.py. VRAM comes from Ollama's /api/ps whe
 from __future__ import annotations
 
 import contextlib
+import http.client
 import io
 import json
 import time
@@ -77,15 +78,25 @@ def metered(chat_path: str):
             undo()
 
 
+# A reading the bench can do without: none of these may cost the cell that was just scored.
+# HTTPException (a half-answered request) is not an OSError.
+_UNREADABLE = (OSError, ValueError, http.client.HTTPException)
+
+
+def _models(data) -> list:
+    found = data.get("models") if isinstance(data, dict) else None
+    return [m for m in found or [] if isinstance(m, dict)]
+
+
 def vram(ps_url: str, model: str, timeout_s: float) -> dict:
     """{"vram_mib", "size_mib"} for `model` from Ollama's /api/ps; None for what it doesn't say."""
     out = {"vram_mib": None, "size_mib": None}
     try:
         with urllib.request.urlopen(ps_url, timeout=timeout_s) as r:
             data = json.loads(r.read().decode("utf-8"))
-    except (OSError, ValueError):
+    except _UNREADABLE:
         return out
-    for m in data.get("models") or []:
+    for m in _models(data):
         if model in (m.get("name"), m.get("model")) or (m.get("name") or "").split(":latest")[0] == model:
             mib = 1024 * 1024
             if m.get("size_vram") is not None:
@@ -100,10 +111,10 @@ def installed(tags_url: str, timeout_s: float) -> set | None:
     try:
         with urllib.request.urlopen(tags_url, timeout=timeout_s) as r:
             data = json.loads(r.read().decode("utf-8"))
-    except (OSError, ValueError):
+    except _UNREADABLE:
         return None
     names = set()
-    for m in data.get("models") or []:
+    for m in _models(data):
         for n in (m.get("name"), m.get("model")):
             if n:
                 names.add(n)

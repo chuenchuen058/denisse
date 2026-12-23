@@ -48,8 +48,12 @@ def main(argv: list | None = None) -> int:
         path = Path(args.file) if args.file else core.latest(cfg)
         if path is None or not path.exists():
             print(f"no results yet in {core.out_dir(cfg)}: run `python -m bench run` first")
-            return 2
-        rows = core.pick(core.load_results(path), cfg)
+            return core.EXIT["usage"]
+        data = core.load_results(path)
+        if not data.get("cells"):
+            print(f"{path} has no results in it (unreadable, or not a bench results file)")
+            return core.EXIT["usage"]
+        rows = core.pick(data, cfg)
         print("\n".join(core.pick_lines(rows, cfg, path)))
         return 0
     models = [m.strip() for m in args.models.split(",") if m.strip()]
@@ -61,8 +65,14 @@ def main(argv: list | None = None) -> int:
     if not models:
         print("no models given")
         return core.EXIT["usage"]
-    code = core.run(models, names, cfg=cfg, date=args.date, fresh=args.fresh)
-    print(core.results_path(cfg, args.date or core.dt.date.today().isoformat()).with_suffix(".md"))
+    date = args.date or core.dt.date.today().isoformat()
+    if not core.is_date(date):
+        print(f"--date {date}: not a YYYY-MM-DD date")
+        return core.EXIT["usage"]
+    code = core.run(models, names, cfg=cfg, date=date, fresh=args.fresh)
+    md = core.results_path(cfg, date).with_suffix(".md")
+    if md.exists():
+        print(md)
     return code
 
 
