@@ -242,6 +242,21 @@ class CardData(unittest.TestCase):
                 self.assertEqual(instance.message, expected)
                 self.assertEqual(instance.full_message, 'abcdefghijklmnopqrst')
 
+    def test_a_due_value_that_is_not_a_plain_local_time_still_draws(self):
+        # One bad row in tasks.json must not be what stops the card opening.
+        garbled = {**TASK, 'due': 'next friday-ish'}
+        self.assertEqual(card._due_line(garbled), ('next friday-ish', card.MUTED))
+        self.assertEqual(card._due_line({**garbled, 'due_text': 'before friday'}), ('before friday', card.MUTED))
+        self.assertEqual(card._due_prefill({**garbled, 'due_text': 'before friday'}), 'before friday')
+        self.assertEqual(card._due_prefill(garbled), '')
+        self.assertEqual(card._due_line({**TASK, 'due': 20270101})[1], card.MUTED)
+        zoned = {**TASK, 'due': '2020-01-01T09:00+00:00'}  # long past in any zone
+        self.assertEqual(card._due_line(zoned)[1], card.BAD)
+        self.assertTrue(card._due_prefill(zoned))
+        plain = {**TASK, 'due': '2020-01-01T09:00'}
+        self.assertEqual(card._due_line(plain)[1], card.BAD)
+        self.assertEqual(card._due_line(TASK), (DEFAULTS['card']['text']['no_deadline'], card.MUTED))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -307,14 +307,27 @@ def _greeting(now=None):
     return bands[-1]["word"]
 
 
+def _due_when(t):
+    """A task's deadline as a local, naive datetime; None when it has none or
+    the stored value isn't one. tasks.json is read as it is on disk, and one
+    row with a hand-edited or zoned "due" must not be what stops the whole
+    card drawing: an unreadable one shows as its words, a zoned one in local
+    time (comparing it with now() as stored raises TypeError)."""
+    try:
+        when = datetime.fromisoformat(t.get("due") or "")
+    except (TypeError, ValueError):
+        return None
+    return when.astimezone().replace(tzinfo=None) if when.tzinfo else when
+
+
 def _due_line(t):
     """(text, color) for a task's deadline line. Wording and formats are
     card.text; "end of day" is time_parse.json's end_of_day; amber within
     tasks.due_soon_hours."""
     txt = _cfg.get("card.text")
-    if not t.get("due"):
-        return (t.get("due_text") or txt["no_deadline"]), MUTED
-    when = datetime.fromisoformat(t["due"])
+    when = _due_when(t)
+    if when is None:
+        return (t.get("due_text") or t.get("due") or txt["no_deadline"]), MUTED
     now = datetime.now()
     import time_parse
 
@@ -336,8 +349,9 @@ def _due_line(t):
 def _due_prefill(t):
     """What goes in the deadline box when editing -- something tasks.parse_due
     reads straight back, so saving without touching it changes nothing."""
-    if t.get("due"):
-        return datetime.fromisoformat(t["due"]).strftime(_cfg.get("card.text.prefill_format"))
+    when = _due_when(t)
+    if when is not None:
+        return when.strftime(_cfg.get("card.text.prefill_format"))
     return t.get("due_text") or ""
 
 
