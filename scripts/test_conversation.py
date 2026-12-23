@@ -108,6 +108,44 @@ print(f"[{'OK ' if kept == want else 'FAIL'}] failed turns dropped: {kept}")
 if kept != want:
     fails.append("drop-failed")
 
+# 3c. Her skills list is recognised by the heading brain.json gives it
+#     (skills.heading), not by a second copy of the default wording.
+import brain
+import brain_rules
+
+with open(brain_rules.DATA_DEFAULTS_FILE, encoding="utf-8") as _f:
+    _data = json.load(_f)
+_data["skills"]["heading"] = "Things I can do for you:"
+_cfg = os.path.join(_TMP, "brain-heading.json")
+with open(_cfg, "w", encoding="utf-8") as _f:
+    json.dump(_data, _f, ensure_ascii=False)
+brain.configure(_cfg)
+try:
+    listed = brain._skills_reply("daily_briefing: how to brief him")
+    hist = (_t("plan my internship applications", listed)
+            + _t("what skills do you have?", listed)
+            + _t("what's 2+2", "4."))
+    kept = [g[0]["content"] for g in conversation._drop_failed(conversation._turns(hist))]
+finally:
+    brain.configure()
+want = ["what skills do you have?", "what's 2+2"]
+ok = kept == want and listed.startswith("Things I can do for you:")
+print(f"[{'OK ' if ok else 'FAIL'}] skills list dropped by the configured heading: {kept}")
+if not ok:
+    fails.append("skills-heading")
+
+# 3d. No turns asked for is no turns: [-0:] used to hand back the whole
+#     stored history, the poisoning replay() exists to prevent.
+r0 = conversation.replay(0)
+print(f"[{'OK ' if r0 == [] else 'FAIL'}] replay(0) is empty ({len(r0)} msgs)")
+if r0 != []:
+    fails.append("replay-zero")
+r1 = conversation.replay(1)
+ok = [m["content"] for m in r1] == ["thanks", "Any time."]
+print(f"[{'OK ' if ok else 'FAIL'}] replay(1) is the last turn only: {r1}")
+if not ok:
+    fails.append("replay-one")
+
 # 4. record() with a noise transcript writes nothing.
 n0 = len(memory_store.load_history())
 wrote = conversation.record([{"role": "user", "content": "the uh the"},

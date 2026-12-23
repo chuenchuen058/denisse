@@ -111,6 +111,18 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(got, [])
         self.assertTrue(ask.startswith("Refused"))
 
+    def test_an_empty_header_line_does_not_take_the_next_line(self):
+        blank = "From:\nTo: Someone Else <else@example.com>\nSubject:\nSent: 06 November 2026\n\nHello"
+        self.assertEqual(email_drafts._header(blank, "Subject"), "")
+        self.assertEqual(email_drafts._header(blank, "From"), "")
+        self.assertEqual(email_drafts._header("  subject :\tPlans  \r\nbody", "Subject"), "Plans")
+        got, ask = email_drafts.resolve_recipients("", blank)   # never the To: line's address
+        self.assertEqual(got, [])
+        self.assertTrue(ask.startswith("Refused"))
+        out, w = self.draft(to="a@example.com", replying_to=blank)
+        self.assertTrue(out.startswith("Refused"))   # no subject to reply under: she asks
+        self.assertEqual(w.calls, [])
+
     # -- attachments in plain words --
     def test_latest_cv_and_cover_letter(self):
         got, ask = email_drafts.resolve_attachments(["my latest CV", "my cover letter"])
