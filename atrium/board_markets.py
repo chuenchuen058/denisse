@@ -11,8 +11,15 @@ either can be imported first.
 from __future__ import annotations
 
 import json
+import math
 
 from . import snapshot
+
+
+def _blank(v) -> bool:
+    """No value: None, "", or the NaN / infinity a price feed writes for a ticker it has no
+    figure for (json reads them as floats), which would otherwise be drawn as "nan"."""
+    return v in (None, "") or (isinstance(v, float) and not math.isfinite(v))
 
 
 def _markets(x: dict) -> str:
@@ -23,11 +30,13 @@ def _markets(x: dict) -> str:
             continue
         try:
             pct = float(r.get("day_change_pct"))
+            if not math.isfinite(pct):  # no figure: no change shown, not "nan%" as a fall
+                raise ValueError(pct)
             change = c["row_change"].format(sign=c["up"] if pct >= 0 else c["down"], pct=pct)
             cls = "ok" if pct >= 0 else "bad"
         except (TypeError, ValueError):
             change, cls = "", ""
-        price = next((r[k] for k in c.get("price_keys") or ["price"] if r.get(k) not in (None, "")), "")
+        price = next((r[k] for k in c.get("price_keys") or ["price"] if not _blank(r.get(k))), "")
         items.append(f'<li><b>{B.e(r["ticker"])}</b><span class="t">{B.e(price)}</span>'
                      f'<span class="why {cls}">{B.e(change)}</span></li>')
     info = x.get("markets_info") or {}
@@ -58,7 +67,7 @@ def _markets(x: dict) -> str:
 
 def _num(v, fmt: str) -> str:
     try:
-        return fmt.format(float(v))
+        return "?" if _blank(float(v)) else fmt.format(float(v))
     except (TypeError, ValueError):
         return "?"
 

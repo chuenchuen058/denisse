@@ -188,6 +188,8 @@ def project_files() -> list[Path]:
     out = []
     wk = c.get("work") or {}
     for p in c.get("projects") or []:
+        if not isinstance(p, dict):  # a broken entry is its own row's line (_roadmaps), not the end of the watch
+            continue
         if p.get("roadmap"):
             out.append(B._path(p["roadmap"]))
         if p.get("repo"):
@@ -476,7 +478,7 @@ def project_row(p: dict, c: dict, x: dict) -> str:
             blocks.append(f'<div class="mh">{B.e(head)}</div>' + body)
     if changes:  # the working tree's changed files, after the roadmap's lists
         blocks.append(changes)
-    opens =f' data-open="{B.e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
+    opens = f' data-open="{B.e("roadmap:" + str(p.get("key") or p["name"]))}"' if blocks else ""
     return (f'<div class="proj"{opens}{style}><div class="ph">{name}'
             f'<div class="bar"><i style="width:{pct}%"></i></div>'
             f'<span class="cd">{B.e(w["progress"].format(done=done, total=total, pct=pct))}</span></div>'
