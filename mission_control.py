@@ -62,11 +62,16 @@ configure()
 def load_shortcuts():
     if not os.path.exists(SHORTCUTS_FILE):
         save_shortcuts(DEFAULT_SHORTCUTS)
-        return DEFAULT_SHORTCUTS
+        return list(DEFAULT_SHORTCUTS)
     try:
-        return safe_json.read_json(SHORTCUTS_FILE, DEFAULT_SHORTCUTS)
+        shortcuts = safe_json.read_json(SHORTCUTS_FILE, DEFAULT_SHORTCUTS)
     except OSError:
-        return DEFAULT_SHORTCUTS
+        return list(DEFAULT_SHORTCUTS)
+    # The file is hand-editable: anything that isn't a list of shortcuts would
+    # otherwise fail every route that appends to it or indexes into it.
+    if not isinstance(shortcuts, list):
+        return list(DEFAULT_SHORTCUTS)
+    return [s for s in shortcuts if isinstance(s, dict)]
 
 
 def save_shortcuts(shortcuts):
@@ -98,11 +103,13 @@ def get_history(limit=None):
         messages = safe_json.read_json(CONVERSATION_FILE, [])
     except OSError:
         return []
+    if not isinstance(messages, list):
+        return []
     visible = [
         m for m in messages
-        if m.get("role") in CONFIG["history_roles"] and m.get("content")
+        if isinstance(m, dict) and m.get("role") in CONFIG["history_roles"] and m.get("content")
     ]
-    return visible[-limit:]
+    return visible[-limit:] if limit > 0 else []  # [-0:] would be the whole list
 
 
 def get_skills():
@@ -187,24 +194,43 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json({"error": _text("not_found")}, status=404)
 
-    def _read_json_body(self):
-        length = int(self.headers.get("Content-Length", 0))
-        if not length:
+    def _same_origin(self) -> bool:
+        """False for a request another website's page made. Browsers send
+        Origin on every cross-site POST and DELETE, and a form post needs no
+        CORS preflight, so without this any page open in his browser could
+        add a "path" shortcut and launch it (os.startfile)."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True  # not a browser's cross-site request: curl, a script
+        return urlparse(origin).netloc.lower() == (self.headers.get("Host") or "").lower()
+
+    def _read_json_body(self) -> dict:
+        """The request's JSON object; {} for no body, a bad length, or anything else."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return {}
+        if length <= 0:
             return {}
         raw = self.rfile.read(length)
         try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
+            body = json.loads(raw)
+        except ValueError:  # bad JSON, or bytes that aren't UTF-8
             return {}
+        return body if isinstance(body, dict) else {}
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if not self._same_origin():
+            self._json({"error": _text("forbidden")}, status=403)
+            return
         body = self._read_json_body()
         if path == "/api/shortcuts":
             shortcuts = load_shortcuts()
-            label = (body.get("label") or "").strip()
-            kind = body.get("type")
-            target = (body.get("target") or "").strip()
+            label, kind, target = body.get("label") or "", body.get("type"), body.get("target") or ""
+            if not isinstance(label, str) or not isinstance(target, str):
+                label = target = ""
+            label, target = label.strip(), target.strip()
             if not label or kind not in housekeeping.SHORTCUT_TYPES:
                 self._json({"error": _text("bad_shortcut")}, status=400)
                 return
@@ -214,7 +240,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/launch":
             shortcuts = load_shortcuts()
             index = body.get("index")
-            if index is None or not (0 <= index < len(shortcuts)):
+            # bool is an int in Python; true must not launch shortcut 1.
+            if type(index) is not int or not (0 <= index < len(shortcuts)):
                 self._json({"error": _text("bad_launch_index")}, status=400)
                 return
             try:
@@ -227,6 +254,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlparse(self.path).path
+        if not self._same_origin():
+            self._json({"error": _text("forbidden")}, status=403)
+            return
         if path.startswith("/api/shortcuts/"):
             try:
                 index = int(path.rsplit("/", 1)[-1])
