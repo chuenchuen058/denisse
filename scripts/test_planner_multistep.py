@@ -72,6 +72,15 @@ class Detector(unittest.TestCase):
         self.assertTrue(multistep.is_multistep(LECTURES))
         self.assertEqual(len(multistep.action_parts(SIGNALS)), 3)
 
+    def test_a_one_word_part_is_never_an_index_error(self):
+        # min_action_words is data (dialogue_rules.json); every message goes through this.
+        with patch.dict(multistep._R, {"min_action_words": 1}):
+            self.assertEqual(multistep.action_parts("thanks, bye"), [])
+            self.assertEqual(multistep.action_parts("find, 42"), ["find"])
+            self.assertFalse(multistep.is_multistep("thanks, bye"))
+        with patch.dict(multistep._R, {"min_action_words": 0}):
+            self.assertEqual(multistep.action_parts("..., 42"), [])
+
     def test_other_multistep_shapes(self):
         for text in ["check the weather in London and remind me to take an umbrella tomorrow",
                      "list my tasks and then start a 25 minute timer",

@@ -23,13 +23,17 @@ def path() -> Path:
 def load() -> dict:
     """The whole file; {} when it is missing or unreadable (every job keeps today's model)."""
     try:
-        return json.loads(path().read_text(encoding="utf-8-sig"))
+        data = json.loads(path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
 
 
 def jobs() -> dict:
-    return {k: v for k, v in (load().get("jobs") or {}).items() if not k.startswith("_")}
+    found = load().get("jobs")
+    if not isinstance(found, dict):
+        return {}
+    return {k: v for k, v in found.items() if not k.startswith("_") and isinstance(v, dict)}
 
 
 def override_env() -> str | None:

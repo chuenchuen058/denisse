@@ -105,6 +105,8 @@
       "opened": "Opened {target}",
       "unknown_type": "Unknown shortcut type '{kind}'",
       "not_found": "not found",
+      "_forbidden": "Answer to a POST or DELETE another website's page sent (its Origin is not this dashboard).",
+      "forbidden": "this request did not come from the dashboard",
       "bad_shortcut": "label and a valid type are required",
       "bad_launch_index": "invalid shortcut index",
       "bad_index": "invalid index",

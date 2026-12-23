@@ -54,6 +54,21 @@ class CompatibilityTests(unittest.TestCase):
                     output.call_with_schema(call, schema={}, enabled=True)
                 self.assertEqual(call.call_count, 1)
 
+    def test_an_unusable_policy_file_leaves_the_model_error_to_the_caller(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = Path(tmp) / "policy.json"
+            for text in (None, "{not json", "[]", '{"rejection_statuses": [400]}',
+                         '{"rejection_statuses": [400], "rejection_pattern": "("}'):
+                if text is not None:
+                    policy.write_text(text, encoding="utf-8")
+                with self.subTest(policy=text), patch.object(output, "POLICY_FILE", policy),                         self.assertLogs(level="WARNING"):
+                    call = Mock(side_effect=ConnectionError("server down"))
+                    with self.assertRaises(ConnectionError):
+                        output.call_with_schema(call, schema={}, enabled=True)
+                    self.assertEqual(call.call_count, 1)
+
     def test_failed_compatibility_retry_is_not_retried_again(self):
         call = Mock(side_effect=ollama.ResponseError("format unsupported", 400))
         with self.assertRaises(ollama.ResponseError):

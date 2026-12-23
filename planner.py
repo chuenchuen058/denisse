@@ -62,20 +62,23 @@ def _module_name(path: str) -> str:
     return " ".join(name.split()) or folder
 
 
-def coursework_deadlines(vault: str = VAULT) -> list:
+def coursework_deadlines(vault: str | None = None) -> list:
     """Every dated coursework deadline in his module notes, soonest first.
 
     Reads each module's Coursework.md: the frontmatter description first
     (that is where he keeps "due 24 Nov 2026"), then the body. Worked
     solutions and other files that merely mention the coursework are skipped.
+    `vault` defaults to VAULT as it is when called, not as it was at import.
     """
+    vault = VAULT if vault is None else vault
     due_re, code_re, weight_re = _pattern("due"), _pattern("code"), _pattern("weight")
     found = {}
     for path in glob.glob(os.path.join(vault, *CONFIG["coursework_glob"].split("/")), recursive=True):
         if os.path.basename(path).lower() != CONFIG["coursework_file"]:
             continue
         try:
-            text = open(path, encoding="utf-8-sig", errors="replace").read()
+            with open(path, encoding="utf-8-sig", errors="replace") as f:
+                text = f.read()
         except OSError:
             continue
         desc = ""
@@ -185,8 +188,10 @@ def study_plan(now: dt.datetime | None = None, horizon_days: int | None = None) 
         mod, due = d["module"], d["due"]
         plan = []
         if d["brief_unread"]:
-            plan.append((min(today + day * cfg["read_brief_after_days"],
-                             due - day * cfg["read_brief_before_due_days"]),
+            # Never before today: counted back from a deadline that is today
+            # (or tomorrow), the step would be dated in the past.
+            plan.append((max(today, min(today + day * cfg["read_brief_after_days"],
+                                        due - day * cfg["read_brief_before_due_days"])),
                          cfg["read_brief"].format(module=mod)))
         if days > cfg["draft_min_days_left"]:
             plan.append((due - day * cfg["draft_before_due_days"], cfg["draft"].format(module=mod)))
@@ -228,7 +233,10 @@ def pending(now: dt.datetime | None = None) -> list:
         return []
     if now - made > dt.timedelta(minutes=CONFIG["pending_minutes"]):
         return []
-    return data.get("steps") or []
+    steps = data.get("steps")
+    if not isinstance(steps, list):
+        return []
+    return [s for s in steps if isinstance(s, dict) and s.get("text")]
 
 
 def clear_pending() -> None:
@@ -244,7 +252,7 @@ def accept(now: dt.datetime | None = None) -> str:
     steps = pending(now)
     if not steps:
         return ""
-    added = [tasks.add_task(s["text"], due=s["due"]) for s in steps]
+    added = [tasks.add_task(s["text"], due=s.get("due") or "") for s in steps]
     clear_pending()
     return (CONFIG["accepted"].format(n=len(added))
             + "\n".join(CONFIG["accepted_line"].format(task=tasks.describe(t)) for t in added))

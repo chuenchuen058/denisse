@@ -82,6 +82,30 @@ check("pending cleared after accepting", planner.pending(now) == [])
 _, again = planner.study_plan(now)
 check("re-planning skips steps already on the list", again == [], [s["text"] for s in again])
 
+# On the deadline day itself nothing is dated before today.
+due_day = dt.datetime(2026, 11, 24, 9, 0)
+text, _ = planner.study_plan(due_day)   # its steps are already tasks by now; the text lists them all
+check("reading the brief is dated today, not yesterday",
+      "Tue 24 Nov: read the Electromagnetism coursework brief" in text, text)
+check("the plan text has no earlier day", "Mon 23 Nov" not in text, text)
+
+# VAULT is read when called, so pointing the module at another vault works.
+planner.coursework_deadlines = _orig
+check("coursework_deadlines follows planner.VAULT", len(planner.coursework_deadlines()) == 3)
+planner.VAULT = os.path.join(tmp, "empty-vault")
+check("and an empty vault has none", planner.coursework_deadlines() == [])
+planner.VAULT = vault
+
+# A held plan that isn't one is no plan, and accepting it adds nothing.
+import json
+for held in ([1, 2], {"created": now.isoformat(), "steps": {"text": "x"}},
+             {"created": now.isoformat(), "steps": ["x", {"due": "1 Jan 2027 18:00"}]}):
+    with open(planner.PENDING_FILE, "w", encoding="utf-8") as f:
+        json.dump(held, f)
+    check(f"a malformed held plan is ignored ({type(held).__name__})",
+          planner.pending(now) == [] and planner.accept(now) == "")
+planner.clear_pending()
+
 print()
 print(f"{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

@@ -42,10 +42,21 @@ def accepts_keyword(call, name: str) -> bool:
                (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)) for p in params)
 
 
+POLICY_FILE = Path(__file__).with_suffix(".json")
+
+
 def _format_rejected(exc: Exception) -> bool:
-    policy = json.loads(Path(__file__).with_suffix(".json").read_text(encoding="utf-8"))
+    # This runs while a model call's error is being handled. A policy file that
+    # can't be read must leave that error to the caller (no retry), not replace
+    # "connection refused" with a JSON error about this file.
+    try:
+        policy = json.loads(POLICY_FILE.read_text(encoding="utf-8-sig"))
+        statuses, pattern = policy["rejection_statuses"], re.compile(policy["rejection_pattern"], re.IGNORECASE)
+    except (OSError, ValueError, KeyError, TypeError, re.error) as bad:
+        logging.warning("%s unusable (%s); not retrying without format", POLICY_FILE.name, bad)
+        return False
     status = exc.code if isinstance(exc, HTTPError) else getattr(exc, "status_code", None)
-    if status not in policy["rejection_statuses"]:
+    if status not in statuses:
         return False
     detail = getattr(exc, "error", str(exc))
     if isinstance(exc, HTTPError):
@@ -55,7 +66,7 @@ def _format_rejected(exc: Exception) -> bool:
         exc.file = exc.fp
         exc.read = exc.fp.read  # HTTPError caches its first delegated read method.
         detail = body.decode("utf-8", errors="replace")
-    return bool(re.search(policy["rejection_pattern"], str(detail), re.IGNORECASE))
+    return bool(pattern.search(str(detail)))
 
 
 def call_with_schema(call, *, schema: dict | None, enabled: bool, **kwargs):
