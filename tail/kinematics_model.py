@@ -28,6 +28,12 @@ class Design:
 
 def joint_angle_rad(design, servo_deg, max_joint_deg):
     """Per-joint bend (rad) for a servo angle, clipped at the joint stop."""
+    if design.segment_count <= 0:
+        raise ValueError("segment_count must be positive")
+    if design.joint_pulley_radius_mm <= 0:
+        raise ValueError("joint_pulley_radius_mm must be positive")
+    if design.drive_ratio <= 0:
+        raise ValueError("drive_ratio must be positive")
     phi = math.radians(servo_deg)
     pull = design.drive_ratio * design.joint_pulley_radius_mm * phi
     theta = pull / (design.segment_count * design.joint_pulley_radius_mm)
@@ -51,6 +57,12 @@ def tip_pose(design, theta):
 
 def servo_for_full_bend(design, max_joint_deg):
     """Servo angle (deg) at which every joint reaches its stop."""
+    if design.segment_count <= 0:
+        raise ValueError("segment_count must be positive")
+    if design.joint_pulley_radius_mm <= 0:
+        raise ValueError("joint_pulley_radius_mm must be positive")
+    if design.drive_ratio <= 0:
+        raise ValueError("drive_ratio must be positive")
     theta = math.radians(max_joint_deg)
     pull = theta * design.segment_count * design.joint_pulley_radius_mm
     return math.degrees(pull / (design.drive_ratio * design.joint_pulley_radius_mm))

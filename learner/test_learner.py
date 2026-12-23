@@ -52,6 +52,17 @@ class LearnerTest(unittest.TestCase):
             self.c.add_belief(self.d, "x", "study", "measured")
         with self.assertRaises(ValueError):
             self.c.add_belief(self.d, "x", "study", "inferred")
+        with self.assertRaises(ValueError):
+            self.c.add_belief(self.d, "   ", "study", "stated")
+
+    def test_load_recovers_from_bad_json_utf8_and_non_object_data(self):
+        self.c.STORE.parent.mkdir(parents=True, exist_ok=True)
+        self.c.STORE.write_bytes(b"\xff")
+        self.assertEqual(self.c.load(), {"beliefs": [], "questions": []})
+        self.c.STORE.write_text("{bad", encoding="utf-8")
+        self.assertEqual(self.c.load(), {"beliefs": [], "questions": []})
+        self.c.STORE.write_text("[]", encoding="utf-8")
+        self.assertEqual(self.c.load(), {"beliefs": [], "questions": []})
 
     def test_supersede_keeps_history(self):
         b = self.c.add_belief(self.d, "Studies 25 min at a time", "study", "stated")

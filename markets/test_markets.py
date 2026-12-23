@@ -1,3 +1,4 @@
+import copy
 import json
 import shutil
 import subprocess
@@ -62,6 +63,25 @@ class MarketsTests(unittest.TestCase):
         snapshot = build_snapshot_data()
         self.assertTrue(all("ticker" in entry for entry in snapshot["tickers"]))
         self.assertIn("footer", snapshot)
+
+    def test_alert_state_and_stale_snapshot_use_custom_config_paths(self):
+        cfg = copy.deepcopy(core.load_config(core.DEFAULTS_PATH))
+        cfg["markets_path"] = str(self.tmp / "custom-markets.json")
+        cfg["alert_state_path"] = str(self.tmp / "custom-alerts.json")
+        cfg["watchlist"]["groups"] = {"Test": ["ZZZZ"]}
+        cfg["watchlist"]["edgar_user_agent"] = ""
+        previous = {"tickers": [{"ticker": "ZZZZ", "name": "Previous", "last_price": 42.0,
+                                 "currency": "USD", "day_change_pct": 6.0, "headlines": []}]}
+        Path(cfg["markets_path"]).write_text(json.dumps(previous), encoding="utf-8")
+
+        data = build_snapshot_data(cfg)
+        zzz = data["tickers"][0]
+        self.assertEqual(zzz["name"], "Previous")
+        self.assertTrue(zzz["stale"])
+        first = collect_alerts(data, config=cfg)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(collect_alerts(data, config=cfg), [])
+        self.assertTrue(Path(cfg["alert_state_path"]).is_file())
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 def _vault() -> Path:
@@ -65,7 +66,9 @@ def now() -> str:
 def load() -> dict:
     try:
         data = json.loads(STORE.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, OSError):
+        data = {}
+    if not isinstance(data, dict):
         data = {}
     data.setdefault("beliefs", [])
     data.setdefault("questions", [])
@@ -74,9 +77,23 @@ def load() -> dict:
 
 def save(data: dict) -> None:
     STORE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STORE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, STORE)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=STORE.parent,
+            prefix=STORE.name + ".",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp = Path(fh.name)
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, STORE)
+    finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
 
 
 def _next_id(items: list, prefix: str) -> str:
@@ -104,6 +121,8 @@ def add_belief(data: dict, claim: str, area: str, source: str, evidence: str = "
     if source == "measured" and not evidence:
         raise ValueError("a measured belief must name its evidence")
     claim = claim.strip()
+    if not claim:
+        raise ValueError("a belief claim cannot be empty")
     for b in data["beliefs"]:
         if b["claim"].lower() == claim.lower() and b["status"] == "current":
             return b  # already known
