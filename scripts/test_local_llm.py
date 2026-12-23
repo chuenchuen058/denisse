@@ -211,6 +211,13 @@ class Wedge(unittest.TestCase):
         self.assertIsNotNone(local_llm.wedged(None, ps_error=urllib.error.URLError(TimeoutError())))
         self.assertIsNone(local_llm.wedged(None, ps_error=ConnectionRefusedError()))
 
+    def test_a_ps_reply_cut_short_is_an_error_read_not_a_crash(self):
+        import http.client
+        ps, err = local_llm.read_ps("http://x", opener_for(error=http.client.IncompleteRead(b"")), cfg())
+        self.assertIsNone(ps)
+        self.assertIsInstance(err, http.client.IncompleteRead)
+        self.assertIsNone(local_llm.wedged(ps, cfg=cfg(), ps_error=err))
+
     def test_the_restart_decision(self):
         c = cfg(wedge={"auto_restart": True, "min_restart_interval_s": 600})
         self.assertTrue(local_llm.may_restart({}, 1000.0, c))
@@ -405,6 +412,17 @@ class PerJobChat(unittest.TestCase):
             f.write_text(json.dumps(data), encoding="utf-8")
         self.chat(c, call)
         self.assertEqual(len(call.calls), 4)
+
+    def test_a_damaged_cache_file_is_a_miss_not_a_failed_call(self):
+        c, call = jobs_cfg(j={"cache": True}), FakeClient(real=True)
+        self.chat(c, call)
+        files = list(Path(self.tmp.name).glob("*.json"))
+        self.assertEqual(len(files), 1)
+        for n, damaged in enumerate(('[1, 2]', '"text"', '{"t": "soon", "content": "x"}',
+                                     '{"t": null, "content": "x"}', '{not json'), start=2):
+            files[0].write_text(damaged, encoding="utf-8")
+            self.chat(c, call)  # must not raise
+            self.assertEqual(len(call.calls), n, damaged)
 
     def test_cache_job_off_by_default(self):
         call = FakeClient(real=True)

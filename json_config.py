@@ -1,16 +1,18 @@
 """Load a JSON data file checked against its shipped defaults (AGENTS.md Rule 0).
 
-Used by hotkey.py / explain_hotkey.py (hotkeys.json) and desktop_context.py
-(desktop_context.json). Each data file ships with a ``*.defaults.json``
-twin holding the same values; that twin is the documented fallback.
+Each data file (hotkeys.json, housekeeping.json, safe_json.json, ...) ships
+with a ``*.defaults.json`` twin holding the same values; that twin is the
+documented fallback.
 
 Every value is checked against the shape of its default:
 
   object   same keys (missing -> default, unknown -> warned and ignored)
-  number   a number (whole if the default is whole), above 0 if the default is
+  number   a finite number (whole if the default is whole), above 0 if the
+           default is
   bool     true/false
   text     text; a ``{field}`` template may only use the default's fields
-  list     a list whose items have the type of the default's first item
+  list     a list whose items have the type of the default's first item (a
+           whole number is fine where that item is a decimal)
 
 A bad value, a missing or unreadable file: one warning naming the key and
 the default used instead. ``extra`` lets the caller add checks the shape
@@ -22,6 +24,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import string
 from typing import Callable, Optional
 
@@ -68,13 +71,15 @@ class Checker:
         if isinstance(default, list):
             if not isinstance(value, list):
                 return self.bad(where, "should be a list", default)
-            if default and not all(type(v) is type(default[0]) for v in value):
+            if default and not all(_same_kind(v, default[0]) for v in value):
                 return self.bad(where, f"should hold only {type(default[0]).__name__} items", default)
             return list(value)
         if isinstance(default, bool):
             return value if isinstance(value, bool) else self.bad(where, "should be true or false", default)
         if isinstance(default, (int, float)):
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
+            # json.load reads NaN and Infinity; neither is a usable timeout,
+            # size or threshold, and NaN passes every comparison below.
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 return self.bad(where, f"should be a number, got {value!r}", default)
             if isinstance(default, int) and not float(value).is_integer():
                 return self.bad(where, f"should be a whole number, got {value!r}", default)
@@ -92,6 +97,14 @@ class Checker:
                 return self.bad(where, f"uses unknown fields {sorted(extra)}", default)
             return value
         return value
+
+
+def _same_kind(value, proto) -> bool:
+    """A list item of the default's type; JSON writes 1.0 as 1, so a whole
+    number counts where the default's item is a decimal."""
+    if type(proto) is float:
+        return type(value) in (int, float) and math.isfinite(value)
+    return type(value) is type(proto)
 
 
 def _strip(value):

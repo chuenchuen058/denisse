@@ -266,11 +266,6 @@
       "reason": "fixed phrase list already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"
     },
     {
-      "file": "memory_store.py",
-      "fragment": "MAX_STORED_MESSAGES = 200  # keep the file bounded",
-      "reason": "moving in 2026-12-19T1401"
-    },
-    {
       "file": "news.py",
       "fragment": "def fetch_headlines(topic: str = \"\", count: int = 5) -> list:",
       "reason": "numeric setting already in code when the guard landed (19 Dec 2026 scan); not moved by 2026-12-19T1401. Move it to config/data, then delete this entry"

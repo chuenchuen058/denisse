@@ -53,6 +53,40 @@ class FloatingOrbInit(unittest.TestCase):
         self.assertIsNotNone(orb._painter)
         self.assertIsInstance(orb._ring_frames, int)
 
+    def test_fallback_painter_keeps_the_ring_frame_count(self):
+        """Without layered.py's painter the orb draws with Tk photos. Storing
+        them under _ring_frames replaced the frame count _pet_frame wraps on,
+        so the first tick raised TypeError and the orb never appeared."""
+        broken = mock.MagicMock()
+        broken.LayeredPainter.side_effect = OSError("no layered windows here")
+        with mock.patch.object(fo, "tk", mock.MagicMock()), \
+             mock.patch.object(fo, "ImageTk", mock.MagicMock()), \
+             mock.patch.object(fo, "_dpi_scale", return_value=1.0), \
+             mock.patch.object(fo, "_make_orb_frame", side_effect=_tiny), \
+             mock.patch.object(fo, "_make_ring_frame", side_effect=_tiny), \
+             mock.patch.dict(sys.modules, {"layered": broken}), \
+             mock.patch.object(fo.FloatingOrb, "_place_initial"), \
+             mock.patch.object(fo.FloatingOrb, "_animate"):
+            orb = fo.FloatingOrb(mock.MagicMock(), lambda: None)
+        self.assertIsNone(orb._painter)
+        self.assertIsInstance(orb._ring_frames, int)
+        self.assertEqual(len(orb._ring_photos), orb._ring_frames)
+        orb._pet_frame("idle", 0.0)  # one animation tick's frame, no TypeError
+
+    def test_a_damaged_position_file_is_ignored(self):
+        import json
+        import tempfile
+        orb = object.__new__(fo.FloatingOrb)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "orb.json")
+            with mock.patch.object(fo, "_position_file", return_value=path):
+                for saved, want in (({"x": 10, "y": 20}, (10, 20)), ({"x": "left", "y": 20}, None),
+                                    ({"x": 1.5, "y": 2}, None), ({"x": True, "y": 2}, None),
+                                    ({"x": 3}, None), ([1, 2], None)):
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump(saved, f)
+                    self.assertEqual(orb._load_position(), want, saved)
+
     def test_helpers_are_short(self):
         tree = ast.parse(open(os.path.join(ROOT, "floating_orb.py"), encoding="utf-8").read())
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "FloatingOrb")

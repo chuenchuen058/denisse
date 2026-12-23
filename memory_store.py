@@ -8,12 +8,17 @@ context across restarts, without needing a database for v1.
 import os
 
 import obsidian_sync
+import runtime_config
 import safe_json
 
 MEMORY_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory")
 MEMORY_FILE = os.path.join(MEMORY_DIR, "conversation.json")
 
-MAX_STORED_MESSAGES = 200  # keep the file bounded
+
+def max_stored_messages() -> int:
+    """How many messages the history file keeps, so it stays bounded
+    (conversation.max_stored_messages in runtime.defaults.json)."""
+    return runtime_config.get("conversation")["max_stored_messages"]
 
 
 def load_history() -> list:
@@ -31,7 +36,7 @@ def locked():
 
 def save_history(messages: list) -> None:
     os.makedirs(MEMORY_DIR, exist_ok=True)
-    trimmed = messages[-MAX_STORED_MESSAGES:]
+    trimmed = messages[-max_stored_messages():]
     # A raw slice can start mid tool-call sequence: a "tool" message whose
     # answering assistant message got cut off. Drop any such orphans so the
     # history stays valid to replay.
@@ -42,5 +47,9 @@ def save_history(messages: list) -> None:
 
 
 def clear_history() -> None:
-    if os.path.exists(MEMORY_FILE):
+    # No exists() check first: another process (the tray, scripts/ask.py) can
+    # remove the file between the check and the remove.
+    try:
         os.remove(MEMORY_FILE)
+    except FileNotFoundError:
+        pass

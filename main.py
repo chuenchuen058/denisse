@@ -50,6 +50,10 @@ def main():
             reply, messages = brain.respond(messages, confirm=confirm_risky_tool)
         except Exception as e:
             print(f"Error: {e}")
+            # Drop the failed turn: left in, its unanswered message (and any
+            # half-finished tool calls) would be sent with the next turn but
+            # never recorded, since record() only gets messages[turn_start:].
+            del messages[turn_start:]
             continue
 
         print(f"denisse> {reply}\n")

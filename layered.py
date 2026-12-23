@@ -29,6 +29,7 @@ BI_RGB, DIB_RGB_COLORS = 0, 0
 user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
 user32.GetWindowLongW.restype = ctypes.c_long
+user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
 user32.SetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int, ctypes.c_long)
 user32.GetDC.restype = wintypes.HDC
 user32.GetDC.argtypes = (wintypes.HWND,)
@@ -86,12 +87,23 @@ class LayeredPainter:
         bih = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), self.w, -self.h, 1, 32, BI_RGB, 0, 0, 0, 0, 0)
         self.bits = ctypes.c_void_p()
         self.dib = gdi32.CreateDIBSection(self.mem, ctypes.byref(bih), DIB_RGB_COLORS, ctypes.byref(self.bits), None, 0)
+        if not self.dib or not self.bits:
+            # No bitmap means show() would memmove to address 0. Raising here
+            # sends the orb to its colour-keyed fallback instead.
+            gdi32.DeleteDC(self.mem)
+            self.mem = None
+            raise OSError("CreateDIBSection failed")
         self.old = gdi32.SelectObject(self.mem, self.dib)
         self.nbytes = self.w * self.h * 4
         self.blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
 
     def show(self, bgra: bytes) -> bool:
-        """Push one frame (from to_bgra). Position is left to Tk."""
+        """Push one frame (from to_bgra). Position is left to Tk. False for a
+        frame that isn't exactly this painter's size, or after close()."""
+        # memmove copies nbytes whatever it is handed: a shorter frame would
+        # read past its end, and a closed painter has no bitmap to write to.
+        if self.mem is None or len(bgra) != self.nbytes:
+            return False
         ctypes.memmove(self.bits, bgra, self.nbytes)
         return bool(user32.UpdateLayeredWindow(
             self.hwnd, None, None, ctypes.byref(wintypes.SIZE(self.w, self.h)),
@@ -99,9 +111,13 @@ class LayeredPainter:
         ))
 
     def close(self):
+        """Free the bitmap and its DC. Safe to call more than once."""
+        mem, self.mem = self.mem, None
+        if mem is None:
+            return
         try:
-            gdi32.SelectObject(self.mem, self.old)
+            gdi32.SelectObject(mem, self.old)
             gdi32.DeleteObject(self.dib)
-            gdi32.DeleteDC(self.mem)
+            gdi32.DeleteDC(mem)
         except Exception:
             pass
