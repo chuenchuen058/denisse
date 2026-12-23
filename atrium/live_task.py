@@ -4,6 +4,7 @@ serves the live page, and appends a failure to the vault's log (atrium/config.js
 "install_live" -> "log_file"): pythonw has no console. A port already taken means the
 page is already running, which is logged and is not an error."""
 import datetime as dt
+import errno
 import sys
 import traceback
 from pathlib import Path
@@ -27,10 +28,10 @@ def _log(msg: str) -> None:
 
 def main() -> int:
     try:
-        return live.serve()
+        return live.serve(port=conf.section("live")["port"])
     except OSError as exc:  # most often: already running on that port
         _log(f"not started: {exc}")
-        return 0
+        return 0 if exc.errno == errno.EADDRINUSE or (type(exc) is OSError and exc.errno is None) else 1
     except Exception:  # noqa: BLE001
         _log(traceback.format_exc().strip())
         return 1

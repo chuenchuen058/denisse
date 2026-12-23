@@ -270,7 +270,12 @@
       "already_done": "Already done today"
     }
   },
+  "install_live": {"_startup": "WScript window style for the background Startup shortcut only.", "startup": {"window_style": 7}},
+  "_import_chats": "Home-relative session folders, export filename and summary bounds in characters.",
+  "import_chats": {"input": {"sessions": {"claude-code": ".claude/projects", "codex": ".codex/sessions"}, "export_file": "conversations.json", "ask_chars": 300, "answer_chars": 800, "origin_chars": 1000}},
   "live": {
+    "_study": "Match whole status terms, giving unfinished terms priority.",
+    "study": {"status": {"unfinished": ["not", "incomplete", "unfinished", "unwritten", "unchecked", "pending", "todo", "draft", "partial", "blocked", "unknown", "in progress"], "finished": ["done", "complete", "completed", "finished", "written", "checked", "ready"]}},
     "_note": "atrium/live.py lays config.json's \"live\" -> \"fresh\" over this one, key by key (see its _fresh note there). Edit config.json, not this file.",
     "_fresh": "Robustness (18 Nov 2026: the page needed a manual reload after the server restarted). Reconnecting: retry_ms = the first wait before the page asks for the stream again (also sent to the browser as the stream's retry: line), times retry_grow after each failed try, never above retry_max_ms; silent_s = a stream that has sent nothing for this long (keepalive_s is the longest it should be quiet) is dropped and opened again; reload_on_new_page = a tab whose page files (app.js, style.css, index.html) changed under it reloads itself, so a restart with new code needs no click. The stamp: the header's 'last updated hh:mm' is when the data was last built (time_format); it turns amber, with words.old, once that is more than amber_after_s ago (a build that keeps failing, or a lost connection); not while game mode is on unless amber_in_game_mode (nothing is rebuilt then, by design). stamp_chars = length of the page files' stamp. Late answers (23 Nov 2026 review: a /data answered after a newer update put the older board back): within one server run a tab drops a copy whose version is older than the one it shows, or the same version from an earlier day; a copy from another run is taken only when it was asked for after the last copy taken, and never from a run the tab has already left; runs_kept = how many left runs a tab remembers. page = the keys sent to app.js. Overrides: atrium/config.json at the same path, only what differs.",
     "fresh": {
@@ -397,6 +402,7 @@
     },
     "_server": "The server's own limits (atrium/live.py LiveServer; Codex review 3, 25 Nov 2026: an idle keep-alive connection kept server_close() from returning, so Restart hub never started the new hub). accept_poll_s = how often the serving loop looks whether it was told to stop, so a stop or restart waits at most this long before it begins (the tests set it small: at half a second every test that serves a page paid it). idle_s = a connection with no request for this long (or a POST body that stops coming) is closed by the server; an idle one looks for its next request every idle_poll_s, so a closing server ends it within that. Closing: the port is freed, every idle connection is cut, requests being answered get drain_s to finish (a write that was let in gets write_s, and is not cut before), then whatever is left is cut and the server waits close_s more, polling every close_poll_s. max_body_bytes = the largest POST body read; a bigger (or negative) Content-Length is answered too_big_status with words.too_big, unread. Once a restart is let in, a new write is answered draining_status with words.draining. config.json \"live\" -> \"server\" over this (words key by key).",
     "server": {
+      "_port_attempts": "Number of consecutive ports to try when no port was explicitly requested.", "port_attempts": 128,
       "accept_poll_s": 0.5,
       "idle_s": 30,
       "idle_poll_s": 0.2,
