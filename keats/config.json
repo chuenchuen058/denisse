@@ -202,6 +202,8 @@
     "next_link": " · [[{module} Week {next}|Next week]]",
     "_next_link": "Added to a week note only when that week's note exists (4 Dec 2026: Week 10 notes linked to a Week 11 not out yet, a broken link the vault contract flags). When the next week arrives, this same text is added to the end of the previous note's nav line.",
     "offset_callout": "> [!note]\n> KEATS calls this Week {keats}; the vault numbers it Week {week} (weeks.offsets).\n",
+    "nav_marker": "|Previous week]]",
+    "_nav_marker": "Text that marks a week note's nav line (it is in note.template): note.next_link is added to the end of the line that has it. A note with no such line is left as it is.",
     "pending_key": "pending_notes",
     "_pending_key": "Manifest key (25 Nov 2026): files filed and captured whose week-note link is not written yet, saved in the same write as captured. Every pull (even one that cannot reach KEATS) retries them without a download and removes each once its note has the link, or its file is no longer there. A week-only pull retries that week's only."
   },
@@ -218,6 +220,7 @@
     "toast_title": "Denisse",
     "toast": "KEATS: {count} new files",
     "error": "KEATS: {error}",
+    "busy": "another pull or sign-in is running (it holds the profile lock); wait for it to finish",
     "missing_playwright": "Install the Python dependency: python -m pip install playwright (no browser download needed).",
     "budget": "KEATS: stopped after {seconds:.0f}s (time budget {budget}s); later files were not filed",
     "download_stalled": "KEATS: download did not finish within {seconds:g}s and was cancelled: {url}",
@@ -290,6 +293,15 @@
     "python": ".venv/Scripts/pythonw.exe",
     "script": "keats/task.py",
     "execution_limit": "PT1H",
+    "settings": {
+      "MultipleInstancesPolicy": "IgnoreNew",
+      "DisallowStartIfOnBatteries": "true",
+      "StopIfGoingOnBatteries": "true",
+      "StartWhenAvailable": "true",
+      "RunOnlyIfNetworkAvailable": "true",
+      "Enabled": "true"
+    },
+    "_settings": "The scheduled task's <Settings> elements as Task Scheduler names them (execution_limit is its ExecutionTimeLimit). AC power and a network are required so a pull never starts on battery or offline; StartWhenAvailable runs a missed start at the next chance.",
     "register_command": [
       "schtasks",
       "/Create",

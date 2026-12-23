@@ -142,7 +142,10 @@ def _cached(cache, target, config, now):
             isinstance(f, list) and len(f) == 3 and all(isinstance(v, str) for v in f) for f in files):
         return None
     for file_url, _, original in files:  # a cache file is data: the same checks as a live answer
-        allowed_url(file_url, config)
+        try:
+            allowed_url(file_url, config)
+        except ValueError:  # not trusted, so resolved again: raising here failed every pull
+            return None     # until the entry aged out (the cache is saved as it was read)
         if original in ("", ".", "..") or "/" in original or "\\" in original:
             return None
     return [tuple(f) for f in files]

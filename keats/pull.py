@@ -25,12 +25,15 @@ def exclusive(profile, config):
             handle.write(b"\0")
             handle.flush()
         handle.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:  # the OS says only "Permission denied"; say what holds it
+            raise OSError(config["output"]["busy"]) from exc
         try:
             yield
         finally:
@@ -79,17 +82,26 @@ def unique(path, reserved, config):
     return candidate
 
 
-def atomic_json(path, data):
-    # The temporary file is beside the target so os.replace stays on one filesystem.
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                     delete=False) as handle:
-        temporary = Path(handle.name)
-        json.dump(data, handle, ensure_ascii=False, indent=2)
-        handle.write("\n")
+def _atomic(path, write, newline=None):
+    """write(handle) into a temporary file, then os.replace it over path. The temporary file is
+    beside the target so the replace stays on one filesystem; a write that fails leaves the target
+    as it was and no temporary file in the vault."""
+    handle = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline=newline,
+                                         dir=path.parent, delete=False)
+    temporary = Path(handle.name)
     try:
+        with handle:
+            write(handle)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def atomic_json(path, data):
+    def write(handle):
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    _atomic(path, write)
 
 
 def record(vault, config, now, count, dry, seconds, error, touched):
@@ -217,14 +229,15 @@ def check_magic(payload, resource, config):
 
 
 def atomic_text(path, text):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="", dir=path.parent,
-                                     delete=False) as handle:
-        temporary = Path(handle.name)
-        handle.write(text)
-    try:
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    """text as it is: no newline translation, so a note keeps the line endings it is given."""
+    _atomic(path, lambda handle: handle.write(text), newline="")
+
+
+def read_note(path):
+    """A note's text with its own line endings (read_text would turn every CRLF into LF, and the
+    note would be written back with all its lines changed)."""
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        return handle.read()
 
 
 def front_matter(text):
@@ -298,17 +311,18 @@ def link_back(module_dir, module, number, config):
         return
     link = text.format(module=module, next=number)
     try:
-        raw = previous.read_text(encoding="utf-8-sig")
+        raw = read_note(previous)
     except (OSError, UnicodeDecodeError):
         return
     target = link.strip(" \u00b7")
     if target in raw:
         return
-    marker = "|Previous week]]"
+    marker = config["note"]["nav_marker"]
     lines = raw.split("\n")
     for i, line in enumerate(lines):
         if marker in line:
-            lines[i] = line.rstrip() + link
+            end = "\r" if line.endswith("\r") else ""
+            lines[i] = line.rstrip() + link + end
             atomic_text(previous, "\n".join(lines))
             return
 
@@ -341,7 +355,7 @@ def add_links(note, entries, config):
     """Add the links whose path the note does not mention yet: after the last list line under
     note.files_heading, or in a new such section at the end. Nothing in the note is replaced.
     Returns how many were added."""
-    raw = note.read_text(encoding="utf-8-sig")
+    raw = read_note(note)
     new = [link for path, link in entries if path not in raw]
     if not new:
         return 0
@@ -361,7 +375,7 @@ def add_links(note, entries, config):
         else:
             rows[at + 1:at + 1] = ["", *new]
         body = "\n".join(rows)
-    if note.read_text(encoding="utf-8-sig") != raw:  # edited meanwhile: that edit stands
+    if read_note(note) != raw:  # edited meanwhile: that edit stands
         raise RuntimeError("Week note changed while links were being added: " + note.name)
     atomic_text(note, body.replace("\n", newline))
     return len(new)
@@ -472,7 +486,8 @@ def contract(vault, config):
 def load_manifest(manifest_path):
     """The vault's KEATS manifest, read and checked: a courses mapping and a captured name list."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    if (not isinstance(manifest.get("courses"), dict) or not manifest["courses"]
+    if (not isinstance(manifest, dict)
+            or not isinstance(manifest.get("courses"), dict) or not manifest["courses"]
             or not isinstance(manifest.get("captured"), list)
             or not all(isinstance(n, str) for n in manifest["captured"])):
         raise ValueError("Manifest needs courses mapping and captured filename list")

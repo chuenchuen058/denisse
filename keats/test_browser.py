@@ -293,6 +293,14 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(value("t:Actions/t:Exec/t:WorkingDirectory"), str(repo.resolve()))
         self.assertIn("repo with spaces & symbols", value("t:Actions/t:Exec/t:Arguments"))
 
+    def test_task_settings_come_from_config(self):
+        self.config["schedule"]["settings"]["DisallowStartIfOnBatteries"] = "false"
+        root = ET.fromstring(task_xml(self.config, Path(self.tmp.name), dt.datetime(2026, 1, 2, 10), "TEST\\user"))
+        ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+        self.assertEqual(root.find("t:Settings/t:DisallowStartIfOnBatteries", ns).text, "false")
+        self.assertEqual(root.find("t:Settings/t:ExecutionTimeLimit", ns).text,
+                         self.config["schedule"]["execution_limit"])
+
     def test_installer_preview_does_not_register(self):
         with patch("keats.install.subprocess.run") as run, patch("sys.stdout", io.StringIO()):
             self.assertEqual(install([]), 0)
