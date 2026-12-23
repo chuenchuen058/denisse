@@ -116,9 +116,10 @@ def render(line: str, cfg: dict) -> list[str]:
             if not isinstance(c, dict):
                 continue
             if c.get("type") == "text" and str(c.get("text", "")).strip():
-                out += ["", f"{BOLD}{c['text'].strip()}{RESET}"]
+                out += ["", f"{BOLD}{str(c['text']).strip()}{RESET}"]
             elif c.get("type") == "tool_use":
-                out += tool_call(str(c.get("name", "?")), c.get("input") or {}, cfg)
+                inp = c.get("input")
+                out += tool_call(str(c.get("name", "?")), inp if isinstance(inp, dict) else {}, cfg)
         return out
     if t == "user":
         out = []
@@ -147,6 +148,8 @@ def done_text(done: Path, cfg: dict, linger: int) -> str:
         data = json.loads(done.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
     try:
         return str(cfg.get("lane_tab_done_text", "DONE: {result}")).format(
             result=data.get("result") or data.get("outcome") or "?", outcome=data.get("outcome", "?"),
@@ -160,33 +163,36 @@ def follow(log: Path, done: Path, cfg: dict, *, max_s: float, linger: float, out
     """Render the log as it grows until the done file appears (or max_s passes). Returns
     'done' or 'max'. `out`, `sleep`, `clock` are injected by the tests."""
     poll = float(cfg.get("lane_tab_poll_s", 0.5))
-    start, offset, partial = clock(), 0, ""
+    start, offset, partial = clock(), 0, b""
+
+    def show(raw: bytes) -> None:
+        for shown in render(raw.decode("utf-8", errors="replace"), cfg):
+            out(shown)
 
     def drain() -> None:
         nonlocal offset, partial
+        # Bytes, decoded a whole line at a time: the runner may have written only half of a
+        # multi-byte character when this reads, and decoding each chunk would show it as two U+FFFD.
         try:
-            with log.open("r", encoding="utf-8", errors="replace") as f:
+            with log.open("rb") as f:
                 if os.fstat(f.fileno()).st_size < offset:  # log replaced (a retry): start again
-                    offset, partial = 0, ""
+                    offset, partial = 0, b""
                 f.seek(offset)
                 chunk = f.read()
                 offset = f.tell()
         except OSError:
             return
-        text = partial + chunk
-        lines = text.split("\n")
+        lines = (partial + chunk).split(b"\n")
         partial = lines.pop()  # an unfinished line waits for the rest
         for l in lines:
-            for shown in render(l, cfg):
-                out(shown)
+            show(l)
 
     while True:
         drain()
         if done.exists():
             drain()
             if partial:
-                for shown in render(partial, cfg):
-                    out(shown)
+                show(partial)
             out("")
             out(f"{GREEN}{BOLD}{done_text(done, cfg, int(linger))}{RESET}")
             sleep(linger)

@@ -104,7 +104,8 @@ def _one_line(s: str) -> str:
 
 def _answer_line(text: str) -> str | None:
     hits = re.findall(r"^[\s*`>#-]*ANSWER\s*[:=]\s*(.+?)\s*$", text, flags=re.I | re.M)
-    return hits[-1].strip("`*_ .") if hits else None
+    # a trailing full stop ends the sentence; a leading one is the answer's own (".5")
+    return hits[-1].lstrip("`*_ ").rstrip("`*_ .") if hits else None
 
 
 def _after_answer(text: str) -> str:
@@ -137,7 +138,10 @@ def _code_block(text: str) -> str | None:
 def _run_test(exam: dict, cwd: Path) -> tuple[bool, str]:
     cmd = [sys.executable, *exam["grader"]["cmd"]]
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=load()["limits"]["grader_s"])
+        # errors="replace": one byte the console code page can't decode would otherwise drop
+        # the whole of stderr, and the fail would be recorded without its reason
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace",
+                           timeout=load()["limits"]["grader_s"])
     except subprocess.TimeoutExpired:
         return False, "test timed out"
     return r.returncode == 0, _one_line(r.stderr)[-load()["limits"]["detail_chars"]:]
@@ -167,7 +171,7 @@ def grade(exam: dict, text: str, cwd: Path) -> tuple[bool, str]:
     if kind == "numeric":
         got = _answer_line(text)
         # the last number on the line: "4/pi = 1.2732" means 1.2732
-        nums = re.findall(r"-?\d+(?:\.\d+)?(?:e-?\d+)?", (got or "").replace(",", ""), flags=re.I)
+        nums = re.findall(r"-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?", (got or "").replace(",", ""), flags=re.I)
         if not nums:
             return False, f"no number in ANSWER line ({got!r})"
         val = float(nums[-1])
@@ -285,8 +289,15 @@ def record(scores: dict, agent: str, category: str, res: dict, when: dt.datetime
     del rows[:-load()["scores"]["keep"]]
 
 
+def _at(row: dict) -> dt.datetime:
+    at = dt.datetime.fromisoformat(row["at"])
+    return at if at.tzinfo else at.astimezone()
+
+
 def _all_rows(cats: dict) -> list[dict]:
-    return sorted((r for rows in cats.values() for r in rows), key=lambda r: r["at"])
+    """Every result of an agent, oldest first. By the time itself, not its text: stamps carry the
+    UTC offset, so across a clock change the text order is not the time order."""
+    return sorted((r for rows in cats.values() for r in rows), key=_at)
 
 
 def not_working(scores: dict, at: dt.datetime | None = None) -> dict[str, str]:

@@ -176,6 +176,29 @@ class RunTest(unittest.TestCase):
                               run_agent=lambda n, t: ran.append(n))
         self.assertEqual((rc, ran), (1, []))
 
+    def test_child_by_hand_makes_the_lock_folder_and_frees_the_lock(self):
+        lock = self.tmp / "not-there-yet" / "exams.lock"
+        held = []
+
+        def run_agent(name, timeout):
+            held.append(json.loads(lock.read_text(encoding="utf-8"))["pid"])
+            fake_agents(self.scores, {"codex": RIGHT})(name, timeout)
+
+        rc = daily.child_main(["--agents", "codex", "--scores", str(self.scores), "--lock", str(lock)],
+                              run_agent=run_agent)
+        self.assertEqual((rc, held), (0, [daily.os.getpid()]))
+        self.assertFalse(lock.exists())
+
+    def test_child_frees_its_lock_when_it_cannot_start(self):
+        lock, last = self.tmp / "exams.lock", self.tmp / "exams" / "last_run.json"
+        token = daily.claim(lock, last, dt.datetime.now().replace(microsecond=0), ["codex"])
+        log = self.tmp / "a-folder"  # the log line can't be written: the run fails before any agent
+        log.mkdir()
+        with self.assertRaises(OSError):
+            daily.child_main(["--agents", "codex", "--scores", str(self.scores), "--lock", str(lock),
+                              "--token", token, "--log", str(log)], run_agent=lambda n, t: None)
+        self.assertFalse(lock.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

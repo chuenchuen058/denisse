@@ -3,8 +3,8 @@
     .venv\\Scripts\\python.exe orchestra\\install_vault.py                 # dry run: prints the plan
     .venv\\Scripts\\python.exe orchestra\\install_vault.py --apply         # creates what's missing
 
-The kit (notes with Chuen's details) lives in .review/vault_kit/, which is git-ignored
-because this repo is public. Rules:
+The kit (notes with Chuen's details) lives in config vault_kit_dir (.review/vault_kit/), which is
+git-ignored because this repo is public. What counts as Atlas: config vault_atlas_names. Rules:
   * a file that already exists is never overwritten, merged or moved
   * folders are only created, never renamed
   * pre-Atlas top-level folders and notes are listed for a later, approved migration
@@ -18,29 +18,38 @@ import os
 import shutil
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+
+
+def settings() -> dict:
+    """config_defaults.json overlaid with config.json, as the runner reads them."""
+    out: dict = {}
+    for name in ("config_defaults.json", "config.json"):
+        try:
+            data = json.loads((HERE / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            out.update(data)
+    return out
+
+
+def _path(value) -> Path:
+    # both expansions, as the runner and the exams read vault_dir: one config value, one folder
+    return Path(os.path.expandvars(os.path.expanduser(str(value))))
 
 
 def default_vault() -> Path | None:
     for key in ("ORCHESTRA_VAULT_DIR", "DENISSE_VAULT"):
         value = os.environ.get(key)
         if value:
-            return Path(os.path.expanduser(value))
-    config_path = REPO / "orchestra" / "config.json"
-    if config_path.exists():
-        try:
-            config = json.loads(config_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            config = {}
-        value = config.get("vault_dir")
-        if value:
-            return Path(os.path.expanduser(str(value)))
-    return None
+            return _path(value)
+    value = settings().get("vault_dir")
+    return _path(value) if value else None
 
 
 DEFAULT_VAULT = default_vault()
-ATLAS_TOP = {"Atlas", "Efforts", "Calendar", "Dev", "Denisse", "Templates", "Archive", ".obsidian", ".git", ".trash"}
-ATLAS_ROOT_FILES = {"hot.md", "index.md", "AI-RULES.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "STATE NOW.md"}
 
 
 def plan(kit: Path, vault: Path) -> tuple[list[Path], list[Path]]:
@@ -52,10 +61,12 @@ def plan(kit: Path, vault: Path) -> tuple[list[Path], list[Path]]:
     return create, keep
 
 
-def pre_atlas(vault: Path) -> list[str]:
+def pre_atlas(vault: Path, atlas_names=None) -> list[str]:
+    """Top-level items that are not part of the Atlas layout (config vault_atlas_names)."""
+    known = set(settings()["vault_atlas_names"] if atlas_names is None else atlas_names)
     out = []
     for p in sorted(vault.iterdir()):
-        if p.name in ATLAS_TOP or p.name in ATLAS_ROOT_FILES:
+        if p.name in known:
             continue
         out.append(p.name + ("/" if p.is_dir() else ""))
     return out
@@ -64,7 +75,8 @@ def pre_atlas(vault: Path) -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vault", type=Path, default=DEFAULT_VAULT)
-    ap.add_argument("--kit", type=Path, default=REPO / ".review" / "vault_kit")
+    cfg = settings()
+    ap.add_argument("--kit", type=Path, default=REPO / cfg["vault_kit_dir"])
     ap.add_argument("--apply", action="store_true", help="create the missing files (default: dry run)")
     a = ap.parse_args()
     if a.vault is None:
@@ -89,8 +101,8 @@ def main() -> int:
     print(f"\nalready there, left untouched ({len(keep)}):")
     for r in keep:
         print(f"  = {r.as_posix()}")
-    rest = pre_atlas(a.vault)
-    print(f"\npre-Atlas items, not moved (migrate later, see Dev/Vault-Migration.md) ({len(rest)}):")
+    rest = pre_atlas(a.vault, cfg["vault_atlas_names"])
+    print(f"\npre-Atlas items, not moved (migrate later, see {cfg['vault_migration_note']}) ({len(rest)}):")
     for r in rest:
         print(f"  ? {r}")
     if not a.apply:

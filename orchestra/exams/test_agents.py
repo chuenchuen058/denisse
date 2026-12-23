@@ -1,4 +1,5 @@
 """exams/agents.py: the agent wrappers, with every CLI and process faked."""
+import io
 import json
 import sys
 import tempfile
@@ -118,6 +119,17 @@ class AgentsTest(unittest.TestCase):
             self.assertEqual(set(agents.available(only="claude")), {"claude"})
             self.assertNotIn("claude", agents.available())
             self.assertIn("claude", agents.available(include_claude=True))
+
+    def test_ollama_models_is_empty_for_a_reply_that_is_not_ollamas(self):
+        for body in ("[]", '{"models": null}', '{"models": ["just-a-name"]}', "not json"):
+            response = mock.MagicMock()
+            response.__enter__.return_value = io.StringIO(body)
+            with self.subTest(body=body), mock.patch.object(agents.urllib.request, "urlopen", return_value=response):
+                self.assertEqual(agents.ollama_models(), [])
+        response = mock.MagicMock()
+        response.__enter__.return_value = io.StringIO('{"models": [{"name": "m1"}]}')
+        with mock.patch.object(agents.urllib.request, "urlopen", return_value=response):
+            self.assertEqual(agents.ollama_models(), ["m1"])
 
 
 if __name__ == "__main__":
