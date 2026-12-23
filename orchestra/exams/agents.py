@@ -117,7 +117,7 @@ def ollama_models(timeout: float | None = None) -> list[str]:
     try:
         with urllib.request.urlopen(f"{OLLAMA}/api/tags", timeout=timeout) as resp:
             return [m["name"] for m in json.load(resp).get("models", [])]
-    except (OSError, ValueError, KeyError, urllib.error.URLError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # down, or not Ollama's reply
         return []
 
 
@@ -202,7 +202,8 @@ NAMED = {"codex": codex, "copilot": copilot, "gemini": gemini, "claude": claude,
 def available(include_claude: bool = False, only: str | None = None) -> dict:
     """name -> agent for every agent worth asking. Missing CLIs are reported by the agent as
     unavailable on first use, so the run logs why they were skipped."""
-    out = {n: f for n, f in NAMED.items() if n != "claude" or include_claude or only == "claude"}
+    opt_in = load()["daily"]["opt_in_agents"]  # scarce allowances: only when asked for
+    out = {n: f for n, f in NAMED.items() if n not in opt_in or include_claude or only == n}
     if only is None or only.startswith("local"):
         for m in ollama_models():
             out[f"local:{m}"] = local(m)

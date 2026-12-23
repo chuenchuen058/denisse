@@ -130,6 +130,49 @@ class InstallVaultTest(unittest.TestCase):
         self.assertIn("vault not found", out)
         self.assertFalse(self.vault.exists())
 
+    def test_default_vault_expands_variables_like_the_runner(self):
+        env = {"ORCHESTRA_VAULT_DIR": "${IV_TEST_ROOT}/vault", "IV_TEST_ROOT": str(self.vault.parent)}
+        with mock.patch.dict(install_vault.os.environ, env):
+            self.assertEqual(install_vault.default_vault(), self.vault)
+        with mock.patch.dict(install_vault.os.environ, {"IV_TEST_ROOT": str(self.vault.parent)}), \
+                mock.patch.object(install_vault, "settings", return_value={"vault_dir": "${IV_TEST_ROOT}/vault"}):
+            for key in ("ORCHESTRA_VAULT_DIR", "DENISSE_VAULT"):
+                install_vault.os.environ.pop(key, None)
+            self.assertEqual(install_vault.default_vault(), self.vault)
+
+    def test_default_vault_is_none_when_nothing_names_one(self):
+        with mock.patch.dict(install_vault.os.environ), mock.patch.object(install_vault, "settings", return_value={}):
+            for key in ("ORCHESTRA_VAULT_DIR", "DENISSE_VAULT"):
+                install_vault.os.environ.pop(key, None)
+            self.assertIsNone(install_vault.default_vault())
+
+    def test_settings_skip_a_config_file_that_is_not_an_object(self):
+        here = self.vault.parent / "orchestra"
+        here.mkdir()
+        (here / "config_defaults.json").write_text('{"vault_dir": "d", "vault_kit_dir": "k"}', encoding="utf-8")
+        (here / "config.json").write_text('["not", "an", "object"]', encoding="utf-8")
+        with mock.patch.object(install_vault, "HERE", here):
+            self.assertEqual(install_vault.settings(), {"vault_dir": "d", "vault_kit_dir": "k"})
+            (here / "config.json").write_text('{"vault_dir": "c"}', encoding="utf-8")
+            self.assertEqual(install_vault.settings()["vault_dir"], "c")
+
+    def test_atlas_names_and_the_kit_folder_are_config(self):
+        for name in ("Projects", "Atlas"):
+            (self.vault / name).mkdir()
+        self.assertEqual(install_vault.pre_atlas(self.vault), ["Projects/"])
+        self.assertEqual(install_vault.pre_atlas(self.vault, ["Projects"]), ["Atlas/"])
+        cfg = dict(install_vault.settings(), vault_atlas_names=["Projects"], vault_migration_note="Dev/Elsewhere.md",
+                   vault_kit_dir=str(self.kit))
+        out = io.StringIO()
+        with mock.patch.object(install_vault, "settings", return_value=cfg), \
+                mock.patch.object(sys, "argv", ["install_vault.py", "--vault", str(self.vault)]), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(install_vault.main(), 0)
+        self.assertIn("? Atlas/", out.getvalue())
+        self.assertNotIn("? Projects/", out.getvalue())
+        self.assertIn("see Dev/Elsewhere.md", out.getvalue())
+        self.assertIn("+ hot.md", out.getvalue())  # the kit was found through vault_kit_dir
+
 
 if __name__ == "__main__":
     unittest.main()

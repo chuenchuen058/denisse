@@ -102,6 +102,23 @@ class ExamSettings(unittest.TestCase):
         self.assertEqual(daily.agents_for({"exams_agents": ["claude", "codex"]}), ["codex"])
         self.assertEqual(daily.agents_for({"exams_agents": ["claude"], "exams_include_claude": True}), ["claude"])
 
+    def test_opt_in_agents_are_data_for_the_agent_list_and_the_daily_child(self):
+        self.policy["daily"]["opt_in_agents"] = ["codex"]
+        self.save()
+        with mock.patch.object(agents, "ollama_models", return_value=[]):
+            self.assertNotIn("codex", agents.available())
+            self.assertIn("claude", agents.available())
+            self.assertEqual(set(agents.available(only="codex")), {"codex"})
+            self.assertIn("codex", agents.available(include_claude=True))
+        proc = mock.MagicMock()
+        with mock.patch.object(daily.subprocess, "Popen", return_value=proc) as popen:
+            run_agent = daily.subprocess_agent(self.root / "scores.json", None, False)
+            run_agent("codex", 5)
+            run_agent("claude", 5)
+        asked = [call.args[0] for call in popen.call_args_list]
+        self.assertIn("--include-claude", asked[0])
+        self.assertNotIn("--include-claude", asked[1])
+
     def test_agent_prompt_and_refusal_edits(self):
         self.policy["agents"].update(gemini_prompt="New instruction", not_served_pattern="fixture refusal")
         self.save()

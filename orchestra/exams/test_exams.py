@@ -148,6 +148,21 @@ class TestBank(Base):
         self.assertFalse(core.grade(e, "ANSWER: 1.30", self.tmp)[0])
         self.assertFalse(core.grade(e, "about 1.27", self.tmp)[0])
 
+    def test_numeric_reads_a_bare_fraction_and_a_signed_exponent(self):
+        def numeric(answer, tol, text):
+            return core.grade({"id": "n", "grader": {"type": "numeric", "answer": answer, "tol": tol}}, text, self.tmp)
+        self.assertEqual(numeric(0.5, 0.01, "ANSWER: .5"), (True, "answered 0.5"))
+        self.assertEqual(numeric(1500, 1, "ANSWER: 1.5e+3"), (True, "answered 1500.0"))
+        self.assertEqual(numeric(0.0015, 1e-6, "ANSWER: 1.5E-3"), (True, "answered 0.0015"))
+        self.assertEqual(numeric(1500, 1, "ANSWER: 1,500."), (True, "answered 1500.0"))
+        self.assertEqual(numeric(-2, 0.1, "ANSWER: x = -2"), (True, "answered -2.0"))
+
+    def test_a_failing_test_keeps_its_reason_when_its_output_is_not_valid_text(self):
+        (self.tmp / "t.py").write_bytes(b"import sys\nsys.stderr.buffer.write(b'boom \\x81\\x8d detail')\nsys.exit(1)\n")
+        ok, why = core._run_test({"grader": {"cmd": ["t.py"]}}, self.tmp)
+        self.assertFalse(ok)
+        self.assertIn("detail", why)
+
 
 class TestRun(Base):
     def test_fails_and_timeouts_score_a_fail_and_never_stop_the_run(self):
@@ -300,6 +315,17 @@ class TestRouter(Base):
         self.assertIn("codex", down)
         self.assertIn("no answer since", down["codex"])
         self.assertNotIn("copilot", down)
+
+    def test_results_are_ordered_by_time_across_a_clock_change(self):
+        # the night the clocks go back: 01:30+01:00 is 40 minutes BEFORE 01:10+00:00
+        scores = {"agents": {"a": {
+            "study": [{"at": "2026-10-25T01:30:00+01:00", "ok": True, "seconds": 1}],
+            "debug": [{"at": f"2026-10-25T01:1{i}:00+00:00", "ok": False, "seconds": 1, "why": "wrong"}
+                      for i in range(3)]}}}
+        at = dt.datetime.fromisoformat("2026-10-25T01:15:00+00:00")
+        self.assertEqual(core._all_rows(scores["agents"]["a"])[0]["ok"], True)
+        self.assertIn("last 3 results failed", core.not_working(scores, at)["a"])
+        self.assertIsNone(core.best(scores, "study", at=at))
 
     def test_claude_only_when_nobody_else_passes(self):
         s = scores_with(claude={"writing": [row(True, 5)] * 3}, codex={"writing": [row(True, 90), row(False, 90), row(True, 9)]})

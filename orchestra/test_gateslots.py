@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # run_checks runs this file as a script
 from orchestra import gateslots as G  # noqa: E402
@@ -53,6 +54,26 @@ class TestGateSlots(unittest.TestCase):
             self.assertIsNone(n)
         self.assertTrue(said)
         self.assertTrue((self.d / "t-0.lock").exists())  # someone else's slot is left alone
+
+    def test_a_slot_taken_over_meanwhile_is_not_freed(self):
+        lock = self.d / "t-0.lock"
+        with G.slot(self.cfg, self.d) as n:
+            self.assertEqual(n, 0)
+            # this gate outlived gate_slot_stale_s and another process took the slot over
+            lock.write_text("424242 1\n", encoding="utf-8")
+        self.assertEqual(lock.read_text(encoding="utf-8"), "424242 1\n")
+
+    def test_keys_the_caller_leaves_out_come_from_the_config(self):
+        shipped = G.settings()
+        with G.slot({"gate_slot_name": "t"}, self.d) as n:
+            self.assertEqual(n, 0)
+            self.assertTrue((self.d / "t-0.lock").exists())
+        with mock.patch.object(G, "settings", return_value=dict(shipped, gate_slots=1, gate_slot_wait_s=0)):
+            said = []
+            with G.slot({"gate_slot_name": "t"}, self.d) as a, \
+                    G.slot({"gate_slot_name": "t"}, self.d, log=said.append) as b:
+                self.assertEqual((a, b), (0, None))  # one slot, no wait: both numbers are the config's
+            self.assertTrue(said)
 
     def test_config_has_keys(self):
         here = Path(G.__file__).resolve().parent

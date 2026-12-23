@@ -157,7 +157,7 @@ def subprocess_agent(scores: Path, vault: Path | None, include_claude: bool):
         if vault:
             argv += ["--vault", str(vault)]
         argv += ["canary", "--agent", name]
-        if include_claude or name == "claude":
+        if include_claude or name in load()["daily"]["opt_in_agents"]:
             argv.append("--include-claude")
         kw = ({"creationflags": CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
               else {"start_new_session": True})
@@ -254,15 +254,17 @@ def child_main(argv: list[str] | None = None, run_agent=None) -> int:
             _log_line(log, "EXAMS not run: another exam run holds the lock")
             return 1
         lock.unlink(missing_ok=True)
+        lock.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
         except FileExistsError:
+            _log_line(log, "EXAMS not run: another exam run took the lock first")
             return 1
         token = uuid.uuid4().hex
-    lock.write_text(json.dumps({"since": at.isoformat(timespec="seconds"), "token": token, "pid": os.getpid()}),
-                    encoding="utf-8")
     t0 = time.monotonic()
-    try:
+    try:  # from here the lock is ours: whatever fails, it is freed
+        lock.write_text(json.dumps({"since": at.isoformat(timespec="seconds"), "token": token, "pid": os.getpid()}),
+                        encoding="utf-8")
         _log_line(log, f"EXAMS start agents={','.join(agents)} cap={a.cap:.0f}s pid={os.getpid()}")
         results = run_all(agents, run_agent or subprocess_agent(scores, vault, a.include_claude),
                           scores_file=scores, cap=a.cap)

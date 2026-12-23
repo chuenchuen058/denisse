@@ -110,8 +110,8 @@ def decide(data: dict, worktree: str, main: str) -> str | None:
             return (f"Writes must stay inside this task's worktree {worktree}; {path} goes through "
                     f"a link and really lands in {os.path.realpath(full)}. Don't write through links.")
         hint = ""
-        m = norm(main, real=True)
-        if inside(target, m):
+        m = norm(main, real=True) if main else ""
+        if m and inside(target, m):
             hint = f" Write {os.path.join(worktree, target[len(m) + 1:])} instead."
         return f"Writes must stay inside this task's worktree {worktree}; {path} is outside it.{hint}"
     if tool == "Bash":
@@ -126,10 +126,22 @@ def decide(data: dict, worktree: str, main: str) -> str | None:
             if re.search(pat, cmd, re.I | re.M):
                 return f"Denied by the Orchestra guard ({why}). Finish the rest and note this under ODD."
         low = cmd.replace("\\", "/").lower()
-        mains = {norm(main).lower(), str(main).replace("\\", "/").lower().rstrip("/")}
+        # no main checkout named: norm("") would be the hook's own working directory
+        mains = {norm(main).lower(), str(main).replace("\\", "/").lower().rstrip("/")} if main else set()
         if any(m and m in low.replace(m + "-wt", "") for m in mains):
             return f"Denied: this command names the main checkout {main}. Work in the worktree {worktree}."
     return None
+
+
+def _log(log: Path | None, line: str) -> None:
+    """hook.log is the runner's record of the hook; failing to write it never changes a decision."""
+    if log is None:
+        return
+    try:
+        with log.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def main() -> int:
@@ -137,19 +149,18 @@ def main() -> int:
     mainrepo = os.environ.get("ORCHESTRA_MAIN", "")
     log = Path(worktree, ".review", "hook.log") if worktree else None
     try:
-        data = json.load(sys.stdin)
+        # The event is UTF-8. On Windows sys.stdin would decode it with the ANSI code page, so a
+        # non-ASCII path would no longer match the worktree it is inside.
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         why = decide(data, worktree, mainrepo) if worktree else None
-        if log:
-            with log.open("a", encoding="utf-8") as f:
-                f.write(f"{data.get('tool_name')} {'DENY ' + why if why else 'ok'}\n")
-        if why:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                     "permissionDecision": "deny",
-                                                     "permissionDecisionReason": why}}))
     except Exception as e:  # fail open, but leave a trace
-        if log:
-            with log.open("a", encoding="utf-8") as f:
-                f.write(f"guard error: {e!r}\n")
+        _log(log, f"guard error: {e!r}")
+        return 0
+    _log(log, f"{data.get('tool_name')} {'DENY ' + why if why else 'ok'}")
+    if why:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                 "permissionDecision": "deny",
+                                                 "permissionDecisionReason": why}}))
     return 0
 
 
