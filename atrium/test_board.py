@@ -665,3 +665,24 @@ class FundsCardPageTest(BoardBase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class MarketsNoFigureTest(unittest.TestCase):
+    """A ticker the price feed has no figure for (NaN in markets.json) is not drawn as a number."""
+
+    def card(self, **x):
+        return board._markets({"markets": [], "words": BOARD["words"], "now": dt.datetime(2026, 12, 1, 12), **x})
+
+    def test_a_nan_change_or_price_is_left_blank_not_shown_as_a_fall(self):
+        rows = json.loads('[{"ticker": "NVDA", "price": NaN, "last_price": 101.5, "day_change_pct": NaN}]')
+        html_text = self.card(markets=rows)
+        self.assertNotIn("nan", html_text.lower())
+        self.assertIn("101.5", html_text)  # the next price key that has a figure
+        self.assertIn('<span class="why "></span>', html_text)  # no change, neither up nor down
+
+    def test_a_nan_insider_figure_is_a_question_mark(self):
+        html_text = self.card(insiders={"rows": [{"ticker": "AMD", "who": "J Person", "shares": float("nan"),
+                                                  "price": float("inf"), "value": 300500}]})
+        self.assertNotIn("nan", html_text.lower())
+        self.assertNotIn("inf", html_text.lower())
+        self.assertIn("300,500", html_text)

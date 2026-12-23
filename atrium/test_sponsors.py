@@ -47,6 +47,14 @@ class SponsorsCard(unittest.TestCase):
             html = board._sponsors({"now": dt.datetime(2026, 12, 1), "words": board._b()["words"]})
         self.assertIn('class="none cant"', html)
 
+    def test_a_row_with_no_contact_date_is_its_owner_alone_whatever_the_separator(self):
+        import copy
+        b = copy.deepcopy(board._b())
+        b["sponsors"]["words"]["meta"] = "{owner} | {ago}"
+        with mock.patch.object(board, "_b", return_value=b):
+            html = card([{"org": "Sunway", "status": "Waiting on them", "next": "Chase", "owner": "Chuen", "last": ""}])
+        self.assertIn('<span class="why">Chuen</span>', html)
+
     def test_escapes_text(self):
         html = card([{"org": "<b>x</b>", "status": "Waiting on them", "next": "a & b", "owner": "", "last": ""}])
         self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)

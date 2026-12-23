@@ -138,18 +138,18 @@ def held():
 
 
 # -- overlays -------------------------------------------------------------------------
+def _note(k) -> bool:
+    return isinstance(k, str) and k.startswith("_")
+
+
 def _own(v):
     """A copy of a defaults value (dicts and lists all the way down, notes dropped), so a caller
     changing what it was given never changes the defaults held for the rest of the build."""
     if isinstance(v, dict):
-        return {k: _own(x) for k, x in v.items() if not (isinstance(k, str) and k.startswith("_"))}
+        return {k: _own(x) for k, x in v.items() if not _note(k)}
     if isinstance(v, list):
         return [_own(x) for x in v]
     return v
-
-
-def _note(k) -> bool:
-    return isinstance(k, str) and k.startswith("_")
 
 
 def _deep(base, top):

@@ -8,6 +8,15 @@
    "file_again": "{date} {project} handoff {n}.md",
    "files_section": "Files",
    "frontmatter": "---\nname: {name}\ndescription: Checked handoff for {project} ({date}) - goal, state, files, changes, failed approaches, next step, verified against the repo.\ntype: session-handoff\nproject: {project}\nupdated: {date}\ntags: [{tags}]\n---\n",
+   "git": [
+    "git"
+   ],
+   "git_status_args": [
+    "-c",
+    "core.quotepath=false",
+    "status",
+    "--porcelain"
+   ],
    "git_timeout_s": 20,
    "labels": {
     "bad_mark": "❌",
@@ -19,7 +28,9 @@
     "file_ok": "`{path}` exists",
     "missing": "not saved: the draft is missing or has an empty section: {sections}",
     "more": " (+{n} more)",
+    "no_draft": "not saved: the draft {path} could not be read ({why})",
     "no_git": "not a git repository (no git state recorded)",
+    "no_status": "git status could not be read ({why}); uncommitted files unknown",
     "no_vault": "vault not found; nothing saved",
     "ok_mark": "✅",
     "saved": "saved checked handoff: {path}",
@@ -2165,6 +2176,7 @@
     "cut_other": "cut short ({event})",
     "do_next": "Do next",
     "due_in": "due {date} · {days} day(s) left",
+    "due_late": "overdue · was due {date}, {days} day(s) ago",
     "due_today": "due today",
     "earlier": " · began {day}",
     "loop": "Claude Code loops",
@@ -4412,6 +4424,7 @@
       "join": ", ",
       "link": "Open the shared tracker",
       "meta": "{owner} · {ago}",
+      "meta_no_ago": "{owner}",
       "no_owner": "no owner"
      }
     },

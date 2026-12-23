@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 from . import conf, months
@@ -52,7 +53,9 @@ def digest(transcript: Path) -> dict:
             e = json.loads(line)
         except ValueError:
             continue
-        msg = e.get("message") or {}
+        if not isinstance(e, dict):  # a line that is JSON but no record: skipped like a broken one
+            continue
+        msg = e.get("message") if isinstance(e.get("message"), dict) else {}
         role = msg.get("role") or e.get("type")
         content = msg.get("content")
         if role == "user" and not e.get("isMeta"):
@@ -93,9 +96,28 @@ def render(meta: dict, d: dict) -> str:
 
 def _load_state() -> dict:
     try:
-        return json.loads(STATE.read_text(encoding="utf-8"))
+        data = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_state(sid: str, s: dict) -> None:
+    """Set one session's record in the state file. Parallel sessions share the file, so it is
+    read again here (a record another session saved while this one parsed its transcript stays)
+    and replaced whole (a temp file beside it, then os.replace): a half-written file reads as
+    {}, and the next save would then drop every other session's record."""
+    state = _load_state()
+    state[sid] = s
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(STATE.parent), prefix=STATE.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(state, indent=1))
+        os.replace(tmp, STATE)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def handle(event: dict) -> str:
@@ -108,9 +130,11 @@ def handle(event: dict) -> str:
     sid = event.get("session_id") or tp.stem
     name = event.get("hook_event_name", c["default_event"])
     size = tp.stat().st_size
-    state = _load_state()
-    s = state.get(sid, {"bytes": 0, "started": dt.datetime.now().isoformat(timespec="minutes"), "note": None})
-    grown = size - s["bytes"]
+    s = {"bytes": 0, "started": dt.datetime.now().isoformat(timespec="minutes"), "note": None}
+    seen = _load_state().get(sid)
+    s.update(seen if isinstance(seen, dict) else {})
+    # a transcript smaller than at the last capture was rewritten: all of it is new, not "minus N"
+    grown = size - s["bytes"] if size >= s["bytes"] else size
     if name == c["threshold_event"] and grown < CAPTURE_EVERY_TOKENS * BYTES_PER_TOKEN:
         return "below threshold"
     project = Path(event.get("cwd") or ".").name or c["default_project"]
@@ -128,16 +152,20 @@ def handle(event: dict) -> str:
     handoff.remember(c["handoff_agent"], [c["handoff_line"].format(
         id=short_id, project=project, reason=reason, ask=last_ask, note=Path(note).stem)])
     s.update(bytes=size, note=note)
-    state[sid] = s
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    _save_state(sid, s)
     return f"saved {note}"
+
+
+def _event() -> dict:
+    """The hook's JSON from stdin, read as bytes: Claude Code writes UTF-8, and Windows decodes
+    the text stream as cp1252, so a non-ASCII folder in transcript_path named no file."""
+    raw = getattr(sys.stdin, "buffer", None)
+    return json.loads(raw.read()) if raw is not None else json.load(sys.stdin)
 
 
 def main() -> int:
     try:
-        event = json.load(sys.stdin)
-        handle(event)
+        handle(_event())
     except Exception as e:  # a hook must never break the session
         try:
             with (VAULT / conf.section("capture")["log_file"]).open("a", encoding="utf-8") as f:
