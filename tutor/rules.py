@@ -344,7 +344,9 @@ def _holder(path: str) -> dict | None:
         age = time.time() - os.path.getmtime(path)
     except OSError:
         return None
-    if age > _R["lock"]["stale_s"] or not _alive(info.get("pid")):
+    # No pid yet: O_EXCL made the file before its holder wrote the JSON, so only the age can say stale.
+    pid = info.get("pid")
+    if age > _R["lock"]["stale_s"] or (pid is not None and not _alive(pid)):
         with contextlib.suppress(OSError):
             os.remove(path)
         return None

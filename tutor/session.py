@@ -387,8 +387,10 @@ class _Run:
 
     # 3. teach-back
     def teachback(self, mat: dict) -> None:
+        asked = []
         for _ in range(int(S["teachback"]["count"])):
-            item = gen_problem(self.module, self.week, mat, "teachback", self.calls)
+            item = gen_problem(self.module, self.week, mat, "teachback", self.calls, asked)
+            asked.append(item["problem"])
             self.say(_SAY["teach"].format(problem=item["problem"]))
             self.mark(item["problem"], item["parts"], self.ask(_SAY["ask"]), self.week)
 

@@ -288,6 +288,15 @@ class SourceTests(DonFixture):
         em = next(m for m in conf.modules(self.paths) if m.code == "5CCYB010")
         self.assertEqual(sources.collect(self.paths, em), [])
 
+    def test_a_tutor_update_copy_in_another_module_is_not_a_second_source(self):
+        body = ("---\nname: shared\ndescription: mine\nupdated: 2026-11-01\nmodule_code: 5CCYB020\n---\n"
+                + "Convolution in time is multiplication in frequency; the sinc is the top hat's transform. " * 2)
+        self.note(os.path.join(MODULES, EM, "Shared Fourier.md"), body)
+        self.note(os.path.join(MODULES, EM, "Shared Fourier" + CFG["note"]["copy_suffix"] + ".md"), body)
+        stems = [s.stem for s in sources.collect(self.paths, self.ss_module)]
+        self.assertIn("Shared Fourier", stems)
+        self.assertNotIn("Shared Fourier" + CFG["note"]["copy_suffix"], stems)
+
 
 class CardTests(DonFixture):
     def test_cards_kinds_ids_sources_and_dedupe(self):
