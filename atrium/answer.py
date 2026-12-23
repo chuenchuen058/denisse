@@ -122,14 +122,24 @@ def act(body: dict, now: dt.datetime | None = None, run=subprocess.run) -> dict:
         r = run(argv, cwd=str(snapshot.REVIEW.parent), capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=float(c["timeout_s"]))
         if r.returncode != 0:
-            raise ValueError(((r.stdout or "") + (r.stderr or "")).strip().splitlines()[-1:][0]
-                             if (r.stdout or r.stderr) else w["requeue_failed"])
+            lines = "\n".join((r.stdout or "", r.stderr or "")).strip().splitlines()
+            raise ValueError(lines[-1] if lines else w["requeue_failed"])
         return {"ok": True, "said": w["sent_parked"]}
     old = p.read_text(encoding="utf-8", errors="replace")
-    new = add_answer(old, c["block"].format(when=when, text=text), c["gate_heading"])
     promoted = False
     if c.get("promote_draft"):
-        new, n = re.subn(c["draft_pattern"], c["auto_line"], new, count=1, flags=re.M)
-        promoted = n > 0
+        # Only the task header controls promotion. Previous answers may quote it.
+        lines = old.split("\n")
+        field = c["auto_line"].partition(":")[0].casefold()
+        for i, line in enumerate(lines[1:], 1):
+            if line.strip() and ":" not in line:
+                break
+            if line.partition(":")[0].casefold() == field:
+                if re.fullmatch(c["draft_pattern"], line):
+                    lines[i] = c["auto_line"]
+                    old = "\n".join(lines)
+                    promoted = True
+                break
+    new = add_answer(old, c["block"].format(when=when, text=text), c["gate_heading"])
     _write(p, new)
     return {"ok": True, "said": w["sent_draft"] if promoted else w["sent_queue"]}

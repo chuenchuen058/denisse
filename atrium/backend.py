@@ -183,7 +183,8 @@ def request(body: dict, server) -> dict:
     if not r.get("on"):
         raise ValueError(w["off"])
     from . import run_claude
-    if not secrets.compare_digest(str(body.get("token", "")), run_claude.TOKEN):
+    token = body.get("token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token.isascii() or not secrets.compare_digest(token, run_claude.TOKEN):
         raise PermissionError("bad token")
     argv = command(c)
     if not argv:

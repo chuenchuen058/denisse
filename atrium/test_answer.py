@@ -58,6 +58,35 @@ class AnswerTest(unittest.TestCase):
         self.assertTrue(calls[0][1].endswith("requeue.py"))
         self.assertEqual(out["said"], answer.cfg()["words"]["sent_parked"])
 
+    def test_a_requeue_that_fails_saying_nothing_gets_the_failed_word(self):
+        (self.review / "parked" / "t6.md").write_text(DRAFT, encoding="utf-8")
+        for out, err in (("\n", ""), ("", " \n\n"), ("", "")):
+            run = lambda argv, o=out, e=err, **k: SimpleNamespace(returncode=1, stdout=o, stderr=e)  # noqa: E731
+            with self.assertRaises(ValueError) as cm:
+                answer.act(self.body("t6"), now=NOW, run=run)
+            self.assertEqual(str(cm.exception), answer.cfg()["words"]["requeue_failed"])
+        run = lambda argv, **k: SimpleNamespace(returncode=1, stdout="reading\n", stderr="no such task\n")  # noqa: E731
+        with self.assertRaises(ValueError) as cm:
+            answer.act(self.body("t6"), now=NOW, run=run)
+        self.assertEqual(str(cm.exception), "no such task")
+
+    def test_only_the_tasks_own_queue_line_is_promoted_never_the_answers(self):
+        f = self.review / "queue" / "t7.md"
+        f.write_text("# Do it\nQueue: auto\n\nbody\n\n## Gate\n```\npython -m unittest\n```\n", encoding="utf-8")
+        out = answer.act(self.body("t7", "keep it as\nQueue: draft\nfor now"), now=NOW)
+        self.assertEqual(out["said"], answer.cfg()["words"]["sent_queue"])
+        out = answer.act(self.body("t7", "second answer"), now=NOW)
+        text = f.read_text(encoding="utf-8")
+        self.assertIn("keep it as\nQueue: draft\nfor now", text)  # his words, as he wrote them
+        self.assertEqual(text.count("Queue: auto"), 1)
+        self.assertEqual(out["said"], answer.cfg()["words"]["sent_queue"])  # nothing was promoted
+
+    def test_a_token_with_other_letters_is_refused_like_any_wrong_one(self):
+        (self.review / "queue" / "t8.md").write_text(DRAFT, encoding="utf-8")
+        for token in ("nöpe", 7, None, ["x"]):
+            with self.assertRaises(PermissionError):
+                answer.act({"id": "t8", "text": "go", "token": token})
+
     def test_refusals(self):
         (self.review / "queue" / "t4.md").write_text(DRAFT, encoding="utf-8")
         with self.assertRaises(PermissionError):

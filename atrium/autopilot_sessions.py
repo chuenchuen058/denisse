@@ -61,7 +61,9 @@ def unescape(text: str) -> str:
 def note_date(p: Path, text: str | None = None) -> dt.date | None:
     """The note's frontmatter date:, else the first YYYY-MM-DD in its file name, else None."""
     if text is not None:
-        m = re.search(r"(?m)^date:\s*\"?(\d{4}-\d{2}-\d{2})", text[:2000])
+        from atrium.import_chats import frontmatter
+        fields, _ = frontmatter(text)
+        m = re.match(r"""["']?(\d{4}-\d{2}-\d{2})""", str(fields.get("date", "")))
         if m:
             try:
                 return dt.date.fromisoformat(m.group(1))
