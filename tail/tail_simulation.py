@@ -7,6 +7,7 @@ All ranges, limits and weights come from tail_config.json.
 import argparse
 import itertools
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -44,12 +45,12 @@ def evaluate(design, cfg):
     servo_used = min(need, lim["servo_range_deg"])
     theta = km.joint_angle_rad(design, servo_used, lim["max_joint_angle_deg"])
     x, y, heading = km.tip_pose(design, theta)
-    sweep = abs(heading) * 180 / 3.141592653589793
+    sweep = abs(heading) * 180 / math.pi
     reach = x / design.total_length_mm
     n_all = cfg["search"]["segment_count"]
     score = (w["sweep_utilisation"] * sweep / (design.segment_count * lim["max_joint_angle_deg"])
              + w["fewer_segments"] * (1 - (design.segment_count - min(n_all)) / max(1, max(n_all) - min(n_all)))
-             + w["smoothness"] * (1 - theta / (3.141592653589793 / 2))
+             + w["smoothness"] * (1 - theta / (math.pi / 2))
              + w["servo_margin"] * (1 - servo_used / lim["servo_range_deg"]))
     return {"segment_count": design.segment_count, "total_length_mm": design.total_length_mm,
             "segment_length_mm": round(design.segment_length_mm, 2),
@@ -79,9 +80,19 @@ def run(cfg):
     return valid, rejected
 
 
+def positive_int(ap, value):
+    try:
+        number = int(value)
+    except ValueError:
+        ap.error("top must be a positive integer")
+    if number <= 0:
+        ap.error("top must be a positive integer")
+    return number
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--top", type=int, default=5)
+    ap.add_argument("--top", type=lambda value: positive_int(ap, value), default=5)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--config", default=str(CONFIG))
     a = ap.parse_args(argv)

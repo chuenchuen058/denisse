@@ -55,6 +55,13 @@ class BuildTest(unittest.TestCase):
         self.assertFalse((out / "ghost.html").exists())
         self.assertTrue((out / "index.html").exists())
 
+    def test_unicode_project_content_is_written_as_utf8(self):
+        self.write("unicode.md", "---\ndescription: Résume\nmeasured: [\"5.2 µm\"]\n---\n")
+        projects, out = self.run_build([{"name": "µProject", "page": "unicode.md"}])
+        html = (out / "project.html").read_text(encoding="utf-8")
+        self.assertIn("Résume", html)
+        self.assertIn("5.2 µm", html)
+
     def test_configured_pages_exist_in_config(self):
         self.assertTrue(CFG["projects"])
         for p in CFG["projects"]:

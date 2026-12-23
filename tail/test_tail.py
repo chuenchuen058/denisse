@@ -28,6 +28,12 @@ class Kinematics(unittest.TestCase):
         d = km.Design(6, 300, 8, 2)
         self.assertAlmostEqual(km.servo_for_full_bend(d, 30), 90)
 
+    def test_invalid_geometry_is_rejected(self):
+        with self.assertRaises(ValueError):
+            km.joint_angle_rad(km.Design(0, 300, 8, 2), 60, 30)
+        with self.assertRaises(ValueError):
+            km.servo_for_full_bend(km.Design(6, 300, 0, 2), 30)
+
     def test_chord_never_exceeds_length(self):
         d = km.Design(8, 300, 8, 2)
         x, y, _ = km.tip_pose(d, math.radians(20))
@@ -53,6 +59,10 @@ class Simulation(unittest.TestCase):
 
     def test_main_runs(self):
         self.assertEqual(sim.main(["--top", "2"]), 0)
+
+    def test_top_must_be_positive(self):
+        with self.assertRaises(SystemExit):
+            sim.main(["--top", "0"])
 
 
 if __name__ == "__main__":

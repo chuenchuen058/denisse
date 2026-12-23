@@ -94,6 +94,25 @@ class InsidersTests(unittest.TestCase):
     def test_bad_xml_gives_no_rows(self):
         self.assertEqual(insiders.parse_form4(b"<not-xml", self.cfg), [])
 
+    def test_namespaced_form4_xml_is_parsed(self):
+        xml = b"""<ownershipDocument xmlns="http://www.sec.gov/edgar/document/ownership">
+          <issuer><issuerName>Namespaced Corp</issuerName><issuerTradingSymbol>NSD</issuerTradingSymbol></issuer>
+          <reportingOwner><reportingOwnerId><rptOwnerName>Example Namespaced</rptOwnerName></reportingOwnerId>
+            <reportingOwnerRelationship><isDirector>1</isDirector></reportingOwnerRelationship>
+          </reportingOwner>
+          <nonDerivativeTable><nonDerivativeTransaction>
+            <transactionCoding><transactionCode>P</transactionCode></transactionCoding>
+            <transactionDate><value>2026-11-10</value></transactionDate>
+            <transactionAmounts><transactionShares><value>12</value></transactionShares>
+              <transactionPricePerShare><value>5.50</value></transactionPricePerShare>
+              <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
+            </transactionAmounts>
+          </nonDerivativeTransaction></nonDerivativeTable>
+        </ownershipDocument>"""
+        rows = insiders.parse_form4(xml, self.cfg)
+        self.assertEqual([(r["ticker"], r["who"], r["shares"], r["price"]) for r in rows],
+                         [("NSD", "Example Namespaced", 12.0, 5.5)])
+
     def test_us_symbols_cover_every_section_and_skip_non_us(self):
         self.assertEqual(insiders.us_symbols(self.cfg, self.export), ["NVDA", "AMD", "BRK-B"])
 

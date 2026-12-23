@@ -91,7 +91,11 @@ def load_project(proj, vault, cfg):
     if not path.is_file():
         result["missing"] = True
         return result
-    front, body = split_front(path.read_text(encoding="utf-8", errors="replace"))
+    try:
+        front, body = split_front(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        result["missing"] = True
+        return result
     result["summary"] = front_value(front, "description")
     result["numbers"] = front_list(front, cfg["frontmatter_key"]) or numbers_from(body, cfg)
     return result

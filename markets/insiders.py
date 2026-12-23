@@ -36,6 +36,14 @@ def _today() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _local_tag(tag: str) -> str:
+    return str(tag).rsplit("}", 1)[-1]
+
+
+def _children(node: ET.Element, name: str) -> list[ET.Element]:
+    return [child for child in node if _local_tag(child.tag) == name]
+
+
 # -- cache --------------------------------------------------------------------
 def _cache_path(s: dict[str, Any]) -> Path:
     return Path(str(s.get("cache_path") or ""))
@@ -125,10 +133,14 @@ def us_symbols(config: dict[str, Any], export_text: str | None = None) -> list[s
 def _text(node: ET.Element | None, path: str) -> str:
     if node is None:
         return ""
-    found = node.find(path)
+    found = node
+    for name in path.split("/"):
+        found = next((child for child in found if _local_tag(child.tag) == name), None)
+        if found is None:
+            break
     if found is None:
         return ""
-    value = found.find("value")
+    value = next((child for child in found if _local_tag(child.tag) == "value"), None)
     return ((value.text if value is not None else found.text) or "").strip()
 
 
@@ -159,8 +171,8 @@ def parse_form4(xml_text: str | bytes, config: dict[str, Any]) -> list[dict[str,
     issuer = _text(root, "issuer/issuerName")
     symbol = _text(root, "issuer/issuerTradingSymbol").upper()
     owners = []
-    for owner in root.findall("reportingOwner"):
-        rel = owner.find("reportingOwnerRelationship")
+    for owner in (child for child in root if _local_tag(child.tag) == "reportingOwner"):
+        rel = next((child for child in owner if _local_tag(child.tag) == "reportingOwnerRelationship"), None)
         roles = []
         if "officer" in wanted_roles and _flag(rel, "isOfficer", truthy):
             roles.append(_text(rel, "officerTitle") or words.get("officer", "officer"))
@@ -171,7 +183,10 @@ def parse_form4(xml_text: str | bytes, config: dict[str, Any]) -> list[dict[str,
     if not owners:
         return []
     rows = []
-    for tx in root.findall("nonDerivativeTable/nonDerivativeTransaction"):
+    tables = (child for child in root if _local_tag(child.tag) == "nonDerivativeTable")
+    transactions = (child for table in tables for child in table
+                    if _local_tag(child.tag) == "nonDerivativeTransaction")
+    for tx in transactions:
         code = _text(tx, "transactionCoding/transactionCode").upper()
         ad = _text(tx, "transactionAmounts/transactionAcquiredDisposedCode").upper()
         if code not in codes or (acq and ad not in acq):
